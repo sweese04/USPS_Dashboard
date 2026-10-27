@@ -1,0 +1,183 @@
+"""Reusable layout primitives. Styling lives in assets/styles.css, not inline."""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from dash import dash_table, dcc, html
+
+from dashboard.theme import CHART_TYPES, FONT, INK, INK_MUTED, INK_SECONDARY, SERIES
+
+# KPI accent colors, in palette order, so the tiles echo the chart colors.
+KPI_ACCENTS = SERIES[:4]
+# Rows per page for tables that can run to hundreds of rows; smaller tables stay on one page.
+LARGE_TABLE_PAGE = 100
+
+
+def page_header(title: str, subtitle: str, eyebrow: str = "Household Diary Study") -> html.Div:
+    return html.Div(
+        [
+            html.Div(eyebrow, className="page-eyebrow"),
+            html.H1(title, className="page-title"),
+            html.P(subtitle, className="page-subtitle"),
+        ],
+        className="page-header",
+    )
+
+
+def kpi_card(card_id: str, label: str, hint: str, icon: str = "◆", accent: int = 0) -> html.Div:
+    """KPI tile whose value is filled by a callback via `<card_id>-value`."""
+    color = KPI_ACCENTS[accent % len(KPI_ACCENTS)]
+    return html.Div(
+        [
+            html.Div(
+                [html.Span(icon, className="kpi-icon", **{"aria-hidden": "true"}), html.Span(label, className="kpi-label")],
+                className="kpi-head",
+            ),
+            html.Div("—", id=f"{card_id}-value", className="kpi-value"),
+            html.Div(hint, id=f"{card_id}-hint", className="kpi-hint"),
+        ],
+        className="card kpi-card",
+        style={"--accent-color": color},
+    )
+
+
+def panel(title: str, body: Any, *, subtitle: Optional[str] = None, actions: Any = None, class_name: str = "") -> html.Section:
+    """Titled card; `actions` (e.g. a chart-type switch) sit at the right of the title."""
+    head = [html.H2(title, className="panel-title")]
+    if subtitle:
+        head.append(html.P(subtitle, className="panel-subtitle"))
+    if actions is not None:
+        head = [html.Div(head, className="panel-head-text"), html.Div(actions, className="panel-actions")]
+    return html.Section([html.Div(head, className="panel-head"), body], className=f"card panel {class_name}".strip())
+
+
+def chart_type_picker(picker_id: str) -> dcc.RadioItems:
+    """Segmented Line / Bar / Dots / Area / Step switch; feed its value to `theme.restyle`."""
+    return dcc.RadioItems(
+        id=picker_id,
+        options=[
+            {"label": html.Span([html.Span(icon, className="chart-type-icon", **{"aria-hidden": "true"}), label]), "value": key}
+            for key, label, icon in CHART_TYPES
+        ],
+        value="line",
+        inline=True,
+        className="chart-types",
+        persistence=True,
+        persistence_type="session",
+    )
+
+
+def graph(graph_id: str, height: int = 340, config: Optional[dict] = None) -> dcc.Loading:
+    """Themed graph; `config` entries override the Plotly config defaults."""
+    return dcc.Loading(
+        dcc.Graph(
+            id=graph_id,
+            config={"displaylogo": False, "responsive": True, "modeBarButtonsToRemove": ["lasso2d", "select2d"], **(config or {})},
+            style={"height": f"{height}px"},
+            className="graph",
+        ),
+        type="circle",
+        color=SERIES[0],
+        parent_className="graph-loading",
+    )
+
+
+def data_table(table_id: str, page_size: Optional[int] = None) -> dash_table.DataTable:
+    """Dark table that fills its card and wraps long text instead of scrolling sideways.
+
+    By default every row is on one page. Tables that can run to hundreds of rows
+    pass `page_size`, so the browser only renders one page at a time (1,045 rows
+    took ~270 ms to draw). Native sorting orders the whole table either way.
+
+    Horizontal scrolling only kicks in when the window is too narrow for the
+    columns even with wrapping (`overflowX: auto` on the container).
+    """
+    return dash_table.DataTable(
+        id=table_id,
+        page_action="native" if page_size else "none",
+        **({"page_size": page_size} if page_size else {}),
+        sort_action="native",
+        style_as_list_view=True,
+        fill_width=True,
+        style_table={"overflowX": "auto", "width": "100%", "minWidth": "100%"},
+        style_header={
+            "backgroundColor": "rgba(255,255,255,0.04)",
+            "fontWeight": "700",
+            "color": INK_SECONDARY,
+            "border": "none",
+            "borderBottom": "1px solid rgba(255,255,255,0.10)",
+            "fontSize": "12px",
+            "textTransform": "uppercase",
+            "letterSpacing": "0.06em",
+            "fontFamily": FONT,
+            "whiteSpace": "normal",
+            "height": "auto",
+            "padding": "12px 14px",
+        },
+        style_cell={
+            "padding": "12px 14px",
+            "textAlign": "left",
+            "fontFamily": FONT,
+            "fontSize": "14px",
+            "color": INK,
+            "backgroundColor": "transparent",
+            "border": "none",
+            "borderBottom": "1px solid rgba(255,255,255,0.06)",
+            "fontVariantNumeric": "tabular-nums",
+            "whiteSpace": "normal",
+            "height": "auto",
+            "minWidth": "72px",
+            "maxWidth": "420px",
+            "overflow": "hidden",
+            "textOverflow": "ellipsis",
+        },
+        style_data_conditional=[{"if": {"row_index": "odd"}, "backgroundColor": "rgba(255,255,255,0.025)"}],
+        style_cell_conditional=[{"if": {"column_type": "numeric"}, "textAlign": "right"}],
+        css=[
+            {"selector": ".dash-spreadsheet-menu", "rule": "display: none;"},
+            {"selector": ".previous-next-container", "rule": f"color: {INK_MUTED};"},
+        ],
+    )
+
+
+# Plain-English headers for repository column names; anything else is title-cased.
+COLUMN_LABELS = {
+    "data_year": "Year",
+    "fiscal_year": "Report year",
+    "report_id": "Report edition",
+    "report": "Report",
+    "series": "Row",
+    "value": "Value",
+    "unit": "Unit",
+    "pages": "Pages",
+    "cells": "Table cells",
+    "issues": "Issues to review",
+    "source_file": "Source PDF",
+    "first_year": "First year",
+    "last_year": "Last year",
+    "kind": "Issue type",
+    "reports": "Reports",
+    "table": "Table",
+}
+# Integer columns shown without thousands separators (2019, not 2,019).
+PLAIN_INTEGER_COLUMNS = {"data_year", "fiscal_year", "first_year", "last_year", "latest_year", "forecast_year", "page", "pages", "year"}
+
+
+def table_columns(df, labels: Optional[dict[str, str]] = None, hidden: tuple[str, ...] = ()) -> list[dict]:
+    from dash.dash_table.Format import Format, Group
+
+    names = {**COLUMN_LABELS, **(labels or {})}
+    cols = []
+    for name, dtype in zip(df.columns, df.dtypes):
+        if name in hidden:
+            continue
+        col = {"name": names.get(name, name.replace("_", " ").capitalize()), "id": name}
+        if dtype.is_numeric():
+            col["type"] = "numeric"
+            col["format"] = Format() if name in PLAIN_INTEGER_COLUMNS else Format(group=Group.yes)
+        cols.append(col)
+    return cols
+
+
+def callout(text: str, tone: str = "info") -> html.Div:
+    return html.Div(text, className=f"callout callout-{tone}")

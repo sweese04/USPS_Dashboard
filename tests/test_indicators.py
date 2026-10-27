@@ -1,0 +1,80 @@
+"""Curated indicator tests. Run with: python -m unittest discover -s tests -t ."""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+import polars as pl
+
+from dashboard.config import DB_PATH
+from dashboard.pages import page_for
+from models import indicators as ind
+from models.repository import AnalyticsRepository
+
+
+class DefinitionTest(unittest.TestCase):
+    def test_ids_unique_and_topics_known(self):
+        ids = [i.id for i in ind.INDICATORS]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(all(i.topic in ind.TOPICS for i in ind.INDICATORS))
+        self.assertTrue(all(any(i.topic == t for i in ind.INDICATORS) for t in ind.TOPICS), "a topic with no indicators")
+
+    def test_aliases(self):
+        self.assertEqual(ind.aliases("Mail", ("Method › ", "")), ("Method › Mail", "Mail"))
+        self.assertEqual(ind.aliases("None", ("",), ("", " N/A")), ("None", "None N/A"))
+
+    def test_complement_line(self):
+        class FakeRepo:
+            def get_stitched_series(self, *_args):
+                return pl.DataFrame({"data_year": [2020, 2021], "value": [86.0, 80.0], "unit": ["%", "%"],
+                                     "report_id": ["FY2021", "FY2021"], "table_number": ["A8-11", "A8-11"]})
+
+        df = ind.load(FakeRepo(), ind.get("online-shopping"))
+        self.assertEqual(df["value"].to_list(), [14.0, 20.0])
+        self.assertEqual(df["line"].unique().to_list(), ["Made an online purchase"])
+
+    def test_detail_urls_route_to_the_detail_page(self):
+        self.assertEqual(page_for("/topics/bills-paid-by-method").NAME, "Topic")
+        self.assertEqual(page_for("/topics").NAME, "Topics")
+        self.assertIsNone(page_for("/nowhere"))
+
+
+@unittest.skipUnless(Path(DB_PATH).exists(), "needs the extracted reports in data/analytics.duckdb")
+class LiveDataTest(unittest.TestCase):
+    """Guards the curation against re-extraction: every indicator still finds a long, sane series."""
+
+    @classmethod
+    def setUpClass(cls):
+        from utils.db import DuckDBManager
+
+        cls.db = DuckDBManager(DB_PATH, read_only=True)
+        cls.repo = AnalyticsRepository(cls.db)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+
+    def test_every_indicator_has_a_long_first_line(self):
+        for indicator in ind.INDICATORS:
+            with self.subTest(indicator=indicator.id):
+                df = ind.load(self.repo, indicator)
+                first = df.filter(pl.col("line") == indicator.lines[0].name)
+                self.assertGreaterEqual(first.height, 12, f"{indicator.lines[0].name} has {first.height} years")
+                self.assertEqual(first["data_year"].n_unique(), first.height, "one value per year")
+                if indicator.percent:
+                    self.assertTrue(first["value"].is_between(0, 100).all(), "shares stay within 0-100")
+
+    def test_no_line_jumps_tenfold(self):
+        """A year-to-year jump of 10x usually means two editions printed different units under one name."""
+        for indicator in ind.INDICATORS:
+            df = ind.load(self.repo, indicator)
+            for line in indicator.lines:
+                values = df.filter(pl.col("line") == line.name).sort("data_year")["value"].to_list()
+                for a, b in zip(values, values[1:]):
+                    if min(a, b) >= 1:
+                        with self.subTest(indicator=indicator.id, line=line.name):
+                            self.assertLess(max(a, b) / min(a, b), 10)
+
+
+if __name__ == "__main__":
+    unittest.main()

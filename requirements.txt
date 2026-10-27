@@ -1,0 +1,29 @@
+dash==2.18.1
+plotly==7.1.0
+polars==1.16.0
+duckdb==1.1.3
+numpy==2.5.4
+# Only the ETL loader uses pandas (DataFrames handed to DuckDB)
+pandas==3.0.6
+gunicorn==23.0.0
+python-dotenv==1.0.1
+# Zero-copy DuckDB -> Polars via Arrow (utils/db.py falls back without it)
+pyarrow==26.0.0
+# Fast figure serialisation; Plotly picks it up automatically
+orjson==3.13.0
+# Production WSGI server on Windows (app.py uses it when DEBUG is off)
+waitress==3.0.2
+# PDF table extraction (etl/): python -m etl.load_hds
+pdfplumber==0.11.10
+# Welcome page map art (scripts/build_welcome_map.py)
+pillow==13.0.0
+# Claude as the AI provider (AI_PROVIDER=anthropic); Ollama and OpenAI-compatible servers need nothing extra
+anthropic==2.1.0
+
+# --- Not pip packages: install separately ---------------------------------------
+# Chrome, Edge or Chromium: prints the PDF reports (found automatically, or set CHROME_PATH).
+# Ollama (optional, for local AI write-ups): https://ollama.com
+#   Windows: run the installer.  WSL/Linux: curl -fsSL https://ollama.com/install.sh | sh
+#   Then download a model:  ollama pull llama3   (8B, ~5 GB; larger models need a GPU server)
+#   start.bat starts it if it isn't running; see README > Local AI model.
+# Or use another AI server instead (AI_PROVIDER=openai or anthropic in .env).

@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+try:  # settings (including AI_PROVIDER, AI_MODEL, ...) can live in a .env file next to app.py
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+except ImportError:
+    pass
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT_DIR / "data"
+DB_PATH = DATA_DIR / "analytics.duckdb"
+
+
+def _env_bool(name: str, default: str = "false") -> bool:
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.getenv(name)
+    return int(value) if value else default
+
+
+@dataclass(frozen=True)
+class Settings:
+    app_name: str = "ChallengeX Analytics"
+    host: str = field(default_factory=lambda: os.getenv("HOST", "0.0.0.0"))
+    port: int = field(default_factory=lambda: _env_int("PORT", 8050))
+    debug: bool = field(default_factory=lambda: _env_bool("DEBUG"))
+
+    # Data source
+    database_path: str = field(default_factory=lambda: os.getenv("DUCKDB_PATH", str(DB_PATH)))
+    use_mock_db: bool = field(default_factory=lambda: _env_bool("USE_MOCK_DB"))
+
+    # DuckDB tuning
+    duckdb_read_only: bool = field(default_factory=lambda: _env_bool("DUCKDB_READ_ONLY", "true"))
+    duckdb_threads: int = field(default_factory=lambda: _env_int("DUCKDB_THREADS", 0))
+    duckdb_memory_limit: str = field(default_factory=lambda: os.getenv("DUCKDB_MEMORY_LIMIT", ""))
+
+    # Query result cache
+    # A day: the file is read-only while the app runs, and "Refresh data" clears the cache.
+    cache_ttl_seconds: int = field(default_factory=lambda: _env_int("CACHE_TTL_SECONDS", 86400))
+    cache_max_entries: int = field(default_factory=lambda: _env_int("CACHE_MAX_ENTRIES", 256))
+
+    @property
+    def data_mode(self) -> str:
+        return "mock" if self.use_mock_db else "live"
+
+
+settings = Settings()

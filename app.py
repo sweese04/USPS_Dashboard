@@ -1,0 +1,36 @@
+"""ChallengeX Analytics - application entry point.
+
+    python app.py                    # waitress on HOST:PORT (Dash dev server when DEBUG=true)
+    USE_MOCK_DB=true python app.py   # synthetic in-memory data, no files needed
+    gunicorn app:server              # production WSGI
+"""
+from __future__ import annotations
+
+import logging
+
+from dashboard.config import settings
+from dashboard.factory import create_app
+
+logging.basicConfig(level=logging.DEBUG if settings.debug else logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+app = create_app(settings)
+server = app.server
+
+
+def main() -> None:
+    if not settings.debug:
+        try:
+            from waitress import serve
+        except ImportError:
+            pass
+        else:
+            # Production server (gunicorn doesn't run on Windows); 8 threads serve a page's parallel callbacks.
+            logging.getLogger(__name__).info("Serving on http://%s:%s (waitress)", settings.host, settings.port)
+            # channel_timeout: a PDF with AI write-ups from a local model can take minutes to answer.
+            serve(server, host=settings.host, port=settings.port, threads=8, channel_timeout=900)
+            return
+    app.run(host=settings.host, port=settings.port, debug=settings.debug)
+
+
+if __name__ == "__main__":
+    main()

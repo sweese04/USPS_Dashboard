@@ -1,0 +1,496 @@
+"""Future Insights: project any table row forward, and rank a category's rows by trend.
+
+Formulas live in `models.forecast`; this page only picks the series, runs them
+and draws the result. Every forecast carries the formula's back-test score and
+an 80% likely range, so users can see how far to trust it.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+import plotly.graph_objects as go
+from dash import Dash, Input, Output, State, callback_context, dcc, html, no_update
+
+from dashboard import command_hub as hub
+from dashboard import forecast_explain
+from dashboard.charts import forecast_figure
+from dashboard.components import callout, chart_type_picker, data_table, graph, page_header, panel, table_columns
+from dashboard.pages.compare import common_unit, measure_catalog, rows_catalog, split_group, topic_catalog
+from dashboard.state import FILTER_STORE, STATE_INPUTS
+from dashboard.theme import (
+    CRITICAL, GOOD, GRID, INK, INK_MUTED, NEUTRAL, empty_figure, fit_axes, label_axes, restyle, short_label, value_axis_title,
+)
+from models import forecast as fc
+from models.repository import ALL_ROWS, VALUE_MEASURE, AnalyticsRepository, HdsFilters
+
+PATH = "/insights"
+NAME = "Future Insights"
+ICON = "✦"
+
+DEFAULT_ROWS = 3
+DEFAULT_HORIZON = 5
+FLAT_THRESHOLD = 1.0  # % (or points) of projected change treated as "no clear change"
+
+FORMULAS = hub.catalog([], [
+    hub.item(fc.AUTO, fc.AUTO_LABEL, description="Back-tests every formula on this series and uses the one with the lowest error.", badges=["Default"]),
+    *(hub.item(f.key, f.label, description=f.description) for f in fc.FORMULAS.values()),
+])
+CAVEAT = (
+    "Forecasts start the year after the latest year any report covers, so no year the reports already "
+    "cover is forecast; a row whose data stops earlier is projected across the gap. "
+    "Projections extend each series' past trend. They can't anticipate events (the 2020 pandemic) "
+    "or USPS restating earlier figures. The shaded band is an 80% likely range, based on how far off "
+    "the formula's one-year-ahead forecasts have been on this series. "
+    f"Series with fewer than {fc.MIN_POINTS} years of data are shown without a forecast."
+)
+
+
+def _field(label: str, control, class_name: str = "") -> html.Div:
+    return html.Div([html.Label(label, className="field-label", htmlFor=control.id), control], className=class_name)
+
+
+def layout(**_kwargs) -> html.Div:
+    return html.Div(
+        [
+            page_header(NAME, "Where each series is heading if its past trend continues."),
+            dcc.Store(id="fi-pick"),
+            callout(CAVEAT),
+            # -- Section A: forecast any data field ------------------------------
+            html.H2("Forecast any data field", className="section-title"),
+            html.Div(
+                [
+                    hub.command_hub(
+                        "fi-table", "Table", title="Forecastable tables", placeholder="Search tables with 4+ years of data",
+                        nav_label="Topics", shortcut=True, class_name="span-2",
+                    ),
+                    hub.command_hub("fi-measure", "Column", title="Column", placeholder="Search this table's columns", persist=False),
+                    hub.command_hub(
+                        "fi-rows", "Rows", title="Rows to forecast", placeholder="Search rows; pick as many as you like",
+                        nav_label="Row groups", persist=False, class_name="span-2",
+                    ),
+                    _field("History from", dcc.Dropdown(id="fi-start", placeholder="All years")),
+                    hub.command_hub(
+                        "fi-formula", "Formula", title="Forecast formula", placeholder="Search formulas",
+                        persist=False, value=fc.AUTO, contents=FORMULAS, class_name="span-2",
+                    ),
+                    _field(
+                        "Years ahead",
+                        dcc.Slider(id="fi-horizon", min=1, max=10, step=1, value=DEFAULT_HORIZON, marks={i: str(i) for i in (1, 3, 5, 7, 10)}),
+                    ),
+                ],
+                className="card controls grid-3",
+            ),
+            panel(
+                "Projection", graph("fi-chart", height=420), subtitle="Solid: reported values. Dashed: forecast. Shaded: 80% likely range.",
+                actions=chart_type_picker("fi-chart-type"),
+            ),
+            html.Div(id="fi-notes"),
+            html.Div(
+                [
+                    panel("Forecast values", data_table("fi-forecast-table")),
+                    panel(
+                        "How each formula did on recent years",
+                        data_table("fi-scores-table"),
+                        subtitle="Each formula forecast the last known years from the years before them. Lower error is better; Auto picks the lowest.",
+                    ),
+                ],
+                className="grid-2",
+            ),
+            panel(
+                "How the forecast is calculated",
+                html.Div(id="fi-explain"),
+                subtitle="The formula behind each row, its fitted numbers, how it was chosen and how the likely range is worked out.",
+            ),
+            # -- Section B: track a category -------------------------------------
+            html.H2("Track a category", className="section-title"),
+            html.Div(
+                [
+                    hub.command_hub(
+                        "fi-cat-table", "Table", title="Track a category: table", placeholder="Search tables with 4+ years of data",
+                        nav_label="Topics", class_name="span-2",
+                    ),
+                    hub.command_hub("fi-cat-measure", "Column", title="Column", placeholder="Search this table's columns", persist=False),
+                    _field("Category", dcc.Dropdown(id="fi-cat-group", clearable=False), "span-2"),
+                    hub.command_hub(
+                        "fi-cat-formula", "Formula", title="Forecast formula", placeholder="Search formulas",
+                        persist=False, value=fc.AUTO, contents=FORMULAS,
+                    ),
+                    _field(
+                        "Years ahead",
+                        dcc.Slider(id="fi-cat-horizon", min=1, max=10, step=1, value=DEFAULT_HORIZON, marks={i: str(i) for i in (1, 3, 5, 7, 10)}),
+                    ),
+                ],
+                className="card controls grid-3",
+            ),
+            panel(
+                "Projected change by row",
+                graph("fi-cat-chart", height=360),
+                subtitle="From each row's latest reported value to its forecast. Grey: not enough history to forecast.",
+            ),
+            panel(
+                "Category tracker",
+                data_table("fi-cat-tracker"),
+                subtitle="Click a row to open its forecast above.",
+            ),
+            panel(
+                "How the projected change is calculated",
+                html.Div(id="fi-cat-explain"),
+                subtitle="For each row: the change from its latest reported value to its forecast, and the forecast's working.",
+            ),
+        ],
+        className="stack",
+    )
+
+
+def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
+    """Run this page's default queries at startup."""
+    repo.get_forecastable_tables(filters, min_years=fc.MIN_POINTS)
+    repo.get_latest_data_year()
+
+
+def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    # -- shared table lists ---------------------------------------------------
+
+    for hub_id in ("fi-table", "fi-cat-table", "fi-measure", "fi-rows", "fi-formula", "fi-cat-measure", "fi-cat-formula"):
+        hub.register(app, hub_id)
+
+    @app.callback(
+        Output("fi-table-catalog", "data"),
+        Output("fi-table", "data"),
+        Output("fi-cat-table-catalog", "data"),
+        Output("fi-cat-table", "data"),
+        *STATE_INPUTS,
+        Input("fi-pick", "data"),
+        State("fi-table", "data"),
+        State("fi-cat-table", "data"),
+    )
+    def table_options(filter_state, _refresh, pick, current, current_cat):
+        tables = repo.get_forecastable_tables(HdsFilters.from_state(filter_state), min_years=fc.MIN_POINTS)
+        keys = tables["title_key"].to_list()
+        if _only_triggered("fi-pick"):
+            # A tracker row was clicked: only Section A's table changes; the catalogs are already in the browser.
+            if pick and pick["title_key"] in keys:
+                return no_update, pick["title_key"], no_update, no_update
+            return no_update, no_update, no_update, no_update
+        catalog = topic_catalog(tables, lambda row: [f"Up to {row['max_years']} years", f"{row['rows']} forecastable rows"])
+        default = keys[0] if keys else None
+        return (
+            catalog,
+            current if current in keys else default,
+            catalog,
+            current_cat if current_cat in keys else default,
+        )
+
+    # -- Section A ------------------------------------------------------------
+
+    @app.callback(
+        Output("fi-measure-catalog", "data"),
+        Output("fi-measure", "data"),
+        Output("fi-rows-catalog", "data"),
+        Output("fi-rows", "data"),
+        Output("fi-start", "options"),
+        Input("fi-table", "data"),
+        Input("fi-pick", "data"),
+        State(FILTER_STORE, "data"),
+    )
+    def series_options(title_key, pick, filter_state):
+        if not title_key:
+            return [], None, [], [], []
+        filters = HdsFilters.from_state(filter_state)
+        options = repo.get_compare_options(title_key, filters)
+        measures, rows = options["measures"], options["rows"]
+        measure, chosen = (measures[0] if measures else None), rows[:DEFAULT_ROWS]
+        if pick and pick.get("title_key") == title_key:
+            measure = pick["measure"] if pick["measure"] in measures else measure
+            chosen = [pick["row"]] if pick["row"] in rows else chosen
+        years = repo.get_cells_by_data_year(filters)["data_year"].to_list()
+        return measure_catalog(options), measure, rows_catalog(options), chosen, [{"label": str(y), "value": y} for y in years]
+
+    @app.callback(
+        Output("fi-chart", "figure"),
+        Output("fi-notes", "children"),
+        Output("fi-forecast-table", "data"),
+        Output("fi-forecast-table", "columns"),
+        Output("fi-scores-table", "data"),
+        Output("fi-scores-table", "columns"),
+        Output("fi-explain", "children"),
+        Input("fi-table", "data"),
+        Input("fi-measure", "data"),
+        Input("fi-rows", "data"),
+        Input("fi-start", "value"),
+        Input("fi-formula", "data"),
+        Input("fi-horizon", "value"),
+        Input("fi-chart-type", "value"),
+        *STATE_INPUTS,
+    )
+    def update_forecast(title_key, measure, rows, start, formula, horizon, chart_type, filter_state, _refresh):
+        if not (title_key and measure and rows):
+            return empty_figure("Pick a table, a column and at least one row"), None, [], [], [], [], None
+        filters = HdsFilters.from_state(filter_state)
+        df = repo.get_compare_series(title_key, rows, measure, filters)
+        if start:
+            df = df.filter(df["data_year"] >= start)
+        info = repo.get_title_info(title_key)
+        unit = common_unit(df)
+        y_title = value_axis_title(info["units"], unit)
+        if measure != VALUE_MEASURE:
+            y_title = f"{measure} · {y_title}"
+
+        start_year = _first_forecast_year(repo)
+        results = {}
+        for (series,), part in df.group_by(["series"], maintain_order=True):
+            values = part["value"].to_list()
+            results[series] = fc.forecast(
+                part["data_year"].to_list(),
+                values,
+                formula=formula or fc.AUTO,
+                horizon=int(horizon or DEFAULT_HORIZON),
+                bounds=fc.classify_bounds(values, common_unit(part)),  # each row's own unit
+                start_year=start_year,
+            )
+        group, names = split_group(list(results))
+        notes = [f"{names[s]}: {r.note}" for s, r in results.items() if r.note]
+        notes_box = callout(" ".join(notes), tone="warn") if notes else None
+        return (
+            restyle(forecast_figure(results, names, group, y_title, unit), chart_type),
+            notes_box,
+            *_forecast_table(results, names, y_title),
+            *_scores_table(results, names),
+            forecast_explain.explain({names[s]: r for s, r in results.items()}, percent=unit == "%"),
+        )
+
+    # -- Section B ------------------------------------------------------------
+
+    @app.callback(
+        Output("fi-cat-measure-catalog", "data"),
+        Output("fi-cat-measure", "data"),
+        Input("fi-cat-table", "data"),
+        State(FILTER_STORE, "data"),
+    )
+    def category_measures(title_key, filter_state):
+        if not title_key:
+            return [], None
+        options = repo.get_compare_options(title_key, HdsFilters.from_state(filter_state))
+        measures = options["measures"]
+        return measure_catalog(options), measures[0] if measures else None
+
+    @app.callback(
+        Output("fi-cat-group", "options"),
+        Output("fi-cat-group", "value"),
+        Input("fi-cat-table", "data"),
+        Input("fi-cat-measure", "data"),
+        State(FILTER_STORE, "data"),
+        State("fi-cat-group", "value"),
+    )
+    def category_groups(title_key, measure, filter_state, current):
+        if not (title_key and measure):
+            return [], None
+        groups = repo.get_category_groups(title_key, measure, HdsFilters.from_state(filter_state))
+        return groups, current if current in groups else (groups[0] if groups else None)
+
+    @app.callback(
+        Output("fi-cat-chart", "figure"),
+        Output("fi-cat-tracker", "data"),
+        Output("fi-cat-tracker", "columns"),
+        Output("fi-cat-explain", "children"),
+        Input("fi-cat-table", "data"),
+        Input("fi-cat-measure", "data"),
+        Input("fi-cat-group", "value"),
+        Input("fi-cat-formula", "data"),
+        Input("fi-cat-horizon", "value"),
+        *STATE_INPUTS,
+    )
+    def update_tracker(title_key, measure, group, formula, horizon, filter_state, _refresh):
+        if not (title_key and measure and group):
+            return empty_figure("Pick a table, a column and a category"), [], [], None
+        df = repo.get_group_series(title_key, measure, group, HdsFilters.from_state(filter_state))
+        info = repo.get_title_info(title_key)
+        unit = common_unit(df)
+        results: dict[str, fc.ForecastResult] = {}
+        rows = _tracker_rows(df, formula or fc.AUTO, int(horizon or DEFAULT_HORIZON), unit, _first_forecast_year(repo), results=results)
+        for row in rows:
+            row["_key"] = row["row"] if group == ALL_ROWS else f"{group} › {row['row']}"
+            row["_title_key"], row["_measure"] = title_key, measure
+        labels = {
+            "row": group if group != ALL_ROWS else "Row",
+            "latest_value": f"Latest ({value_axis_title(info['units'], unit)})",
+            "forecast_year": "Forecast year",
+            "forecast": "Forecast",
+            "years": "Years of data",
+            "span": "Data span",
+            "latest_year": "Latest year",
+            "yearly_change": "Avg. yearly change",
+            "projected_change": "Change to forecast",
+            "direction": "Direction",
+            "formula": "Formula used",
+            "past_error": "Past error",
+        }
+        columns = table_columns(_frame(rows), labels=labels, hidden=("_key", "_title_key", "_measure", "_sort", "_points"))
+        return _tracker_figure(rows, group), rows, columns, _tracker_explain(rows, results, unit == "%")
+
+    @app.callback(
+        Output("fi-pick", "data"),
+        Input("fi-cat-tracker", "active_cell"),
+        State("fi-cat-tracker", "derived_viewport_data"),
+        State("fi-cat-tracker", "data"),
+        prevent_initial_call=True,
+    )
+    def open_in_forecast(active_cell, viewport, data):
+        rows = viewport or data or []
+        if not active_cell or active_cell.get("row") is None or active_cell["row"] >= len(rows):
+            return None
+        row = rows[active_cell["row"]]
+        return {"title_key": row["_title_key"], "measure": row["_measure"], "row": row["_key"]}
+
+
+# -- figures and tables --------------------------------------------------------
+
+
+def _forecast_table(results: dict[str, fc.ForecastResult], names: dict[str, str], y_title: str):
+    rows = [
+        {"row": names[s], "year": year, "forecast": round(v, 2), "low": round(lo, 2), "high": round(hi, 2), "formula": r.label}
+        for s, r in results.items()
+        for year, v, lo, hi in zip(r.years, r.values, r.lower, r.upper)
+    ]
+    labels = {"row": "Row", "year": "Year", "forecast": f"Forecast ({y_title})", "low": "Likely low (80%)", "high": "Likely high (80%)", "formula": "Formula"}
+    return rows, table_columns(_frame(rows), labels=labels)
+
+
+def _scores_table(results: dict[str, fc.ForecastResult], names: dict[str, str]):
+    rows = []
+    for s, r in results.items():
+        for score in r.scores:
+            rows.append(
+                {
+                    "row": names[s],
+                    "formula": score.label + ("  ✓ used" if score.key == r.key else ""),
+                    "mae": round(score.mae, 2) if score.mae is not None else None,
+                    "error_pct": f"{score.error_pct:.1f}%" if score.error_pct is not None else "n/a",
+                    "years_tested": score.holdout_years,
+                }
+            )
+    labels = {"row": "Row", "formula": "Formula", "mae": "Avg. error (units)", "error_pct": "Error vs. level", "years_tested": "Years tested"}
+    return rows, table_columns(_frame(rows), labels=labels)
+
+
+def _tracker_rows(df, formula: str, horizon: int, unit: str, start_year: Optional[int] = None, *, results: Optional[dict] = None) -> list[dict]:
+    """One tracker row per series; `results`, if given, collects each series' ForecastResult (for the working)."""
+    rows = []
+    for (series,), part in df.group_by(["series"], maintain_order=True):
+        years, values = part["data_year"].to_list(), part["value"].to_list()
+        bounds = fc.classify_bounds(values, common_unit(part))
+        result = fc.forecast(years, values, formula=formula, horizon=horizon, bounds=bounds, start_year=start_year)
+        trend = fc.summarize_trend(years, values, bounds=bounds)
+        if results is not None:
+            results[series] = result
+        projected = direction = None
+        if result.ok:
+            end = result.values[-1]
+            if trend.change_kind == "points" or trend.last_value == 0:
+                projected = end - trend.last_value
+                shown = f"{projected:+.1f} pts"
+            else:
+                projected = 100 * (end - trend.last_value) / abs(trend.last_value)
+                shown = f"{projected:+.1f}%"
+            direction = "→ flat" if abs(projected) < FLAT_THRESHOLD else ("↑ up" if projected > 0 else "↓ down")
+        used = next((s for s in result.scores if s.key == result.key), None)
+        rows.append(
+            {
+                "row": series,
+                "years": len(result.history_years),
+                "span": f"{trend.first_year}–{trend.last_year}",
+                "latest_year": trend.last_year,
+                "latest_value": round(trend.last_value, 2),
+                "yearly_change": _change_text(trend),
+                "forecast_year": result.years[-1] if result.ok else None,
+                "forecast": round(result.values[-1], 2) if result.ok else None,
+                "projected_change": shown if result.ok else "not enough data",
+                "direction": direction or "—",
+                "formula": result.label if result.ok else "—",
+                "past_error": f"{used.error_pct:.1f}%" if used and used.error_pct is not None else "n/a",
+                "_sort": projected,
+                "_points": trend.change_kind == "points" or trend.last_value == 0,
+            }
+        )
+    rows.sort(key=lambda r: (r["_sort"] is None, -(r["_sort"] or 0)))
+    return rows
+
+
+def _tracker_explain(rows: list[dict], results: dict[str, fc.ForecastResult], percent: bool):
+    """Each row's projected change worked out with its numbers, then its forecast's working; in the table's order."""
+    if not rows:
+        return None
+    sections = []
+    for row in rows:
+        r = results[row["row"]]
+        working = forecast_explain.change_working(
+            row["row"], r.history_years[-1], r.history_values[-1],
+            r.years[-1] if r.ok else None, r.values[-1] if r.ok else None, row["_points"],
+        )
+        sections.append(forecast_explain.series_section(row["row"], r, percent=percent, extra=[working]))
+    return html.Div(
+        [
+            html.P(
+                "Each row is forecast on its own (same formulas and back-test as above). The change is measured from the row's "
+                "latest reported value to its last forecast year: in percentage points for shares and for rows whose first or "
+                f"latest value is zero or below, otherwise as a percent of the latest value. Changes under {FLAT_THRESHOLD:g} count as flat.",
+                className="guide-text",
+            ),
+            *sections,
+        ],
+        className="fx-explain",
+    )
+
+
+def _tracker_figure(rows: list[dict], group: str) -> go.Figure:
+    if not rows:
+        return empty_figure()
+    ordered = sorted(rows, key=lambda r: (r["_sort"] is None, r["_sort"] if r["_sort"] is not None else 0))
+    points = any("pts" in r["projected_change"] for r in rows)
+    # Status colors, always paired with the signed value label on the bar.
+    colors = [NEUTRAL if r["_sort"] is None else (GOOD if r["_sort"] >= 0 else CRITICAL) for r in ordered]
+    fig = go.Figure(
+        go.Bar(
+            x=[r["_sort"] or 0 for r in ordered],
+            y=[short_label(r["row"], 32) for r in ordered],
+            orientation="h",
+            marker=dict(color=colors, cornerradius=4),
+            text=[r["projected_change"] if r["_sort"] is not None else "no forecast" for r in ordered],
+            textposition="outside", cliponaxis=False, textfont=dict(color=INK, size=12),
+            customdata=[[r["row"], r["projected_change"], r["formula"], r["forecast_year"] or "—", r["span"]] for r in ordered],
+            hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]} by %{customdata[3]}<br>Data %{customdata[4]} · %{customdata[2]}<extra></extra>",
+        )
+    )
+    fig.update_layout(hovermode="closest", xaxis=dict(gridcolor=GRID, zeroline=True, zerolinecolor=INK_MUTED, zerolinewidth=1), yaxis=dict(showgrid=False))
+    fit_axes(fig, "x", pad=0.3, include_zero=True)  # room for the value printed outside each bar
+    fig.update_yaxes(range=[-0.5, len(ordered) - 0.5], autorange=False)  # one slot per row, even after a smaller category
+    end_year = max((r["forecast_year"] for r in rows if r["forecast_year"]), default=None)
+    by = f" by {end_year}" if end_year else ""
+    x_title = f"Projected change from the latest value{by} ({'percentage points' if points else '% of latest value'})"
+    return label_axes(fig, x_title=x_title, y_title=group if group != ALL_ROWS else "Row", suffix="" if points else "%")
+
+
+# -- helpers -------------------------------------------------------------------
+
+
+def _first_forecast_year(repo: AnalyticsRepository) -> Optional[int]:
+    """The year after the latest year any report covers (2026 when the data runs to 2025)."""
+    latest = repo.get_latest_data_year()
+    return latest + 1 if latest is not None else None
+
+
+def _only_triggered(component_id: str) -> bool:
+    triggered = callback_context.triggered
+    return bool(triggered) and all(t["prop_id"].startswith(component_id + ".") for t in triggered)
+
+
+def _change_text(trend: fc.Trend) -> str:
+    if trend.yearly_change is None:
+        return "—"
+    return f"{trend.yearly_change:+.1f} pts/yr" if trend.change_kind == "points" else f"{trend.yearly_change:+.1f}%/yr"
+
+
+def _frame(rows: list[dict]):
+    import polars as pl
+
+    return pl.DataFrame(rows, infer_schema_length=None) if rows else pl.DataFrame()

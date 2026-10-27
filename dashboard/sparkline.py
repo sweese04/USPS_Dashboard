@@ -1,0 +1,62 @@
+"""Small trend pictures for the Topics cards: SVG drawn on the server, served as data URIs.
+
+Lighter than a Plotly figure per card (a page can hold a dozen of them), and
+static, since a card is a doorway to the indicator's interactive page.
+"""
+from __future__ import annotations
+
+import base64
+from typing import Sequence
+
+W, H = 320.0, 96.0
+PAD_X, PAD_TOP, PAD_BOTTOM = 6.0, 10.0, 18.0
+
+
+def render(lines: Sequence[tuple[str, Sequence[int], Sequence[float]]], colors: Sequence[str], *, percent: bool = False) -> str:
+    """Up to a few lines on shared axes; the first is drawn boldest with a soft fill beneath it."""
+    points = [(x, y) for _, xs, ys in lines for x, y in zip(xs, ys)]
+    if not points:
+        return _uri(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {H:g}"></svg>')
+    x0, x1 = min(p[0] for p in points), max(p[0] for p in points)
+    y0, y1 = min(p[1] for p in points), max(p[1] for p in points)
+    if percent:
+        y0, y1 = max(0.0, y0 - 5), min(100.0, y1 + 5)
+    else:
+        y0 = min(y0, 0.0) if y0 >= 0 and y0 < 0.35 * y1 else y0  # anchor near-zero series at zero
+    xspan, yspan = (x1 - x0) or 1, (y1 - y0) or 1
+    sx = lambda x: PAD_X + (x - x0) / xspan * (W - 2 * PAD_X)  # noqa: E731
+    sy = lambda y: PAD_TOP + (1 - (y - y0) / yspan) * (H - PAD_TOP - PAD_BOTTOM)  # noqa: E731
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {H:g}">',
+        "<defs>",
+        f'<linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{colors[0]}" stop-opacity="0.38"/>'
+        f'<stop offset="1" stop-color="{colors[0]}" stop-opacity="0"/></linearGradient>',
+        '<filter id="g" x="-10%" y="-30%" width="120%" height="160%"><feGaussianBlur stdDeviation="2.4"/></filter>',
+        "</defs>",
+        f'<line x1="{PAD_X}" y1="{H - PAD_BOTTOM:.1f}" x2="{W - PAD_X}" y2="{H - PAD_BOTTOM:.1f}" stroke="#8fb4ff" stroke-opacity="0.18"/>',
+    ]
+    for i, (_, xs, ys) in reversed(list(enumerate(lines))):  # first line last, so it sits on top
+        if not xs:
+            continue
+        coords = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(xs, ys))
+        color = colors[i % len(colors)]
+        if i == 0:
+            area = f"{sx(xs[0]):.1f},{H - PAD_BOTTOM:.1f} {coords} {sx(xs[-1]):.1f},{H - PAD_BOTTOM:.1f}"
+            parts.append(f'<polygon points="{area}" fill="url(#f)"/>')
+            parts.append(f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="5" stroke-opacity="0.45" filter="url(#g)"/>')
+            parts.append(f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>')
+            cx, cy = sx(xs[-1]), sy(ys[-1])
+            parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6" fill="{color}" fill-opacity="0.3"/>')
+            parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="3" fill="#fff"/>')
+        else:
+            parts.append(f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="1.5" stroke-opacity="0.75" stroke-linejoin="round"/>')
+    label = 'font-family="Segoe UI, system-ui, sans-serif" font-size="10.5" fill="#8a94b0"'
+    parts.append(f'<text x="{PAD_X}" y="{H - 4}" {label}>{int(x0)}</text>')
+    parts.append(f'<text x="{W - PAD_X}" y="{H - 4}" text-anchor="end" {label}>{int(x1)}</text>')
+    parts.append("</svg>")
+    return _uri("".join(parts))
+
+
+def _uri(svg: str) -> str:
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")

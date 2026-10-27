@@ -1,0 +1,35 @@
+"""Page modules, in navigation order.
+
+Each module exposes PATH, NAME, ICON, `layout(**kwargs)` and
+`register_callbacks(app, repo)`, and optionally `warm(repo, filters)`, which the
+factory runs at startup to fill the query cache for the page's default view.
+Optional too: SECTION (the sidebar group, default "Analyst workspace"), NAV = False
+to leave a page out of the sidebar, PATH_TEMPLATE for pages with a variable in their
+URL, and PARENT (the sidebar entry to highlight while the page is open). Pages are registered explicitly by the
+app factory rather than auto-discovered, so import order and dependencies
+stay obvious.
+"""
+from dashboard.pages import compare, insights, overview, quality, reports, tables, topic_detail, topics, welcome
+
+PAGES = (welcome, topics, topic_detail, reports, overview, tables, compare, insights, quality)
+SECTIONS = ("Explore", "Analyst workspace")
+
+
+def section(page) -> str:
+    return getattr(page, "SECTION", "Analyst workspace")
+
+
+def in_nav(page) -> bool:
+    return getattr(page, "NAV", True)
+
+
+def page_for(pathname: str):
+    """The page a URL belongs to: an exact PATH, else the page whose PATH_TEMPLATE prefix matches."""
+    for page in PAGES:
+        if page.PATH == pathname:
+            return page
+    for page in PAGES:
+        template = getattr(page, "PATH_TEMPLATE", None)
+        if template and pathname and pathname.startswith(template.split("<", 1)[0]):
+            return page
+    return None

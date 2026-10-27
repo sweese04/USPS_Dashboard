@@ -1,0 +1,107 @@
+"""One indicator as it's shown: chosen lines, forecasts, chart, table, sources and caveats.
+
+Shared by the indicator page (`pages/topic_detail.py`), the PDF reports
+(`report_pdf.py`) and the AI write-ups, so a PDF or a write-up always matches
+what the page shows for the same choices.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional
+
+import polars as pl
+from dash import dcc, html
+
+from dashboard.components import table_columns
+from dashboard.charts import forecast_figure
+from dashboard.theme import empty_figure, restyle
+from models import forecast as fc
+from models import indicators as ind
+from models.repository import AnalyticsRepository, HdsFilters
+
+HORIZON = 5
+FORECAST_CAVEAT = "Forecasts extend each line's past trend (dashed, with an 80% likely range); they can't foresee new events."
+
+
+@dataclass
+class View:
+    indicator: ind.Indicator
+    df: pl.DataFrame                      # every line of the indicator, for the current filters
+    chosen: list[str]                     # lines shown, in the indicator's order, that have data
+    results: dict[str, fc.ForecastResult] = field(default_factory=dict)  # history (+ forecast when on) per chosen line
+    notes: list[str] = field(default_factory=list)                        # forecast warnings
+    forecast: bool = False
+
+    @property
+    def caveats(self) -> list[str]:
+        out = [self.indicator.note] if self.indicator.note else []
+        return out + ([FORECAST_CAVEAT] if self.forecast else [])
+
+    def lines(self) -> dict[str, tuple[list[int], list[float]]]:
+        """name -> (years, values) of the reported history, as charted."""
+        return {n: (r.history_years, r.history_values) for n, r in self.results.items()}
+
+
+def compute(repo: AnalyticsRepository, indicator: ind.Indicator, lines: Optional[list[str]], forecast: bool, filters: HdsFilters) -> View:
+    df = ind.load(repo, indicator, filters)
+    wanted = lines if lines is not None else [line.name for line in indicator.lines]
+    chosen = [n for n in wanted if not df.filter(df["line"] == n).is_empty()]
+    view = View(indicator, df, chosen, forecast=forecast)
+    latest = repo.get_latest_data_year() if forecast else None
+    for name in chosen:
+        part = df.filter(df["line"] == name).sort("data_year")
+        years, values = part["data_year"].to_list(), part["value"].to_list()
+        if forecast:
+            bounds = fc.PERCENT if indicator.percent else fc.classify_bounds(values)
+            result = fc.forecast(years, values, horizon=HORIZON, bounds=bounds, start_year=latest + 1 if latest else None)
+            if result.note:
+                view.notes.append(f"{name}: {result.note}")
+        else:
+            result = fc.ForecastResult("", "", [int(y) for y in years], [float(v) for v in values])
+        view.results[name] = result
+    return view
+
+
+def figure(view: View, chart_type: Optional[str] = None, empty_message: str = "No data for the current filters"):
+    if view.indicator is None or not view.chosen:
+        return empty_figure(empty_message)
+    ind_ = view.indicator
+    fig = forecast_figure(view.results, {n: n for n in view.chosen}, None, ind_.unit, "%" if ind_.percent else "", legend_title="")
+    return restyle(fig, chart_type)
+
+
+def table(view: View):
+    """One row per year (newest first), one column per chosen line: (rows, DataTable columns)."""
+    df = view.df.filter(pl.col("line").is_in(view.chosen))
+    if df.is_empty():
+        return [], []
+    wide = df.pivot(on="line", index="data_year", values="value", aggregate_function="first").sort("data_year", descending=True)
+    ordered = [n for n in view.chosen if n in wide.columns]
+    wide = wide.select("data_year", *ordered)
+    suffix = " (%)" if view.indicator.percent else ""
+    return wide.to_dicts(), table_columns(wide, labels={"data_year": "Year", **{n: n + suffix for n in ordered}})
+
+
+def source_rows(df: pl.DataFrame) -> list[tuple[str, int, int, list[str]]]:
+    """(table number, first year, last year, reports) for every table that supplied values."""
+    if df.is_empty():
+        return []
+    by_table = df.group_by("table_number").agg(
+        pl.col("data_year").min().alias("y0"), pl.col("data_year").max().alias("y1"), pl.col("report_id").unique().sort(),
+    )
+    return [tuple(row) for row in by_table.sort("y0").iter_rows()]
+
+
+def sources(df: pl.DataFrame) -> html.Div:
+    """Which report tables supplied the numbers, so anyone can check them in the analyst pages."""
+    items = []
+    for number, y0, y1, reports in source_rows(df):
+        span = f"{reports[0]}" if len(reports) == 1 else f"{reports[0]}–{reports[-1]} ({len(reports)} reports)"
+        items.append(html.Li([html.Strong(f"Table {number}"), f": years {y0}–{y1}, from {span}"]))
+    return html.Div(
+        [
+            html.P("Stitched from the Household Diary Study tables below. When a year was printed in several reports, the newest report's value is used.", className="guide-text"),
+            html.Ul(items, className="guide-list") if items else html.P("No values for the current filters.", className="guide-text"),
+            html.P(["See every row as printed in the analyst workspace: ", dcc.Link("Compare Across Years", href="/compare"), "."], className="guide-text"),
+        ]
+    )

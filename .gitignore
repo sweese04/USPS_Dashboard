@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+*.duckdb
+logs/
+app.pid
+data/staging/
+data/welcome_cache/
+ollama-wsl.pid
+
+# Source reports (local only)
+pdf/
