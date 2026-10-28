@@ -583,3 +583,8 @@ a { color: var(--navy-2); }
   .content { padding: 18px 16px 40px; }
   .page-header { padding: 14px 18px 16px; }
 }
+
+/* Activity log (pages/audit.py) */
+.audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 14px; }
+.audit-session-actions { align-items: flex-end; flex-wrap: wrap; }
+.audit-session-pick { flex: 1 1 320px; min-width: 0; }

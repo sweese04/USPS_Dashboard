@@ -30,13 +30,14 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import re
 import secrets
 import sqlite3
 import sys
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -62,17 +63,38 @@ PERMISSIONS = {
     "manage_users": frozenset({"admin", "root"}),
     "manage_admins": frozenset({"root"}),                  # make, change or remove admin and root accounts
     "rollback": frozenset({"root"}),                       # switch the published data to an earlier version
+    "audit": frozenset({"admin", "root"}),                 # read the activity log and end other people's sessions
 }
 PERMISSION_LABELS = {
     "explore": "any signed-in account", "workspace": "an Analyst, Reviewer, Administrator or Root account",
     "ai": "an Analyst, Reviewer, Administrator or Root account", "contribute": "an Analyst, Reviewer or Root account",
     "review": "a Reviewer or Root account", "manage_users": "an Administrator or Root account",
     "manage_admins": "the Root account", "rollback": "the Root account",
+    "audit": "an Administrator or Root account",
 }
-MIN_PASSWORD = 8
+MIN_PASSWORD = 10
+# Passwords attackers try first (MITRE ATT&CK T1110, Brute Force); compared ignoring case and digits/symbols at the ends.
+COMMON_PASSWORDS = frozenset("""
+password passw0rd letmein welcome qwerty qwertyuiop asdfghjkl iloveyou admin administrator root changeme default
+secret dragon monkey football baseball sunshine princess trustno1 starwars whatever master shadow superman batman
+abc123 abcdef abcdefgh abcdefghij 123456 1234567 12345678 123456789 1234567890 0987654321 111111 000000 654321
+challengex dashboard analytics usps postoffice postal
+""".split())
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id          TEXT    PRIMARY KEY,        -- SHA-256 of the token in the cookie; the token itself is never stored
+    user_id     INTEGER NOT NULL,
+    created_at  TEXT    NOT NULL,
+    last_seen   TEXT    NOT NULL,
+    expires_at  TEXT    NOT NULL,
+    ip          TEXT    NOT NULL DEFAULT '',
+    user_agent  TEXT    NOT NULL DEFAULT '',
+    ended_at    TEXT,
+    end_reason  TEXT
+);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id, ended_at);
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     username      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
@@ -127,9 +149,34 @@ def assignable_roles(manager: Optional[User]) -> tuple[str, ...]:
     return ("viewer", "analyst", "reviewer")
 
 
-def check_password_rules(password: Optional[str]) -> None:
+def check_password_rules(password: Optional[str], username: str = "") -> None:
     if not password or len(password) < MIN_PASSWORD:
         raise UserError(f"Passwords need at least {MIN_PASSWORD} characters.")
+    if len(password) > 256:
+        raise UserError("Passwords can be at most 256 characters.")
+    core = re.sub(r"^[\W\d_]+|[\W\d_]+$", "", password.lower())
+    if password.lower() in COMMON_PASSWORDS or core in COMMON_PASSWORDS or len(set(password)) < 4:
+        raise UserError("That password is too easy to guess; pick a longer phrase that isn't a common password.")
+    if username and len(username) >= 3 and username.lower() in password.lower():
+        raise UserError("The password can't contain the username.")
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str          # SHA-256 of the cookie token
+    user_id: int
+    username: str
+    role: str
+    created_at: str
+    last_seen: str
+    expires_at: str
+    ip: str
+    user_agent: str
+
+    @property
+    def ref(self) -> str:
+        """A short reference for the activity log; can't be used to sign in."""
+        return self.id[:12]
 
 
 def _now() -> str:
@@ -143,7 +190,7 @@ class UserStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con, con:
-            con.execute(SCHEMA)
+            con.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.path, timeout=10)
@@ -201,7 +248,7 @@ class UserStore:
         if not USERNAME_RE.match(username):
             raise UserError("Usernames are 3-32 letters, digits, dots, dashes or underscores.")
         _check_role(role)
-        check_password_rules(password)
+        check_password_rules(password, username)
         try:
             self._write(
                 "INSERT INTO users (username, display_name, role, password_hash, session_key, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -212,11 +259,12 @@ class UserStore:
         return self.find(username)
 
     def set_password(self, user_id: int, password: str) -> User:
-        check_password_rules(password)
+        check_password_rules(password, self._require(user_id).username)
         self._write(
             "UPDATE users SET password_hash = ?, session_key = ? WHERE id = ?",
             generate_password_hash(password), secrets.token_hex(16), user_id,
         )
+        self.end_sessions(user_id, "password changed")
         return self._require(user_id)
 
     def update(self, user_id: int, *, role: Optional[str] = None, active: Optional[bool] = None, display_name: Optional[str] = None) -> User:
@@ -234,6 +282,10 @@ class UserStore:
             secrets.token_hex(16) if active is False else user.session_key,
             user_id,
         )
+        if active is False:
+            self.end_sessions(user_id, "account disabled")
+        elif role is not None and role != user.role:
+            self.end_sessions(user_id, "role changed")  # sign in again with the new permissions
         return self._require(user_id)
 
     def delete(self, user_id: int) -> None:
@@ -241,6 +293,68 @@ class UserStore:
         if user.role == "root" and user.active and self._active_roots() <= 1:
             raise UserError("This is the last active root account; make another one first.")
         self._write("DELETE FROM users WHERE id = ?", user_id)
+        self.end_sessions(user_id, "account deleted")
+
+    # --- sessions (server side, so signing out or an administrator can end one) --------
+
+    def start_session(self, user: User, hours: float, ip: str = "", user_agent: str = "") -> tuple[str, Session]:
+        """A new sign-in: the token for the cookie, and the stored session."""
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        self._write(
+            "INSERT INTO sessions (id, user_id, created_at, last_seen, expires_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            _digest(token), user.id, now.isoformat(timespec="seconds"), now.isoformat(timespec="seconds"),
+            (now + timedelta(hours=hours)).isoformat(timespec="seconds"), ip[:64], user_agent[:200],
+        )
+        return token, self._session(_digest(token))
+
+    def check_session(self, token: str, idle_minutes: float, touch: bool = True) -> Optional[Session]:
+        """The live session for a cookie token: not ended, not expired and used within `idle_minutes`."""
+        if not token:
+            return None
+        found = self._session(_digest(token))
+        if found is None:
+            return None
+        now = datetime.now(timezone.utc)
+        if now >= datetime.fromisoformat(found.expires_at):
+            self.end_session(found.id, "expired")
+            return None
+        if idle_minutes and now - datetime.fromisoformat(found.last_seen) > timedelta(minutes=idle_minutes):
+            self.end_session(found.id, "idle timeout")
+            return None
+        if touch and now - datetime.fromisoformat(found.last_seen) > timedelta(seconds=60):  # one write a minute at most
+            self._write("UPDATE sessions SET last_seen = ? WHERE id = ?", now.isoformat(timespec="seconds"), found.id)
+        return found
+
+    def end_session(self, session_id: str, reason: str) -> int:
+        """End one session, by its id or a prefix of at least 12 characters (the reference in the activity log)."""
+        if not session_id or len(session_id) < 12:
+            return 0
+        return self._write("UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id LIKE ? AND ended_at IS NULL",
+                                 _now(), reason, session_id + "%")
+
+    def end_sessions(self, user_id: int, reason: str) -> int:
+        return self._write("UPDATE sessions SET ended_at = ?, end_reason = ? WHERE user_id = ? AND ended_at IS NULL", _now(), reason, user_id)
+
+    def sessions(self) -> list[Session]:
+        """Every session that's still open, newest first (expired ones are tidied away)."""
+        now = _now()
+        self._write("UPDATE sessions SET ended_at = ?, end_reason = 'expired' WHERE ended_at IS NULL AND expires_at <= ?", now, now)
+        self._write("DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
+                    (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds"))
+        with closing(self._connect()) as con:
+            rows = con.execute(
+                "SELECT s.*, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.ended_at IS NULL ORDER BY s.last_seen DESC"
+            ).fetchall()
+        return [_session_row(r) for r in rows]
+
+    def _session(self, session_id: str) -> Optional[Session]:
+        with closing(self._connect()) as con:
+            row = con.execute(
+                "SELECT s.*, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.ended_at IS NULL",
+                (session_id,),
+            ).fetchone()
+        return _session_row(row) if row else None
 
     def _require(self, user_id: int) -> User:
         user = self.get(user_id)
@@ -254,6 +368,15 @@ class UserStore:
 
 
 _DUMMY_HASH = generate_password_hash("not-a-real-password")
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _session_row(row: sqlite3.Row) -> Session:
+    return Session(id=row["id"], user_id=row["user_id"], username=row["username"], role=row["role"], created_at=row["created_at"],
+                   last_seen=row["last_seen"], expires_at=row["expires_at"], ip=row["ip"], user_agent=row["user_agent"])
 
 
 def _check_role(role: str) -> None:
@@ -298,6 +421,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     store = UserStore(args.db)
+    activity = _cli_audit(settings)
     try:
         if args.command == "list":
             for u in store.all():
@@ -306,6 +430,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.command == "create":
             user = store.create(args.username, _ask_password(), args.role, args.name)
             print(f"Created {user.username} ({user.role_label}).")
+            activity.record("command line: create", category="admin", username=f"cli:{getpass.getuser()}", target=user.username,
+                            detail={"role": user.role})
             return 0
         user = store.find(args.username)
         if user is None:
@@ -318,11 +444,23 @@ def main(argv: Optional[list[str]] = None) -> int:
             store.update(user.id, active=args.command == "enable")
         elif args.command == "delete":
             store.delete(user.id)
+        activity.record(f"command line: {args.command}", category="admin", username=f"cli:{getpass.getuser()}", target=user.username,
+                        detail={"role": getattr(args, "role", None)})
         print("Done.")
         return 0
     except UserError as exc:
+        activity.record(f"command line: {args.command}", category="admin", username=f"cli:{getpass.getuser()}",
+                        target=getattr(args, "username", ""), outcome="failed", detail={"reason": str(exc)})
         print(exc, file=sys.stderr)
         return 1
+
+
+def _cli_audit(settings):
+    """The app's activity log, so account changes made here show up there too."""
+    from auth.audit import AuditLog
+    from dashboard.auth import app_secret
+
+    return AuditLog(settings.audit_db_path, app_secret(settings))
 
 
 if __name__ == "__main__":

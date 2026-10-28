@@ -15,6 +15,7 @@ published until a reviewer approves the request.
 from __future__ import annotations
 
 import base64
+import hashlib
 import re
 from datetime import datetime
 
@@ -22,6 +23,7 @@ from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_upda
 
 from ai import providers, sheet_scan
 from dashboard import change_view as cv
+from dashboard.auth import audit, current_user
 from dashboard.components import FONT, INK, INK_SECONDARY, callout, page_header, panel
 from dashboard.state import current_repo, uploads_dir
 from models import changes, matching, tabular
@@ -221,11 +223,14 @@ def register_callbacks(app: Dash, repo) -> None:
         if not contents:
             return no_update, no_update, no_update, no_update, no_update
         data = base64.b64decode(contents.split(",", 1)[1])
+        upload = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         try:
             sheets = tabular.read_upload(filename, data)
         except Exception as exc:  # unreadable file: say why instead of failing
+            audit("upload file", category="data", target=filename, outcome="failed", detail={**upload, "error": str(exc)[:300]})
             return None, None, [], None, callout(f"Couldn't read {filename}: {exc}", tone="warn")
         _keep_upload(filename, data)
+        audit("upload file", category="data", target=filename, detail={**upload, "sheets": len(sheets)})
         names = list(sheets)
         return sheets, filename, names, names[0] if names else None, callout(f"Read {filename}: {len(names)} sheet(s). Pick one and read it.", tone="good")
 
@@ -342,7 +347,8 @@ def register_callbacks(app: Dash, repo) -> None:
             rows, name = tabular.read_paste(paste or ""), "pasted table"
         if not rows:
             return None, True, callout("There's nothing to scan.", tone="warn")
-        job = jobs.submit(sheet_scan.scan, provider, rows, name)
+        job = jobs.submit(sheet_scan.scan, provider, rows, name, owner=current_user().id)
+        audit("scan sheet with AI", category="ai", target=name, detail={"model": provider.description, "rows": len(rows)})
         return {"id": job, "name": name}, False, callout(f"Scanning with {provider.description}…", tone="info")
 
     @app.callback(
@@ -359,7 +365,7 @@ def register_callbacks(app: Dash, repo) -> None:
     def poll_scan(_n, job):
         if not job:
             return no_update, no_update, no_update, no_update, True, no_update
-        state = jobs.status(job["id"])
+        state = jobs.status(job["id"], owner=current_user().id)
         if state["state"] == "running":
             return no_update, no_update, no_update, no_update, False, callout(f"Scanning… {state['seconds']} s", tone="info")
         if state["state"] != "done":

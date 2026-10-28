@@ -122,6 +122,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         provider = providers.get_provider()
         use_ai = "ai" in options
         if use_ai and not auth.can("ai"):
+            auth.audit("download report", category="security", target="AI write-ups", outcome="denied", detail={"needs": "ai"})
             return None, callout("AI write-ups need an Analyst or Administrator account.", tone="warn")
         if use_ai and not provider.status().ready:
             return None, callout(f"AI write-ups are on, but the model isn't available: {provider.status().message}", tone="warn")
@@ -155,10 +156,13 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                 ai_label=provider.description if drafted else None, include_working="working" in options and "forecast" in options,
             )
         except PdfError as exc:
+            auth.audit("download report", category="report", target=title or "Household Diary Study report", outcome="failed", detail={"error": str(exc)})
             return None, callout(str(exc), tone="warn")
 
         flagged = sum(len(s.ai_check.unverified) for s in sections if s.ai_check) + (len(overview_check.unverified) if overview_check else 0)
         filename = f"hds-report-{time.strftime('%Y%m%d-%H%M')}.pdf"
+        auth.audit("download report", category="report", target=filename,
+                   detail={"title": title or "", "indicators": [i.id for i in picked], "options": sorted(options), "ai_write_ups": len(drafted)})
         summary = [html.Strong(f"Saved {filename}"),
                    f": {page_count(pdf)} pages, {len(sections)} indicator{'s' if len(sections) != 1 else ''}, built in {time.perf_counter() - started:.0f} s."]
         if drafted:

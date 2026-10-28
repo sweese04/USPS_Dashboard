@@ -11,7 +11,7 @@ from typing import Optional
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserError, assignable_roles
-from dashboard.auth import current_user, user_store
+from dashboard.auth import audit, current_user, user_store
 from dashboard.components import callout, data_table, page_header, panel
 
 PATH = "/users"
@@ -123,31 +123,39 @@ def register_callbacks(app: Dash, repo) -> None:
         try:
             if action == "users-create":
                 if (new_role or "viewer") not in allowed:
-                    raise UserError("Only the root account can make administrator or root accounts.")
+                    raise _Refused("Only the root account can make administrator or root accounts.")
                 user = store.create(new_username, new_password, new_role or "viewer", new_name or "")
+                audit("create account", category="admin", target=user.username, detail={"role": user.role})
                 create_msg, clear_new = callout(f"Added {user.username} as {user.role_label}.", tone="good"), ""
             elif action:
                 target = store.get(pick) if pick else None
                 if target is None:
                     raise UserError("Pick an account first.")
-                if target.id == me.id and action != "users-reset":
-                    raise UserError("You can't change or delete your own account here; ask another administrator (or root).")
+                if target.id == me.id:
+                    # From here a stolen session could lock the owner out; My account asks for the current password.
+                    raise _Refused("You can't change, reset or delete your own account here: use My account, or ask another administrator (or root).")
                 if target.role not in allowed:
-                    raise UserError(f"Only the root account can change {target.role_label.lower()} accounts.")
+                    raise _Refused(f"Only the root account can change {target.role_label.lower()} accounts.")
                 if action == "users-reset":
                     store.set_password(target.id, reset_password)
+                    audit("reset password", category="admin", target=target.username)
                     edit_msg, clear_reset = callout(f"{target.username}'s password is reset; they've been signed out.", tone="good"), ""
-                elif target.id == me.id:
-                    raise UserError("You can't change or delete your own account here; ask another administrator (or root).")
                 elif action == "users-save":
                     if edit_role and edit_role not in allowed:
-                        raise UserError("Only the root account can make administrator or root accounts.")
+                        raise _Refused("Only the root account can make administrator or root accounts.")
                     user = store.update(target.id, role=edit_role or target.role, active=edit_active != "off")
+                    audit("change account", category="admin", target=user.username,
+                          detail={"role": [target.role, user.role], "enabled": [target.active, user.active]})
                     edit_msg = callout(f"{user.username} is now {user.role_label}, {'enabled' if user.active else 'disabled'}.", tone="good")
                 elif action == "users-delete":
                     store.delete(target.id)
+                    audit("delete account", category="admin", target=target.username, detail={"role": target.role})
                     edit_msg = callout(f"Deleted {target.username}.", tone="good")
         except UserError as exc:
+            refused = isinstance(exc, _Refused)
+            audit(ACTIONS.get(action, "manage accounts"), category="security" if refused else "admin",
+                  target=(new_username if action == "users-create" else str(pick or "")), outcome="denied" if refused else "failed",
+                  detail={"reason": str(exc)})
             msg = callout(str(exc), tone="warn")
             create_msg, edit_msg = (msg, None) if action == "users-create" else (None, msg)
 
@@ -163,6 +171,13 @@ def register_callbacks(app: Dash, repo) -> None:
     def load_account(pick):
         user = user_store().get(pick) if pick else None
         return (user.role, "on" if user.active else "off") if user else (None, "on")
+
+
+ACTIONS = {"users-create": "create account", "users-save": "change account", "users-reset": "reset password", "users-delete": "delete account"}
+
+
+class _Refused(UserError):
+    """Not allowed for this administrator (logged as a security event), as opposed to a mistake in the form."""
 
 
 def _role_card(role: str) -> html.Div:

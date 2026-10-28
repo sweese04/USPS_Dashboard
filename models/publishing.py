@@ -31,8 +31,9 @@ class PublishError(RuntimeError):
 
 
 class DataService:
-    def __init__(self, db: DuckDBManager, versions: DataVersions, requests: RequestStore, repo: AnalyticsRepository):
+    def __init__(self, db: DuckDBManager, versions: DataVersions, requests: RequestStore, repo: AnalyticsRepository, audit=None):
         self.db, self.versions, self.requests, self.repo = db, versions, requests, repo
+        self.audit = audit  # auth.audit.AuditLog, or None
         self._checked = 0.0
         self._lock = threading.Lock()
 
@@ -65,9 +66,11 @@ class DataService:
             try:
                 version = self.versions.publish(write, title=request.title, author=request.author, reviewer=reviewer.username, request_id=request.id)
             except (changes.ChangeConflict, VersionError) as exc:
+                self._log("publish request", reviewer, f"request {request.id}", outcome="failed", detail={"error": str(exc)})
                 raise PublishError(str(exc)) from exc
             except Exception as exc:  # anything else from applying: report it, keep the live data
                 logger.exception("Publishing request %s failed", request.id)
+                self._log("publish request", reviewer, f"request {request.id}", outcome="failed", detail={"error": str(exc)})
                 raise PublishError(f"Publishing failed: {exc}") from exc
             self.db.switch(version.path)
             self.versions.prune()
@@ -77,11 +80,18 @@ class DataService:
         return self.requests.reject(request_id, reviewer, comment)
 
     def rollback(self, number: int, user: User) -> Version:
+        before = self.version
         if not user.can("rollback"):
+            self._log("roll back data", user, f"version {number}", outcome="denied")
             raise RequestError("Only the root account can roll the data back.")
         version = self.versions.rollback(number, by=user.username)
         self.db.switch(version.path)
+        self._log("roll back data", user, f"version {number}", detail={"from_version": before})
         return version
+
+    def _log(self, action: str, user: User, target: str, outcome: str = "ok", detail: dict | None = None) -> None:
+        if self.audit is not None:
+            self.audit.record(action, category="data", user=user, target=target, outcome=outcome, detail=detail)
 
     def history(self) -> list[dict]:
         """Saved versions, newest first, each with what published it."""

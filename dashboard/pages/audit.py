@@ -1,0 +1,295 @@
+"""Activity log: every sign-in, page visit, control used and change, for administrators to review.
+
+Filter by person, kind of event, outcome and period, or search; export what's
+shown as CSV; check that nobody has edited the log file; and see who is signed
+in right now, ending any session that shouldn't be open. Administrators can end
+the sessions of accounts they manage; only root can end administrators' and
+root's. Reading, exporting and checking the log are logged too.
+"""
+from __future__ import annotations
+
+import csv
+import io
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from dash import Dash, Input, Output, State, dcc, html, no_update
+
+from auth.audit import CATEGORIES, OUTCOMES, Filters
+from auth.users import ROLE_LABELS, assignable_roles
+from dashboard.auth import audit, audit_log, current_user, user_store
+from dashboard.components import callout, data_table, kpi_card, page_header, panel
+
+PATH = "/audit"
+NAME = "Activity log"
+ICON = "☷"
+SECTION = "Administration"
+PERMISSION = "audit"
+
+PERIODS = {"1h": timedelta(hours=1), "24h": timedelta(days=1), "7d": timedelta(days=7), "30d": timedelta(days=30), "all": None}
+PERIOD_OPTIONS = [{"label": "Last hour", "value": "1h"}, {"label": "Last 24 hours", "value": "24h"}, {"label": "Last 7 days", "value": "7d"},
+                  {"label": "Last 30 days", "value": "30d"}, {"label": "Everything", "value": "all"}]
+SHOWN = 2000  # rows in the table; the CSV export takes up to 50,000
+COLUMNS = [
+    {"name": "When", "id": "when"},
+    {"name": "User", "id": "username"},
+    {"name": "Role", "id": "role"},
+    {"name": "Kind", "id": "kind"},
+    {"name": "Action", "id": "action"},
+    {"name": "On", "id": "target"},
+    {"name": "Outcome", "id": "outcome"},
+    {"name": "Address", "id": "ip"},
+    {"name": "Session", "id": "session"},
+    {"name": "Details", "id": "detail"},
+]
+SESSION_COLUMNS = [
+    {"name": "User", "id": "username"},
+    {"name": "Role", "id": "role"},
+    {"name": "Signed in", "id": "created_at"},
+    {"name": "Last active", "id": "last_seen"},
+    {"name": "Ends", "id": "expires_at"},
+    {"name": "Address", "id": "ip"},
+    {"name": "Browser", "id": "user_agent"},
+    {"name": "Session", "id": "ref"},
+]
+FLAGGED = [
+    {"if": {"filter_query": '{outcome} = "denied"'}, "backgroundColor": "rgba(178, 34, 34, 0.08)"},
+    {"if": {"filter_query": '{outcome} = "failed"'}, "backgroundColor": "rgba(196, 140, 30, 0.10)"},
+]
+
+
+def layout(**_kwargs) -> html.Div:
+    events = data_table("audit-table", page_size=50)
+    events.style_data_conditional = FLAGGED
+    events.style_cell_conditional = [{"if": {"column_id": "detail"}, "maxWidth": "420px", "fontSize": "12px"}]
+    return html.Div(
+        [
+            page_header(NAME, "Every sign-in, page visit, control used and change, newest first. Denied and failed entries are shaded.",
+                        eyebrow="Administration"),
+            dcc.Store(id="audit-changed", data=0),
+            dcc.Interval(id="audit-poll", interval=30_000),
+            dcc.Download(id="audit-download"),
+            html.Div(
+                [
+                    kpi_card("audit-kpi-signins", "Sign-ins", "In the period", icon="→", accent=0),
+                    kpi_card("audit-kpi-failed", "Failed sign-ins", "Wrong passwords and lock-outs", icon="✕", accent=1),
+                    kpi_card("audit-kpi-denied", "Refused actions", "Asked for something the role can't do", icon="⊘", accent=2),
+                    kpi_card("audit-kpi-users", "Active people", "Did anything in the period", icon="◉", accent=3),
+                ],
+                className="kpi-grid",
+            ),
+            panel(
+                "Find activity",
+                html.Div(
+                    [
+                        html.Div(
+                            [
+                                _field("Period", dcc.Dropdown(id="audit-period", options=PERIOD_OPTIONS, value="24h", clearable=False)),
+                                _field("Person", dcc.Dropdown(id="audit-user", placeholder="Everyone")),
+                                _field("Kind", dcc.Dropdown(id="audit-category", options=[{"label": v, "value": k} for k, v in CATEGORIES.items()],
+                                                            placeholder="Every kind")),
+                                _field("Outcome", dcc.Dropdown(id="audit-outcome", options=[{"label": o.title(), "value": o} for o in OUTCOMES],
+                                                               placeholder="Any outcome")),
+                                _field("Search", dcc.Input(id="audit-search", className="text-input", debounce=True,
+                                                           placeholder="Action, page, address or detail")),
+                            ],
+                            className="audit-filters",
+                        ),
+                        html.Div(
+                            [
+                                html.Button("Refresh", id="audit-refresh", className="btn btn-ghost", n_clicks=0),
+                                html.Button("Export CSV", id="audit-export", className="btn btn-ghost", n_clicks=0),
+                                html.Button("Check the log hasn't been edited", id="audit-verify", className="btn btn-ghost", n_clicks=0),
+                            ],
+                            className="filter-actions",
+                        ),
+                        html.Div(id="audit-msg"),
+                    ],
+                    className="form-stack",
+                ),
+            ),
+            panel("Events", html.Div([html.P(id="audit-count", className="guide-text"), events])),
+            panel(
+                "Signed in now",
+                html.Div(
+                    [
+                        data_table("audit-sessions"),
+                        html.Div(
+                            [
+                                html.Div(_field("Session", dcc.Dropdown(id="audit-session-pick", placeholder="Pick a session to end")),
+                                         className="audit-session-pick"),
+                                dcc.ConfirmDialogProvider(html.Button("End session", className="btn btn-danger"), id="audit-end",
+                                                          message="End this session? That browser is signed out on its next click."),
+                            ],
+                            className="filter-actions audit-session-actions",
+                        ),
+                        html.P("Sessions also end after the idle timeout, on sign-out, and when a password is reset or an account is disabled.",
+                               className="guide-text"),
+                        html.Div(id="audit-session-msg"),
+                    ],
+                    className="form-stack",
+                ),
+                subtitle="Open sign-ins across every browser",
+            ),
+        ],
+        className="stack",
+    )
+
+
+def register_callbacks(app: Dash, repo) -> None:
+    filters = [State("audit-period", "value"), State("audit-user", "value"), State("audit-category", "value"),
+               State("audit-outcome", "value"), State("audit-search", "value")]
+
+    @app.callback(
+        Output("audit-table", "data"),
+        Output("audit-table", "columns"),
+        Output("audit-count", "children"),
+        Output("audit-user", "options"),
+        Output("audit-kpi-signins-value", "children"),
+        Output("audit-kpi-failed-value", "children"),
+        Output("audit-kpi-denied-value", "children"),
+        Output("audit-kpi-users-value", "children"),
+        Input("audit-refresh", "n_clicks"),
+        Input("audit-poll", "n_intervals"),
+        Input("audit-changed", "data"),
+        Input("audit-period", "value"),
+        Input("audit-user", "value"),
+        Input("audit-category", "value"),
+        Input("audit-outcome", "value"),
+        Input("audit-search", "value"),
+    )
+    def load(_n, _poll, _changed, period, user, category, outcome, text):
+        log = audit_log()
+        rows = log.query(_filters(period, user, category, outcome, text, SHOWN))
+        stats = log.stats(_since(period) or "")
+        count = f"{len(rows):,} event{'s' if len(rows) != 1 else ''}" + (f" (the newest {SHOWN:,}; export for more)" if len(rows) >= SHOWN else "")
+        users = [{"label": u, "value": u} for u in log.usernames()]
+        return ([_row(r) for r in rows], COLUMNS, count, users,
+                f"{stats['sign_ins']:,}", f"{stats['failed_sign_ins']:,}", f"{stats['denied']:,}", f"{stats['active_users']:,}")
+
+    @app.callback(
+        Output("audit-download", "data"),
+        Output("audit-msg", "children", allow_duplicate=True),
+        Input("audit-export", "n_clicks"),
+        *filters,
+        prevent_initial_call=True,
+    )
+    def export(n, period, user, category, outcome, text):
+        if not n:
+            return no_update, no_update
+        rows = audit_log().query(_filters(period, user, category, outcome, text, 50_000))
+        out = io.StringIO()
+        fields = ["id", "at", "username", "role", "category", "action", "target", "outcome", "ip", "user_agent", "session", "detail", "hash"]
+        writer = csv.DictWriter(out, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows({k: _cell(v) for k, v in r.items()} for r in rows)
+        audit("export activity log", category="security", detail={"rows": len(rows), "period": period, "user": user, "kind": category,
+                                                                    "outcome": outcome, "search": text})
+        name = f"activity-log-{datetime.now():%Y%m%d-%H%M}.csv"
+        return dcc.send_string(out.getvalue(), name), callout(f"Exported {len(rows):,} events to {name}.", tone="good")
+
+    @app.callback(
+        Output("audit-msg", "children", allow_duplicate=True),
+        Input("audit-verify", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def verify(n):
+        if not n:
+            return no_update
+        intact, checked, bad = audit_log().verify()
+        audit("check activity log", category="security", outcome="ok" if intact else "failed", detail={"entries": checked, "first_bad": bad})
+        if intact:
+            return callout(f"All {checked:,} entries check out: none has been changed, added or removed since it was written.", tone="good")
+        return callout(f"Entry {bad} doesn't match: the log file was changed at or before it (after {checked:,} good entries). "
+                       "Compare with the copy in logs/app.out.log.", tone="warn")
+
+    @app.callback(
+        Output("audit-sessions", "data"),
+        Output("audit-sessions", "columns"),
+        Output("audit-session-pick", "options"),
+        Input("audit-changed", "data"),
+        Input("audit-poll", "n_intervals"),
+    )
+    def sessions(_changed, _poll):
+        live = user_store().sessions()
+        me, mine = current_user(), _session_ref()
+        allowed = set(assignable_roles(me))
+        rows = [{"username": s.username + (" (this browser)" if s.ref == mine else ""), "role": ROLE_LABELS.get(s.role, s.role),
+                 "created_at": _when(s.created_at), "last_seen": _when(s.last_seen), "expires_at": _when(s.expires_at), "ip": s.ip,
+                 "user_agent": _browser(s.user_agent), "ref": s.ref} for s in live]
+        options = [{"label": f"{s.username} · {s.ip or 'unknown address'} · since {_when(s.created_at)}", "value": s.ref}
+                   for s in live if s.role in allowed and s.ref != mine]
+        return rows, SESSION_COLUMNS, options
+
+    @app.callback(
+        Output("audit-session-msg", "children"),
+        Output("audit-changed", "data"),
+        Input("audit-end", "submit_n_clicks"),
+        State("audit-session-pick", "value"),
+        State("audit-changed", "data"),
+        prevent_initial_call=True,
+    )
+    def end_session(n, ref, changed):
+        if not n or not ref:
+            return callout("Pick a session first.", tone="warn") if n else no_update, no_update
+        store, me = user_store(), current_user()
+        target = next((s for s in store.sessions() if s.ref == ref), None)
+        if target is None:
+            return callout("That session has already ended.", tone="info"), (changed or 0) + 1
+        if target.role not in assignable_roles(me) or ref == _session_ref():
+            audit("end session", category="security", target=target.username, outcome="denied", detail={"session": ref, "role": target.role})
+            return callout("Only root can end administrator and root sessions; use Sign out for your own.", tone="warn"), no_update
+        store.end_session(target.id, f"ended by {me.username}")
+        audit("end session", category="admin", target=target.username, detail={"session": ref, "ip": target.ip})
+        return callout(f"Ended {target.username}'s session; that browser is signed out.", tone="good"), (changed or 0) + 1
+
+
+def _filters(period, user, category, outcome, text, limit) -> Filters:
+    return Filters(since=_since(period), username=user or None, category=category or None, outcome=outcome or None,
+                   text=(text or "").strip()[:100] or None, limit=limit)
+
+
+def _since(period: Optional[str]) -> Optional[str]:
+    span = PERIODS.get(period or "24h", PERIODS["24h"])
+    return (datetime.now(timezone.utc) - span).isoformat(timespec="milliseconds") if span else None
+
+
+def _session_ref() -> str:
+    from flask import g
+
+    return g.get("session_ref", "")
+
+
+def _row(r: dict) -> dict:
+    return {
+        "when": _when(r["at"], seconds=True), "username": r["username"], "role": ROLE_LABELS.get(r["role"], r["role"]),
+        "kind": CATEGORIES.get(r["category"], r["category"]), "action": r["action"], "target": r["target"], "outcome": r["outcome"],
+        "ip": r["ip"], "session": r["session"], "detail": "" if r["detail"] == "{}" else r["detail"],
+    }
+
+
+def _cell(value) -> str:
+    """CSV cells that a spreadsheet won't run as a formula (=, +, -, @ at the start)."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def _when(stamp: Optional[str], seconds: bool = False) -> str:
+    if not stamp:
+        return ""
+    try:
+        return datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M:%S" if seconds else "%Y-%m-%d %H:%M")
+    except ValueError:
+        return stamp
+
+
+def _browser(agent: str) -> str:
+    for name in ("Edg/", "Chrome/", "Firefox/", "Safari/"):
+        if name in agent:
+            return {"Edg/": "Edge", "Chrome/": "Chrome", "Firefox/": "Firefox", "Safari/": "Safari"}[name] + (" · Windows" if "Windows" in agent else
+                                                                                                             " · Mac" if "Mac OS" in agent else "")
+    return agent[:40] or "unknown"
+
+
+def _field(label: str, control) -> html.Div:
+    return html.Div([html.Label(label, className="field-label"), control])

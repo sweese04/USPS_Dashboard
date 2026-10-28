@@ -93,8 +93,9 @@ def _now() -> str:
 
 
 class RequestStore:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, audit=None):
         self.path = Path(path)
+        self.audit = audit  # auth.audit.AuditLog, or None: every change of state is logged
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con, con:
             con.execute(SCHEMA)
@@ -133,6 +134,7 @@ class RequestStore:
 
     def create(self, author: User, *, kind: str, title: str, message: str, ops: list, problems: list, submit: bool) -> Request:
         if not author.can("contribute"):
+            self._log("save draft", author, "new", outcome="denied", detail={"kind": kind})
             raise RequestError("Your account can't propose changes.")
         if not (title or "").strip():
             raise RequestError("Give the request a title.")
@@ -145,6 +147,7 @@ class RequestStore:
             kind, title.strip(), (message or "").strip(), json.dumps(ops), json.dumps(problems),
             "submitted" if submit else "draft", author.id, author.username, now, now, now if submit else None,
         )
+        self._log("submit request" if submit else "save draft", author, new_id, detail={"kind": kind, "title": title.strip(), "changes": len(ops)})
         return self.get(new_id)
 
     def submit(self, request_id: int, user: User) -> Request:
@@ -153,11 +156,13 @@ class RequestStore:
             raise RequestError("This draft has blocking problems; fix them in a new request.")
         now = _now()
         self._write("UPDATE requests SET status = 'submitted', submitted_at = ?, updated_at = ? WHERE id = ?", now, now, request.id)
+        self._log("submit request", user, request.id, detail={"title": request.title})
         return self.get(request.id)
 
     def withdraw(self, request_id: int, user: User) -> Request:
         request = self._own(request_id, user, "submitted")
         self._write("UPDATE requests SET status = 'draft', updated_at = ? WHERE id = ?", _now(), request.id)
+        self._log("withdraw request", user, request.id, detail={"title": request.title})
         return self.get(request.id)
 
     def delete(self, request_id: int, user: User) -> None:
@@ -165,10 +170,12 @@ class RequestStore:
         if request is None:
             raise RequestError("That request no longer exists.")
         if request.author_id != user.id:
+            self._log("delete request", user, request.id, outcome="denied")
             raise RequestError("Only the author can delete a request.")
         if request.status not in ("draft", "rejected"):
             raise RequestError("Only drafts and rejected requests can be deleted.")
         self._write("DELETE FROM requests WHERE id = ?", request.id)
+        self._log("delete request", user, request.id, detail={"title": request.title})
 
     def reject(self, request_id: int, reviewer: User, comment: str) -> Request:
         request = self._reviewable(request_id, reviewer)
@@ -179,6 +186,7 @@ class RequestStore:
             "UPDATE requests SET status = 'rejected', reviewer_id = ?, reviewer = ?, reviewed_at = ?, review_comment = ?, updated_at = ? WHERE id = ?",
             reviewer.id, reviewer.username, now, comment.strip(), now, request.id,
         )
+        self._log("reject request", reviewer, request.id, detail={"title": request.title, "author": request.author, "comment": comment.strip()[:500]})
         return self.get(request.id)
 
     def mark_published(self, request_id: int, reviewer: User, comment: str, version: int) -> Request:
@@ -187,7 +195,10 @@ class RequestStore:
             "UPDATE requests SET status = 'published', reviewer_id = ?, reviewer = ?, reviewed_at = ?, review_comment = ?, version = ?, updated_at = ? WHERE id = ?",
             reviewer.id, reviewer.username, now, (comment or "").strip(), version, now, request_id,
         )
-        return self.get(request_id)
+        published = self.get(request_id)
+        self._log("approve and publish", reviewer, request_id,
+                  detail={"title": published.title if published else "", "author": published.author if published else "", "version": version})
+        return published
 
     def reviewable(self, request_id: int, reviewer: User) -> Request:
         return self._reviewable(request_id, reviewer)
@@ -198,6 +209,7 @@ class RequestStore:
             raise RequestError("That request no longer exists.")
         reason = can_review(reviewer, request)
         if reason:
+            self._log("review request", reviewer, request.id, outcome="denied", detail={"reason": reason})
             raise RequestError(reason)
         return request
 
@@ -206,10 +218,16 @@ class RequestStore:
         if request is None:
             raise RequestError("That request no longer exists.")
         if request.author_id != user.id:
+            self._log("change request", user, request.id, outcome="denied", detail={"reason": "not the author"})
             raise RequestError("Only the author can do that.")
         if request.status != status:
             raise RequestError(f"This request is {request.status_label.lower()}.")
         return request
+
+
+    def _log(self, action: str, user: User, request_id, outcome: str = "ok", detail: dict | None = None) -> None:
+        if self.audit is not None:
+            self.audit.record(action, category="data", user=user, target=f"request {request_id}", outcome=outcome, detail=detail)
 
 
 def _request(row: sqlite3.Row) -> Request:

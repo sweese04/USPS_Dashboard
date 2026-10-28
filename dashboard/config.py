@@ -15,6 +15,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 DB_PATH = DATA_DIR / "analytics.duckdb"
 USERS_DB_PATH = DATA_DIR / "users.db"
+AUDIT_DB_PATH = DATA_DIR / "audit.db"
 
 
 def _env_bool(name: str, default: str = "false") -> bool:
@@ -62,6 +63,20 @@ class Settings:
     session_hours: int = field(default_factory=lambda: _env_int("SESSION_HOURS", 12))
     # Set true when the app is served over HTTPS, so the session cookie is never sent in the clear.
     secure_cookies: bool = field(default_factory=lambda: _env_bool("SESSION_COOKIE_SECURE"))
+    # Minutes without a click before a sign-in ends (background polling doesn't count); 0 turns it off.
+    session_idle_minutes: int = field(default_factory=lambda: _env_int("SESSION_IDLE_MINUTES", 60))
+
+    # Activity log (auth/audit.py): sign-ins, page visits and actions, for administrators.
+    audit_db_path: str = field(default_factory=lambda: os.getenv("AUDIT_DB_PATH", str(AUDIT_DB_PATH)))
+    # Days of activity to keep; 0 keeps everything.
+    audit_retention_days: int = field(default_factory=lambda: _env_int("AUDIT_RETENTION_DAYS", 365))
+
+    # Hardening (dashboard/security.py)
+    # Largest request the server accepts, in MB (uploads arrive base64-encoded, a third bigger than the file).
+    max_request_mb: int = field(default_factory=lambda: _env_int("MAX_REQUEST_MB", 32))
+    # Set true only behind a reverse proxy you run: then X-Forwarded-For gives the client's address
+    # (for the activity log and sign-in limits), and /setup is refused, since every request looks local.
+    behind_proxy: bool = field(default_factory=lambda: _env_bool("BEHIND_PROXY"))
 
     @property
     def data_mode(self) -> str:

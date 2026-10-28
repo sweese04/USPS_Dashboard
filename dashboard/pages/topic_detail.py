@@ -16,6 +16,7 @@ from dash import Dash, Input, Output, State, dcc, html
 
 from ai import providers, writer
 from dashboard import command_hub as hub
+from dashboard.auth import audit
 from dashboard import forecast_explain, report_pdf
 from dashboard import indicator_view as iv
 from dashboard.components import callout, chart_type_picker, data_table, graph, page_header, panel
@@ -220,6 +221,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         except PdfError as exc:
             return None, callout(str(exc), tone="warn")
         filename = f"{view.indicator.id}-{time.strftime('%Y%m%d')}.pdf"
+        audit("download report", category="report", target=filename, detail={"topic": view.indicator.id, "lines": lines, "forecast": bool(forecast_on)})
         return dcc.send_bytes(pdf, filename), f"Saved {filename} ({page_count(pdf)} pages)."
 
 

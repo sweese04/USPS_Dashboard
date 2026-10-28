@@ -8,7 +8,8 @@ from pathlib import Path
 from dashboard.config import Settings
 
 USERS_DIR = Path(tempfile.mkdtemp(prefix="cx-users-"))
-MOCK = replace(Settings(), use_mock_db=True, users_db_path=str(USERS_DIR / "users.db"), secret_key="test-secret")
+MOCK = replace(Settings(), use_mock_db=True, users_db_path=str(USERS_DIR / "users.db"), audit_db_path=str(USERS_DIR / "audit.db"),
+               secret_key="test-secret")
 PASSWORD = "correct-horse"
 
 
@@ -22,6 +23,13 @@ def signed_in_client(app, role: str = "root"):
     """A test client whose session belongs to the `role` test account."""
     user = account(app, role)
     client = app.server.test_client()
-    with client.session_transaction() as session:
-        session["uid"], session["key"] = user.id, user.session_key
+    sign_in(app, client, user)
     return client
+
+
+def sign_in(app, client, user):
+    """Give `client` a live session for `user`, as signing in does."""
+    token, live = app.users.start_session(user, 1)
+    with client.session_transaction() as session:
+        session["uid"], session["key"], session["sid"] = user.id, user.session_key, token
+    return live

@@ -22,7 +22,7 @@ A production-ready Python web application built with Dash, Polars, and DuckDB fo
 - `/docs` – generated reference (table inventory)
 - `/tests` – boot and data-layer smoke tests
 
-Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **AI**: AI assistant (see below). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
+Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **AI**: AI assistant (see below). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete) and Activity log (`/audit`, administrators and root: every sign-in, page visit and action, and who is signed in now; see below). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
 
 ## Look and feel
 
@@ -100,7 +100,13 @@ python -m auth.users list                          # also: role <user> <role>, e
 python scripts/seed_accounts.py                    # one account per role, sign-ins written to accounts.txt (gitignored)
 ```
 
-Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Five wrong passwords for one username lock it for five minutes. Resetting a password or disabling an account signs it out everywhere. The last active root account can't be demoted, disabled or deleted.
+Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Passwords need at least 10 characters and can't be a common password or contain the username. Five wrong passwords for one username from one address lock it for five minutes (also 20 for a name from anywhere, or 30 from one address, in 15 minutes). Sessions are kept on the server: signing out ends one for good, an hour without a click ends it (`SESSION_IDLE_MINUTES`), and resetting a password, changing a role or disabling an account signs that account out everywhere. The last active root account can't be demoted, disabled or deleted.
+
+### Activity log and security
+
+**Activity log** (`/audit`, Administrator and Root) lists every sign-in (and failed attempt, with the reason), page visit, control used (which one, never what was typed), data change, account change, AI prompt and tool call, report download and refused action, with the address, browser and session. Filter by person, kind, outcome and period, search, and export CSV. **Check the log hasn't been edited** verifies the entries' HMAC chain. **Signed in now** lists open sessions and ends any of them (administrators: viewer, analyst and reviewer sessions; root: any). The log is `data/audit.db` (kept `AUDIT_RETENTION_DAYS`, default 365), with a copy of each entry in `logs/app.out.log`.
+
+The server also sends security headers (a hash-based Content-Security-Policy, no framing), refuses cross-site POSTs and requests over `MAX_REQUEST_MB`, and won't run the debugger on a network address. `docs/SECURITY.md` has the full audit, the mapping to MITRE's CWE Top 25 and ATT&CK, and what to set when deploying (HTTPS, `BEHIND_PROXY`, `HOST`). `python scripts/csp_check.py` (with `serve_check.py` running) opens every page in headless Chrome and reports any policy violation.
 
 ## AI assistant
 
@@ -153,6 +159,11 @@ All versions are kept; set `DATA_VERSIONS_KEEP` to keep only the newest N. Each 
 | `USERS_DB_PATH` | `data/users.db` | Accounts database |
 | `SECRET_KEY` | generated, in `data/.secret_key` | Signs the session cookie; set the same value on every worker |
 | `SESSION_HOURS` | `12` | How long a sign-in lasts |
+| `SESSION_IDLE_MINUTES` | `60` | Minutes without a click before a sign-in ends; `0` turns it off |
+| `AUDIT_DB_PATH` | `data/audit.db` | Activity log |
+| `AUDIT_RETENTION_DAYS` | `365` | Days of activity kept; `0` keeps everything |
+| `MAX_REQUEST_MB` | `32` | Largest request accepted (uploads arrive base64-encoded) |
+| `BEHIND_PROXY` | `false` | `true` behind your own HTTPS proxy: client addresses from X-Forwarded-For, `/setup` refused |
 | `SESSION_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS |
 | `VERSIONS_DIR` | `data/versions` | Published data versions |
 | `DATA_VERSIONS_KEEP` | `0` (all) | How many versions stay on disk |

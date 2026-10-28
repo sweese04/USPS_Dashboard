@@ -12,6 +12,7 @@ are kept per user and chat under uploads/assistant/.
 from __future__ import annotations
 
 import base64
+import hashlib
 import uuid
 from datetime import datetime
 
@@ -19,7 +20,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from ai import agent, providers
 from dashboard import assistant as tools
-from dashboard.auth import current_user
+from dashboard.auth import audit, audit_log, current_origin, current_user
 from dashboard.components import brand_logo, callout
 from dashboard.state import current_repo, data_service, uploads_dir
 
@@ -100,13 +101,16 @@ def register_callbacks(app: Dash, repo) -> None:
         saved, refused = list(pending or []), []
         for content, name in zip(contents, names):
             name = tools.safe_name(name)
-            if not name.lower().endswith(tools.ALLOWED_SUFFIXES):
+            data = base64.b64decode(content.split(",", 1)[1]) if name.lower().endswith(tools.ALLOWED_SUFFIXES) else b""
+            if not data or len(data) > MAX_UPLOAD:  # the widget's limit only runs in the browser
                 refused.append(name)
+                audit("attach file", category="ai", target=name, outcome="denied", detail={"chat": chat_id, "bytes": len(data)})
                 continue
-            (folder / name).write_bytes(base64.b64decode(content.split(",", 1)[1]))
+            (folder / name).write_bytes(data)
+            audit("attach file", category="ai", target=name, detail={"chat": chat_id, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
             if name not in saved:
                 saved.append(name)
-        note = f"Only CSV and Excel files can be attached; skipped {', '.join(refused)}." if refused else no_update
+        note = f"Only CSV and Excel files up to {MAX_UPLOAD // 2**20} MB can be attached; skipped {', '.join(refused)}." if refused else no_update
         return chat_id, saved, note
 
     @app.callback(Output("ai-chips", "children"), Input("ai-pending", "data"))
@@ -142,7 +146,9 @@ def register_callbacks(app: Dash, repo) -> None:
         if not status.ready:
             return (messages + [user_msg, {"role": "assistant", "text": "", "error": status.message, "steps": []}],
                     chat_id, [], "", None, None, True)
-        context = tools.Context(user=user, repo=current_repo(), data=data_service(), folder=tools.chat_folder(uploads_dir(), user, chat_id))
+        context = tools.Context(user=user, repo=current_repo(), data=data_service(), folder=tools.chat_folder(uploads_dir(), user, chat_id),
+                                audit=audit_log(), origin=current_origin())
+        audit("ask the assistant", category="ai", target=chat_id, detail={"prompt": text[:2000], "files": list(pending or []), "model": provider.description})
         toolset = tools.build_tools(context)
         run = agent.Run(provider, toolset, tools.system_prompt(context, toolset), messages,
                         text + (f"\n(Just attached: {', '.join(pending)})" if pending else ""), owner=user.id)

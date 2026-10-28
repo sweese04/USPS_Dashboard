@@ -4,7 +4,7 @@ from __future__ import annotations
 from dash import Dash, Input, Output, State, dcc, html, no_update
 
 from auth.users import MIN_PASSWORD, ROLE_HINTS, UserError
-from dashboard.auth import access_denied, current_user, refresh_session, user_store
+from dashboard.auth import access_denied, audit, current_user, refresh_session, user_store
 from dashboard.components import callout, page_header, panel
 
 PATH = "/account"
@@ -69,14 +69,30 @@ def register_callbacks(app: Dash, repo) -> None:
             return no_update, no_update, no_update, no_update
         store, user = user_store(), current_user()
         if not store.verify(user.id, current):
+            # Someone guessing from a borrowed session: after a few tries every session of the account ends.
+            misses = _misses.get(user.id, 0) + 1
+            _misses[user.id] = misses
+            audit("change own password", category="auth", outcome="failed", detail={"reason": "wrong current password", "attempt": misses})
+            if misses >= MAX_MISSES:
+                _misses.pop(user.id, None)
+                store.end_sessions(user.id, "too many wrong passwords")
+                audit("sign out everywhere", category="security", outcome="denied", detail={"reason": "too many wrong current passwords"})
+                return callout("Too many wrong passwords; you've been signed out.", tone="warn"), "", "", ""
             return callout("Your current password isn't right.", tone="warn"), "", no_update, no_update
+        _misses.pop(user.id, None)
         if new != confirm:
             return callout("The new passwords don't match.", tone="warn"), no_update, no_update, ""
         try:
             refresh_session(store.set_password(user.id, new))
         except UserError as exc:
+            audit("change own password", category="auth", outcome="failed", detail={"reason": str(exc)})
             return callout(str(exc), tone="warn"), no_update, no_update, no_update
+        audit("change own password", category="auth")
         return callout("Password changed.", tone="good"), "", "", ""
+
+
+MAX_MISSES = 5
+_misses: dict[int, int] = {}  # wrong current passwords in a row, per account
 
 
 def _field(label: str, input_id: str, autocomplete: str) -> html.Div:

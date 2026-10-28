@@ -13,8 +13,9 @@ import dash
 import duckdb
 from dash import Dash, html
 
+from auth.audit import AuditLog
 from auth.users import UserStore
-from dashboard import auth, theme  # noqa: F401  (theme registers the Plotly template)
+from dashboard import auth, security, theme  # noqa: F401  (theme registers the Plotly template)
 from dashboard.components import FONT_CSS
 from dashboard.config import DATA_DIR, Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
@@ -102,7 +103,9 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     atexit.register(db.close)
     repo = AnalyticsRepository(db)
     users = users or UserStore(cfg.users_db_path)
-    data = DataService(db, versions, RequestStore(paths.workspace), repo)
+    activity = AuditLog(cfg.audit_db_path, auth.app_secret(cfg))
+    activity.prune(cfg.audit_retention_days)
+    data = DataService(db, versions, RequestStore(paths.workspace, audit=activity), repo, audit=activity)
 
     app = Dash(
         __name__,
@@ -115,7 +118,8 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
         meta_tags=[{"name": "viewport", "content": "width=device-width, initial-scale=1"}],
     )
 
-    auth.init_app(app, cfg, users)
+    security.init_app(app.server, cfg)  # first, so cross-site and oversized requests are refused before anything else runs
+    auth.init_app(app, cfg, users, activity)
     app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads)
     app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
@@ -137,12 +141,16 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
 
     @app.server.get("/healthz")
     def healthz():
-        return db.health()
+        # Public, for uptime checks: details (file paths, table names) only for administrators.
+        health = db.health()
+        return health if auth.can("audit") else {"ok": health["ok"]}
 
     # Exposed for tests and tooling.
     app.db = db
     app.repo = repo
     app.users = users
+    app.audit = activity
     app.data = data
+    activity.record("server started", category="security", username="system", detail={"data": cfg.data_mode, "version": data.version})
     logger.info("App ready (%s data, version %s: %s)", cfg.data_mode, data.version, db.database_path)
     return app

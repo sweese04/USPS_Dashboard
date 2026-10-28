@@ -10,11 +10,18 @@ so a viewer can't fetch an analyst page's data by calling its callbacks directly
 
 With no accounts yet, /login sends the first visitor to /setup to create the
 root account; that page only answers requests from this machine.
+
+Sessions are kept on the server (the `sessions` table in the users database):
+the cookie holds a random token, signing out ends it for good, it ends after
+SESSION_IDLE_MINUTES without a click, and administrators can end any session
+from the Activity log. Every sign-in, page visit, control used and refusal is
+written to the activity log (auth/audit.py).
 """
 from __future__ import annotations
 
 import functools
 import hmac
+import json
 import logging
 import secrets
 import threading
@@ -28,7 +35,8 @@ from dash import Dash, html
 from dash.exceptions import PreventUpdate
 from flask import Response, current_app, g, has_request_context, redirect, render_template_string, request, session
 
-from auth.users import MIN_PASSWORD, PERMISSION_LABELS, User, UserError, UserStore
+from auth.audit import AuditLog, Origin, request_origin
+from auth.users import MIN_PASSWORD, PERMISSION_LABELS, Session, User, UserError, UserStore
 from dashboard.components import FONT_CSS, brand_logo_src, page_header
 from dashboard.config import Settings
 
@@ -37,6 +45,12 @@ logger = logging.getLogger(__name__)
 PUBLIC_PATHS = {"/login", "/logout", "/setup", "/healthz", "/_favicon.ico"}
 PUBLIC_PREFIXES = ("/assets/",)  # the login page's stylesheets; nothing private is kept there
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
+PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded", "X-Forwarded-Host")
+# Controls a person uses; changes to other props come from callbacks and aren't logged as actions.
+LOAD_SECONDS = 2.5
+_page_opened: dict = {}  # session reference -> when its last page opened
+USER_PROPS = {"n_clicks", "submit_n_clicks", "value", "contents", "active_cell", "selected_rows", "clickData", "n_submit",
+              "start_date", "end_date", "date"}
 
 
 # --- who is signed in --------------------------------------------------------------
@@ -48,6 +62,21 @@ def current_user() -> Optional[User]:
 
 def user_store() -> UserStore:
     return current_app.extensions["cx_users"]
+
+
+def audit_log() -> AuditLog:
+    return current_app.extensions["cx_audit"]
+
+
+def audit(action: str, *, category: str, target="", detail: dict | None = None, outcome: str = "ok", user=None, username=None,
+          origin: Origin | None = None) -> None:
+    """Write one event to the activity log, as the signed-in user unless told otherwise."""
+    if has_request_context() and "cx_audit" in current_app.extensions:
+        audit_log().record(action, category=category, target=target, detail=detail, outcome=outcome, user=user, username=username, origin=origin)
+
+
+def current_origin() -> Origin:
+    return request_origin()
 
 
 def can(permission: str) -> bool:
@@ -70,7 +99,17 @@ def guard_layout(layout: Callable, permission: str) -> Callable:
 
     @functools.wraps(layout)
     def guarded(**kwargs):
-        return layout(**kwargs) if can(permission) else access_denied(permission)
+        path = request.get_json(silent=True) if has_request_context() and request.is_json else None
+        where = _page_path(path) or layout.__module__.rsplit(".", 1)[-1]
+        if not can(permission):
+            audit("open page", category="security", target=where, outcome="denied", detail={"needs": permission})
+            return access_denied(permission)
+        audit("open page", category="page", target=where, detail={k: v for k, v in kwargs.items() if isinstance(v, (str, int))} or None)
+        if has_request_context():
+            if len(_page_opened) > 5000:
+                _page_opened.clear()
+            _page_opened[g.get("session_ref")] = time.monotonic()
+        return layout(**kwargs)
 
     return guarded
 
@@ -90,6 +129,7 @@ class PermissionGatedApp:
             @functools.wraps(func)
             def gated(*a, **kw):
                 if not can(permission):
+                    audit("run callback", category="security", target=func.__name__, outcome="denied", detail={"needs": permission})
                     raise PreventUpdate
                 return func(*a, **kw)
 
@@ -104,10 +144,17 @@ class PermissionGatedApp:
 # --- wiring ------------------------------------------------------------------------
 
 
-def init_app(app: Dash, cfg: Settings, store: UserStore) -> None:
+def app_secret(cfg: Settings) -> str:
+    """SECRET_KEY, or the key generated on first run and kept next to the users database."""
+    return cfg.secret_key or _stored_secret(Path(cfg.users_db_path).parent / ".secret_key")
+
+
+def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) -> None:
     server = app.server
     server.extensions["cx_users"] = store
-    server.secret_key = cfg.secret_key or _stored_secret(Path(cfg.users_db_path).parent / ".secret_key")
+    server.extensions["cx_audit"] = audit_store
+    server.extensions["cx_settings"] = cfg
+    server.secret_key = app_secret(cfg)
     server.config.update(
         SESSION_COOKIE_NAME="cx_session",
         SESSION_COOKIE_HTTPONLY=True,
@@ -115,12 +162,18 @@ def init_app(app: Dash, cfg: Settings, store: UserStore) -> None:
         SESSION_COOKIE_SECURE=cfg.secure_cookies,
         PERMANENT_SESSION_LIFETIME=timedelta(hours=cfg.session_hours),
     )
-    throttle = _Throttle()
+    # Brute force (MITRE ATT&CK T1110): one name from one place, one name from anywhere (distributed guessing),
+    # and one place trying many names (password spraying).
+    per_pair, per_name, per_client = _Throttle(5, 300.0), _Throttle(20, 900.0), _Throttle(30, 900.0)
+    ui_seen = _Recent(1.5)
 
     @server.before_request
     def require_login():
-        g.user = _session_user(store)
+        triggers = dash_triggers()
+        g.user = _session_user(store, cfg, background=triggers is not None and _background(triggers))
         path = request.path
+        if g.user and triggers:
+            _audit_controls(triggers, ui_seen)
         if g.user or path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
             return None
         if path.startswith("/_"):  # Dash's layout, callback and script requests: answer, don't redirect
@@ -138,20 +191,28 @@ def init_app(app: Dash, cfg: Settings, store: UserStore) -> None:
         if request.args.get("signed_out"):
             notice = "You're signed out."
         if request.method == "POST":
-            username = request.form.get("username", "").strip()
-            key = (request.remote_addr, username.lower())
+            username = request.form.get("username", "").strip()[:64]
+            name, client = username.lower(), request.remote_addr
             if not _csrf_ok():
                 error = "The form expired. Try again."
-            elif throttle.locked(key):
+                audit("sign in", category="auth", username=username or "anonymous", outcome="failed", detail={"reason": "form expired"})
+            elif per_pair.locked((client, name)) or per_name.locked(name) or per_client.locked(client):
                 error = "Too many failed attempts. Wait a few minutes, then try again."
+                audit("sign in", category="security", username=username or "anonymous", outcome="denied", detail={"reason": "locked out"})
             else:
                 user = store.authenticate(username, request.form.get("password", ""))
                 if user:
-                    throttle.clear(key)
-                    _start_session(user)
+                    per_pair.clear((client, name))
+                    _start_session(store, cfg, user)
+                    audit("sign in", category="auth", user=user)
                     logger.info("Sign-in: %s (%s)", user.username, user.role)
                     return redirect(target)
-                throttle.fail(key)
+                for throttle, key in ((per_pair, (client, name)), (per_name, name), (per_client, client)):
+                    throttle.fail(key)
+                known = store.find(username)
+                reason = "account disabled" if known and not known.active else "wrong password" if known else "unknown username"
+                audit("sign in", category="auth", username=username or "anonymous", outcome="failed", detail={"reason": reason},
+                      user=known)
                 logger.warning("Failed sign-in for %r from %s", username, request.remote_addr)
                 error = "That username and password don't match an enabled account."
         return _render("login", cfg, error=error, notice=notice, username=username, next=target), 401 if error else 200
@@ -160,7 +221,10 @@ def init_app(app: Dash, cfg: Settings, store: UserStore) -> None:
     def setup():
         if store.count() > 0:
             return redirect("/login")
-        local = request.remote_addr in LOCAL_ADDRESSES
+        # Behind a proxy every request arrives from the proxy's (often local) address, so "local" proves nothing.
+        local = request.remote_addr in LOCAL_ADDRESSES and not cfg.behind_proxy and not any(h in request.headers for h in PROXY_HEADERS)
+        if request.method == "POST" and not local:
+            audit("create root account", category="security", outcome="denied", detail={"reason": "not from this machine"})
         error, username, display_name = None, "", ""
         if request.method == "POST" and local:
             username = request.form.get("username", "").strip()
@@ -176,39 +240,93 @@ def init_app(app: Dash, cfg: Settings, store: UserStore) -> None:
                 except UserError as exc:
                     error = str(exc)
                 else:
-                    _start_session(user)
+                    _start_session(store, cfg, user)
+                    audit("create root account", category="admin", user=user, target=user.username)
                     logger.info("Root account created: %s", user.username)
                     return redirect("/")
         return _render("setup", cfg, error=error, local=local, username=username, display_name=display_name), 200 if local else 403
 
     @server.route("/logout")
     def logout():
+        if g.get("session_ref"):
+            store.end_session(g.session_ref, "signed out")
+            audit("sign out", category="auth")
         session.clear()
         return redirect("/login?signed_out=1")
 
 
-def _session_user(store: UserStore) -> Optional[User]:
-    user_id = session.get("uid")
+def _session_user(store: UserStore, cfg: Settings, background: bool = False) -> Optional[User]:
+    user_id, token = session.get("uid"), session.get("sid", "")
     if not user_id:
         return None
-    user = store.get(user_id)
+    live = store.check_session(token, cfg.session_idle_minutes, touch=not background)
+    user = store.get(user_id) if live and live.user_id == user_id else None
     # A password reset or disabling the account changes its session key, which ends every session it had.
     if user is None or not user.active or not hmac.compare_digest(user.session_key, session.get("key", "")):
+        if user_id and live is None and token:
+            audit("session ended", category="auth", username=session.get("name", "unknown"), detail={"reason": "ended, expired or idle"})
         session.clear()
         return None
+    g.session_ref = live.ref
     return user
 
 
-def _start_session(user: User) -> None:
-    session.clear()
+def _start_session(store: UserStore, cfg: Settings, user: User) -> Session:
+    token, live = store.start_session(user, cfg.session_hours, request.remote_addr or "", (request.user_agent.string or "")[:200])
+    session.clear()  # a fresh cookie, so a session id planted before sign-in is worthless
     session.permanent = True
     session["uid"] = user.id
     session["key"] = user.session_key
+    session["sid"] = token
+    session["name"] = user.username
+    g.session_ref = live.ref
+    return live
+
+
+def dash_triggers() -> Optional[list[str]]:
+    """For a Dash callback request, the props that changed (["id.prop", ...]); None for any other request."""
+    if request.method != "POST" or request.path != "/_dash-update-component":
+        return None
+    body = request.get_json(silent=True)
+    return [str(p) for p in body.get("changedPropIds") or []] if isinstance(body, dict) else []
+
+
+def _background(triggers: list[str]) -> bool:
+    """A timer's poll or the page loading, not the person doing something (doesn't keep an idle session alive)."""
+    return not triggers or all(t.endswith(".n_intervals") for t in triggers)
+
+
+def _audit_controls(triggers: list[str], seen: "_Recent") -> None:
+    """Log each control a person uses: which one, never what was typed into it."""
+    used = sorted({t for t in triggers if t.rsplit(".", 1)[-1] in USER_PROPS})
+    # Right after a page opens its callbacks fill in its own controls; that's the page loading, not the person.
+    loading = time.monotonic() - _page_opened.get(g.get("session_ref"), -LOAD_SECONDS) < LOAD_SECONDS
+    if not used or loading or not seen.first((g.get("session_ref"), tuple(used))):  # one click often runs several callbacks
+        return
+    body = request.get_json(silent=True) or {}
+    audit("use control", category="ui", target=", ".join(_readable(t) for t in used), detail={"output": str(body.get("output", ""))[:300]})
+
+
+def _readable(prop: str) -> str:
+    component, _, name = prop.rpartition(".")
+    if component.startswith("{"):
+        try:
+            component = " ".join(str(v) for v in json.loads(component).values())
+        except ValueError:
+            pass
+    return f"{component} ({name})"
+
+
+def _page_path(body) -> str:
+    for item in (body or {}).get("inputs", []) if isinstance(body, dict) else []:
+        if isinstance(item, dict) and item.get("property") == "pathname":
+            return str(item.get("value") or "")
+    return ""
 
 
 def refresh_session(user: User) -> None:
-    """Keep the current browser signed in after its own password change (which rotates the key)."""
-    session["key"] = user.session_key
+    """Keep the current browser signed in after its own password change (which ends every session, this one too)."""
+    _start_session(user_store(), current_app.extensions["cx_settings"], user)
 
 
 def _csrf_token() -> str:
@@ -245,31 +363,51 @@ def _stored_secret(path: Path) -> str:
 
 
 class _Throttle:
-    """Locks a (client, username) pair out for a while after repeated wrong passwords."""
+    """Locks a key (a client, a username, or both) out for a while after `limit` failures within `window` seconds."""
 
-    LIMIT, WINDOW = 5, 300.0
-
-    def __init__(self):
-        self._fails: dict[tuple, list[float]] = {}
+    def __init__(self, limit: int = 5, window: float = 300.0):
+        self.limit, self.window = limit, window
+        self._fails: dict = {}
         self._lock = threading.Lock()
 
     def _recent(self, key) -> list[float]:
-        cutoff = time.monotonic() - self.WINDOW
+        cutoff = time.monotonic() - self.window
         fails = [t for t in self._fails.get(key, []) if t > cutoff]
-        self._fails[key] = fails
+        if fails:
+            self._fails[key] = fails
+        else:
+            self._fails.pop(key, None)  # don't grow without bound under a spray of random names
         return fails
 
     def locked(self, key) -> bool:
         with self._lock:
-            return len(self._recent(key)) >= self.LIMIT
+            return len(self._recent(key)) >= self.limit
 
     def fail(self, key) -> None:
         with self._lock:
-            self._recent(key).append(time.monotonic())
+            self._fails[key] = self._recent(key) + [time.monotonic()]
 
     def clear(self, key) -> None:
         with self._lock:
             self._fails.pop(key, None)
+
+
+class _Recent:
+    """Remembers keys for a few seconds: `first(key)` is True only the first time within the window."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self._seen: dict = {}
+        self._lock = threading.Lock()
+
+    def first(self, key) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            if len(self._seen) > 5000:
+                self._seen = {k: t for k, t in self._seen.items() if now - t < self.seconds}
+            fresh = now - self._seen.get(key, -self.seconds) >= self.seconds
+            self._seen[key] = now
+            return fresh
 
 
 # --- the login and setup pages (plain HTML, outside Dash) ----------------------------

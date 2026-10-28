@@ -17,8 +17,16 @@ app = create_app(settings)
 server = app.server
 
 
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
 def main() -> None:
-    if not settings.debug:
+    debug = settings.debug
+    if debug and settings.host not in LOOPBACK:
+        # The debugger runs any Python typed into an error page: never offer it to the network.
+        logging.getLogger(__name__).error("DEBUG=true needs HOST=127.0.0.1; serving without the debugger on %s.", settings.host)
+        debug = False
+    if not debug:
         try:
             from waitress import serve
         except ImportError:
@@ -29,7 +37,7 @@ def main() -> None:
             # channel_timeout: a PDF with AI write-ups from a local model can take minutes to answer.
             serve(server, host=settings.host, port=settings.port, threads=8, channel_timeout=900)
             return
-    app.run(host=settings.host, port=settings.port, debug=settings.debug)
+    app.run(host=settings.host, port=settings.port, debug=debug)
 
 
 if __name__ == "__main__":

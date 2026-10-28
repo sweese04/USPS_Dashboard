@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Optional
@@ -22,6 +22,7 @@ from typing import Optional
 import plotly.graph_objects as go
 
 from ai.agent import Tool, ToolError, ToolResult, describe_tools
+from auth.audit import AuditLog, Origin
 from auth.users import User
 from dashboard import indicator_view as iv
 from dashboard.theme import color_map, restyle
@@ -43,6 +44,8 @@ class Context:
     repo: AnalyticsRepository
     data: object  # models.publishing.DataService
     folder: Path  # this chat's files
+    audit: Optional[AuditLog] = None  # each tool call is logged as the user, from where they sent the task
+    origin: Origin = field(default_factory=Origin)
 
 
 def chat_folder(uploads: Path, user: User, chat_id: str) -> Path:
@@ -84,6 +87,28 @@ Tools:
 
 
 def build_tools(ctx: Context) -> list[Tool]:
+    return [_logged(ctx, tool) for tool in _tools(ctx)]
+
+
+def _logged(ctx: Context, tool: Tool) -> Tool:
+    if ctx.audit is None:
+        return tool
+
+    def run(args: dict) -> ToolResult:
+        shown = {k: (v if len(str(v)) <= 300 else str(v)[:300] + "…") for k, v in (args or {}).items()}
+        try:
+            result = tool.run(args)
+        except ToolError as exc:
+            ctx.audit.record(f"AI tool: {tool.name}", category="ai", user=ctx.user, origin=ctx.origin, outcome="failed",
+                             target=ctx.folder.name, detail={"args": shown, "error": str(exc)[:300]})
+            raise
+        ctx.audit.record(f"AI tool: {tool.name}", category="ai", user=ctx.user, origin=ctx.origin, target=ctx.folder.name, detail={"args": shown})
+        return result
+
+    return Tool(tool.name, tool.description, tool.params, run)
+
+
+def _tools(ctx: Context) -> list[Tool]:
     t = _Tools(ctx)
     return [
         Tool("list_files", "List the files attached to this chat, with their sheets and tables.", {}, t.list_files),

@@ -19,6 +19,8 @@ pdfplumber==0.11.10
 pillow==13.0.0
 # Excel uploads on the Add data page (models/tabular.py)
 openpyxl==3.1.5
+# openpyxl parses workbook XML with it when installed: no entity-expansion or external-entity attacks from uploads
+defusedxml==0.7.1
 # Claude as the AI provider (AI_PROVIDER=anthropic); Ollama and OpenAI-compatible servers need nothing extra
 anthropic==2.1.0
 

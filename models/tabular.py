@@ -21,6 +21,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import zipfile
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -28,6 +29,8 @@ from etl.normalize import parse_value, year_of
 from models import changes
 
 MAX_ROWS, MAX_COLS = 2000, 60
+# An .xlsx is a zip: refuse ones that unpack far bigger than any real sheet (decompression bombs).
+MAX_UNZIPPED, MAX_RATIO, MAX_SHEETS = 200 * 1024 * 1024, 200, 50
 NOTE_PREFIXES = ("source", "note", "base", "*", "†", "‡")
 
 
@@ -102,10 +105,11 @@ def read_excel(data: bytes) -> dict[str, list[list[str]]]:
     """Every sheet's cells as text, numbers written as they'd print (percent formats as '45%')."""
     import openpyxl
 
+    _check_zip(data)
     book = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     try:
         sheets = {}
-        for sheet in book.worksheets:
+        for sheet in book.worksheets[:MAX_SHEETS]:
             rows = []
             for row in sheet.iter_rows(max_row=MAX_ROWS, max_col=MAX_COLS):
                 rows.append([_excel_text(c.value, getattr(c, "number_format", "") or "") for c in row])
@@ -113,6 +117,16 @@ def read_excel(data: bytes) -> dict[str, list[list[str]]]:
         return sheets
     finally:
         book.close()
+
+
+def _check_zip(data: bytes) -> None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            unpacked = sum(info.file_size for info in archive.infolist())
+    except zipfile.BadZipFile:
+        raise ValueError("That isn't a valid Excel file.") from None
+    if unpacked > MAX_UNZIPPED or unpacked > MAX_RATIO * max(len(data), 1):
+        raise ValueError("That Excel file unpacks to far more data than a spreadsheet holds, so it wasn't opened.")
 
 
 def read_paste(text: str) -> list[list[str]]:

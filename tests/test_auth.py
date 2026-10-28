@@ -10,7 +10,7 @@ from pathlib import Path
 
 from auth.users import PERMISSIONS, ROLES, UserError, UserStore, assignable_roles, role_can
 from dashboard.factory import create_app
-from tests.support import MOCK, PASSWORD, account, signed_in_client
+from tests.support import MOCK, PASSWORD, account, sign_in, signed_in_client
 
 
 class UserStoreTest(unittest.TestCase):
@@ -42,7 +42,7 @@ class UserStoreTest(unittest.TestCase):
         self.assertEqual(can["viewer"], {"explore"})
         self.assertEqual(can["analyst"], {"explore", "workspace", "ai", "contribute"})
         self.assertEqual(can["reviewer"], {"explore", "workspace", "ai", "contribute", "review"})
-        self.assertEqual(can["admin"], {"explore", "workspace", "ai", "manage_users"})  # IT: no proposing or approving data
+        self.assertEqual(can["admin"], {"explore", "workspace", "ai", "manage_users", "audit"})  # IT: no proposing or approving data
         self.assertEqual(can["root"], set(PERMISSIONS))
         viewer = self.store.create("vic", PASSWORD, "viewer")
         disabled = self.store.update(viewer.id, active=False)
@@ -151,8 +151,7 @@ class SignInTest(unittest.TestCase):
     def test_password_reset_ends_other_sessions(self):
         user = self.app.users.find("test-reset") or self.app.users.create("test-reset", PASSWORD, "viewer")
         client = self.app.server.test_client()
-        with client.session_transaction() as session:
-            session["uid"], session["key"] = user.id, user.session_key
+        sign_in(self.app, client, user)
         self.assertEqual(client.get("/_dash-layout").status_code, 200)
         self.app.users.set_password(user.id, "a-new-password")
         self.assertEqual(client.get("/_dash-layout").status_code, 401)

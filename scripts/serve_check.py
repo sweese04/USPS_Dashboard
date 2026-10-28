@@ -25,7 +25,7 @@ PORT = int(ARGS[0]) if ARGS else 8061
 HOME = Path(tempfile.mkdtemp(prefix="cx-check-"))
 os.environ.update(USERS_DB_PATH=str(HOME / "users.db"), SECRET_KEY="check", PORT=str(PORT), HOST="127.0.0.1",
                   USE_MOCK_DB="false" if "--live" in sys.argv else "true",
-                  VERSIONS_DIR=str(HOME / "versions"), WORKSPACE_DB_PATH=str(HOME / "workspace.db"), UPLOADS_DIR=str(HOME / "uploads"))
+                  VERSIONS_DIR=str(HOME / "versions"), AUDIT_DB_PATH=str(HOME / "audit.db"), WORKSPACE_DB_PATH=str(HOME / "workspace.db"), UPLOADS_DIR=str(HOME / "uploads"))
 if "--ai" not in sys.argv:
     os.environ["AI_PROVIDER"] = "none"
 PASSWORD = "check-pass-1"

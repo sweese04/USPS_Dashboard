@@ -5,6 +5,8 @@ __pycache__/
 *.duckdb
 # Accounts and the session signing key (auth/users.py, dashboard/auth.py)
 data/users.db*
+# The activity log (auth/audit.py)
+data/audit.db*
 # Version history, change requests and uploaded files (utils/versions.py, models/requests.py)
 data/versions/
 data/workspace.db*
