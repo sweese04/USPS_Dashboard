@@ -1,0 +1,248 @@
+"""AI assistant: a chat where you give the AI a task and it works through it with the dashboard's tools.
+
+Attach a spreadsheet and ask it to chart it, find and compare published tables,
+or draft a new table or Topics graph. Each step it takes (reading a file,
+searching tables, drawing a chart, saving a draft) shows up in the chat as it
+happens, like a command-line agent. Drafts still go through review; the
+assistant can't publish anything.
+
+The conversation is kept for the browser tab (session storage); attached files
+are kept per user and chat under uploads/assistant/.
+"""
+from __future__ import annotations
+
+import base64
+import uuid
+from datetime import datetime
+
+from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+
+from ai import agent, providers
+from dashboard import assistant as tools
+from dashboard.auth import current_user
+from dashboard.components import callout
+from dashboard.state import current_repo, data_service, uploads_dir
+
+PATH = "/assistant"
+NAME = "AI assistant"
+ICON = "✧"
+SECTION = "AI"
+PERMISSION = "ai"
+
+POLL_MS = 1000
+MAX_UPLOAD = 20 * 1024 * 1024
+
+
+def layout(**_kwargs) -> html.Div:
+    status = providers.get_provider().status()
+    return html.Div(
+        [
+            dcc.Store(id="ai-chat", storage_type="session"),          # chat id
+            dcc.Store(id="ai-messages", storage_type="session", data=[]),
+            dcc.Store(id="ai-pending", storage_type="session", data=[]),  # files attached since the last message
+            dcc.Store(id="ai-run"),
+            dcc.Store(id="ai-live"),
+            dcc.Interval(id="ai-poll", interval=POLL_MS, disabled=True),
+            html.Div(
+                [
+                    html.Div([html.Div("AI", className="page-eyebrow"), html.H1(NAME, className="page-title")]),
+                    html.Div(
+                        [html.Span(status.message, className=f"ai-model {'ai-model-ok' if status.ready else 'ai-model-off'}"),
+                         html.Button("New chat", id="ai-new", className="btn btn-ghost", n_clicks=0)],
+                        className="ai-head-actions",
+                    ),
+                ],
+                className="ai-head",
+            ),
+            html.Div(id="ai-log", className="ai-log", role="log", **{"aria-live": "polite"}),
+            html.Div(
+                [
+                    html.Div(id="ai-chips", className="ai-chips"),
+                    html.Div(
+                        [
+                            dcc.Upload(html.Button("📎", className="ai-attach", title="Attach CSV or Excel files", type="button",
+                                                   **{"aria-label": "Attach files"}),
+                                       id="ai-upload", multiple=True, max_size=MAX_UPLOAD, accept=".csv,.txt,.tsv,.xlsx,.xlsm"),
+                            dcc.Textarea(id="ai-input", className="ai-input", placeholder="Give the assistant a task…  (Enter to send, Shift+Enter for a new line)",
+                                         disabled=not status.ready),
+                            html.Button("Send", id="ai-send", className="btn btn-primary ai-send", n_clicks=0, disabled=not status.ready),
+                        ],
+                        className="ai-compose-row",
+                    ),
+                    html.Div(id="ai-note", className="chat-note",
+                             children="Charts appear here. Drafts the assistant saves wait on Requests for you to submit; a reviewer approves them."
+                             if status.ready else f"The AI model isn't available: {status.message}"),
+                ],
+                className="ai-compose card",
+            ),
+        ],
+        className="ai-page",
+    )
+
+
+def register_callbacks(app: Dash, repo) -> None:
+    @app.callback(
+        Output("ai-chat", "data", allow_duplicate=True),
+        Output("ai-pending", "data", allow_duplicate=True),
+        Output("ai-note", "children", allow_duplicate=True),
+        Input("ai-upload", "contents"),
+        State("ai-upload", "filename"),
+        State("ai-chat", "data"),
+        State("ai-pending", "data"),
+        prevent_initial_call=True,
+    )
+    def attach(contents, names, chat_id, pending):
+        if not contents:
+            return no_update, no_update, no_update
+        chat_id = chat_id or uuid.uuid4().hex
+        folder = tools.chat_folder(uploads_dir(), current_user(), chat_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        saved, refused = list(pending or []), []
+        for content, name in zip(contents, names):
+            name = tools.safe_name(name)
+            if not name.lower().endswith(tools.ALLOWED_SUFFIXES):
+                refused.append(name)
+                continue
+            (folder / name).write_bytes(base64.b64decode(content.split(",", 1)[1]))
+            if name not in saved:
+                saved.append(name)
+        note = f"Only CSV and Excel files can be attached; skipped {', '.join(refused)}." if refused else no_update
+        return chat_id, saved, note
+
+    @app.callback(Output("ai-chips", "children"), Input("ai-pending", "data"))
+    def chips(pending):
+        return [html.Span(["📄 ", name], className="ai-chip") for name in pending or []]
+
+    @app.callback(
+        Output("ai-messages", "data", allow_duplicate=True),
+        Output("ai-chat", "data", allow_duplicate=True),
+        Output("ai-pending", "data", allow_duplicate=True),
+        Output("ai-input", "value"),
+        Output("ai-run", "data"),
+        Output("ai-live", "data", allow_duplicate=True),
+        Output("ai-poll", "disabled", allow_duplicate=True),
+        Input("ai-send", "n_clicks"),
+        State("ai-input", "value"),
+        State("ai-messages", "data"),
+        State("ai-chat", "data"),
+        State("ai-pending", "data"),
+        State("ai-run", "data"),
+        prevent_initial_call=True,
+    )
+    def send(n, text, messages, chat_id, pending, running):
+        text = (text or "").strip()
+        if not n or not text or (running and agent.get(running) and not agent.get(running).done):
+            return (no_update,) * 7
+        provider = providers.get_provider()
+        user = current_user()
+        chat_id = chat_id or uuid.uuid4().hex
+        messages = list(messages or [])
+        status = provider.status()
+        user_msg = {"role": "user", "text": text, "files": list(pending or []), "at": datetime.now().strftime("%H:%M")}
+        if not status.ready:
+            return (messages + [user_msg, {"role": "assistant", "text": "", "error": status.message, "steps": []}],
+                    chat_id, [], "", None, None, True)
+        context = tools.Context(user=user, repo=current_repo(), data=data_service(), folder=tools.chat_folder(uploads_dir(), user, chat_id))
+        toolset = tools.build_tools(context)
+        run = agent.Run(provider, toolset, tools.system_prompt(context, toolset), messages,
+                        text + (f"\n(Just attached: {', '.join(pending)})" if pending else ""), owner=user.id)
+        run_id = agent.start(run)
+        return messages + [user_msg], chat_id, [], "", run_id, {"steps": [], "running": True}, False
+
+    @app.callback(
+        Output("ai-messages", "data", allow_duplicate=True),
+        Output("ai-live", "data", allow_duplicate=True),
+        Output("ai-poll", "disabled", allow_duplicate=True),
+        Output("ai-run", "data", allow_duplicate=True),
+        Input("ai-poll", "n_intervals"),
+        State("ai-run", "data"),
+        State("ai-messages", "data"),
+        prevent_initial_call=True,
+    )
+    def poll(_n, run_id, messages):
+        run = agent.get(run_id)
+        if run is None or run.owner != current_user().id:
+            return no_update, None, True, None
+        events, done = run.snapshot()
+        steps = [_step(e) for e in events if e.kind == "step"]
+        if not done:
+            return no_update, {"steps": steps, "running": True}, False, no_update
+        final = next((e for e in reversed(events) if e.kind in ("reply", "error")), None)
+        reply = {"role": "assistant", "steps": steps, "text": final.text if final and final.kind == "reply" else "",
+                 "error": final.text if final and final.kind == "error" else None, "at": datetime.now().strftime("%H:%M")}
+        return list(messages or []) + [reply], None, True, None
+
+    @app.callback(
+        Output("ai-log", "children"),
+        Input("ai-messages", "data"),
+        Input("ai-live", "data"),
+    )
+    def render(messages, live):
+        items = [_render(m) for m in messages or []]
+        if live and live.get("running"):
+            items.append(_render({"role": "assistant", "steps": live.get("steps", []), "text": ""}, working=True))
+        if not items:
+            items = [_welcome()]
+        return items
+
+    @app.callback(
+        Output("ai-messages", "data", allow_duplicate=True),
+        Output("ai-chat", "data", allow_duplicate=True),
+        Output("ai-pending", "data", allow_duplicate=True),
+        Output("ai-live", "data", allow_duplicate=True),
+        Output("ai-poll", "disabled", allow_duplicate=True),
+        Output("ai-run", "data", allow_duplicate=True),
+        Input("ai-new", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def new_chat(n):
+        if not n:
+            return (no_update,) * 6
+        return [], None, [], None, True, None
+
+
+def _step(event: agent.Event) -> dict:
+    return {"tool": event.tool, "args": event.args, "summary": event.summary, "charts": event.charts, "links": event.links}
+
+
+TOOL_ICONS = {"read_file": "📄", "list_files": "📁", "search_tables": "🔎", "table_details": "📋", "get_values": "🔢", "chart_data": "📈",
+              "chart_file": "📈", "suggest_matches": "🧩", "list_graphs": "🗂", "draft_graph": "📝", "draft_table": "📝"}
+
+
+def _render(m: dict, working: bool = False) -> html.Div:
+    if m.get("role") == "user":
+        files = [html.Span(["📄 ", f], className="ai-chip") for f in m.get("files") or []]
+        return html.Div(html.Div([html.Div(files, className="ai-chips") if files else None, html.Div(m.get("text", ""), className="chat-text")],
+                                 className="ai-bubble ai-bubble-user"), className="ai-row ai-row-user")
+    parts = []
+    for s in m.get("steps") or []:
+        parts.append(html.Div([html.Span(TOOL_ICONS.get(s["tool"], "⚙"), className="ai-step-icon", **{"aria-hidden": "true"}),
+                               html.Span(s["tool"].replace("_", " "), className="ai-step-tool"), html.Span(s.get("summary", ""), className="ai-step-text")],
+                              className="ai-step"))
+        for fig in s.get("charts") or []:
+            parts.append(dcc.Graph(figure=fig, config={"displaylogo": False, "responsive": True}, className="graph ai-chart", style={"height": "340px"}))
+        for link in s.get("links") or []:
+            parts.append(dcc.Link(link["label"] + " →", href=link["href"], className="ai-link"))
+    if working:
+        parts.append(html.Div([html.Span(className="chat-dot"), html.Span(className="chat-dot"), html.Span(className="chat-dot"),
+                               html.Span("Working…", className="ai-working-text")], className="ai-working"))
+    if m.get("text"):
+        parts.append(dcc.Markdown(m["text"], className="chat-text chat-markdown"))
+    if m.get("error"):
+        parts.append(callout(m["error"], tone="warn"))
+    return html.Div(html.Div([html.Div("✧", className="ai-avatar", **{"aria-hidden": "true"}), html.Div(parts, className="ai-body")],
+                             className="ai-bubble ai-bubble-assistant"), className="ai-row")
+
+
+def _welcome() -> html.Div:
+    tips = tools.welcome_tips(current_user())
+    return html.Div(
+        [
+            html.Div("✧", className="ai-welcome-mark", **{"aria-hidden": "true"}),
+            html.H2("What should we work on?", className="ai-welcome-title"),
+            html.P("Attach a spreadsheet with 📎 and ask for a chart, ask about the published tables, or have a new table or Topics graph "
+                   "drafted. You'll see each step as the assistant works.", className="guide-text"),
+            html.Div([html.Button(t, className="ai-tip", type="button", **{"data-tip": t}) for t in tips], className="ai-tips"),
+        ],
+        className="ai-welcome",
+    )

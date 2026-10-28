@@ -16,13 +16,13 @@ A production-ready Python web application built with Dash, Polars, and DuckDB fo
 - `/dashboard` – Dash app factory, shell layout, sign-in (`dashboard/auth.py`), theme, and `pages/`
 - `/data` – local datasets, the analytical database, its published versions and the request store
 - `/models` – domain logic and query/repository layer; `models/indicators.py` holds the Topics graph definitions; `changes.py`, `requests.py` and `publishing.py` the change requests; `tabular.py` and `matching.py` reading and matching new tables
-- `/ai` – AI providers, the write-up drafter and checker, and the spreadsheet scanner (`sheet_scan.py`)
+- `/ai` – AI providers, the write-up drafter and checker, the spreadsheet scanner (`sheet_scan.py`) and the assistant's agent loop (`agent.py`; its tools are in `dashboard/assistant.py`)
 - `/utils` – DuckDB connection manager, query cache, data versions, background jobs, mock data
 - `/scripts` – helper scripts (accounts, table inventory, visual checks: `serve_check.py` + `screenshots.py` write `screenshots/`)
 - `/docs` – generated reference (table inventory)
 - `/tests` – boot and data-layer smoke tests
 
-Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
+Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **AI**: AI assistant (see below). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
 
 ## Quick start
 
@@ -93,6 +93,17 @@ python scripts/seed_accounts.py                    # one account per role, sign-
 ```
 
 Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Five wrong passwords for one username lock it for five minutes. Resetting a password or disabling an account signs it out everywhere. The last active root account can't be demoted, disabled or deleted.
+
+## AI assistant
+
+**AI assistant** (`/assistant`, its own "AI" sidebar group; Analyst, Reviewer, Administrator and Root) is a chat where you give the AI a task and it works through it with the dashboard's tools, showing each step as it goes, like a command-line agent:
+
+- attach CSV or Excel files (📎) and ask it to read them, chart them, or draft them as a new table (matched to the published table it continues);
+- ask about the published data: it searches table titles, looks up rows and measures, and fetches values by year;
+- ask for charts: they're drawn in the chat, from published data or from an attached file;
+- ask for a new Topics graph: it's saved as a draft request with a preview.
+
+The assistant works with your account's permissions and **only saves drafts**: you submit them on Requests and a reviewer approves them, as with anything else. Every number it states has to come from a tool result. It runs on whichever model `AI_PROVIDER` / `AI_MODEL` configure (Ollama, an OpenAI-compatible server or Claude); bigger models follow multi-step tasks more reliably than an 8B laptop model. The conversation is kept for the browser tab; attached files are kept under `data/uploads/assistant/<user>/<chat>/`. `python scripts/assistant_trial.py` runs a couple of tasks against the configured model on mock data and prints each step.
 
 ## Changing the data: requests, review and versions
 

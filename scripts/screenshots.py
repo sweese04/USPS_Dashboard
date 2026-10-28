@@ -41,10 +41,20 @@ box.dispatchEvent(new Event('input', {bubbles: true}));
 setTimeout(() => document.getElementById('ad-read-paste').click(), 300);
 """
 PASTE_MODE_JS = "document.querySelectorAll('#ad-mode input')[1].click();"
+# Give the AI assistant a task (needs `serve_check.py --ai` and a running model), then wait for it.
+ASK_JS = r"""
+const box = document.getElementById('ai-input');
+const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+setter.call(box, 'Find the published table about total mail volume and chart First-Class Mail and Periodicals over the years.');
+box.dispatchEvent(new Event('input', {bubbles: true}));
+setTimeout(() => document.getElementById('ai-send').click(), 300);
+"""
 SHOTS = {
     "analyst": [
         ("/add-data", "add_data_paste.png", [PASTE_MODE_JS, PASTE_JS]),
         ("/builder", "graph_builder.png", None),
+        ("/assistant", "assistant_empty.png", None),
+        ("/assistant", "assistant_chat.png", [ASK_JS, "WAIT:75"]),
     ],
     "reviewer": [("/requests?id=1", "request_review.png", None), ("/requests?id=2", "request_graph.png", None)],
     "root": [("/versions", "data_versions.png", None), ("/users", "users_root.png", None)],
@@ -127,6 +137,9 @@ def shoot(cookie: str, shots: list, width: int = 1440, height: int = 1000) -> No
             tools.send("Page.navigate", url=BASE + path)
             time.sleep(6)
             for js in scripts or []:
+                if js.startswith("WAIT:"):  # let a slow step (the AI model) finish
+                    time.sleep(float(js[5:]))
+                    continue
                 tools.send("Runtime.evaluate", expression=js)
                 time.sleep(2.5)
             metrics = tools.send("Page.getLayoutMetrics")

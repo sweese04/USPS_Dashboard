@@ -1,6 +1,6 @@
 """Serve the dashboard on mock data for visual checks, with test accounts and sample requests.
 
-    python scripts/serve_check.py [port]          # default 8061
+    python scripts/serve_check.py [port] [--ai]   # default 8061; --ai keeps the configured AI model (else AI is off)
 
 Everything (accounts, versions, requests) lives in a throwaway temp folder, so
 the real data/ folder is never touched. Accounts: root, reviewer, analyst,
@@ -18,10 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8061
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+PORT = int(ARGS[0]) if ARGS else 8061
 HOME = Path(tempfile.mkdtemp(prefix="cx-check-"))
-os.environ.update(USE_MOCK_DB="true", USERS_DB_PATH=str(HOME / "users.db"), SECRET_KEY="check", PORT=str(PORT), HOST="127.0.0.1",
-                  AI_PROVIDER="none")
+os.environ.update(USE_MOCK_DB="true", USERS_DB_PATH=str(HOME / "users.db"), SECRET_KEY="check", PORT=str(PORT), HOST="127.0.0.1")
+if "--ai" not in sys.argv:
+    os.environ["AI_PROVIDER"] = "none"
 PASSWORD = "check-pass-1"
 
 from auth.users import UserStore  # noqa: E402
