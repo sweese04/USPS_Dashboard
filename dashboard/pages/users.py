@@ -1,4 +1,8 @@
-"""Users: administrators add accounts, set their roles, reset passwords and disable or delete them."""
+"""Users: administrators add accounts, set their roles, reset passwords and disable or delete them.
+
+Administrators manage viewer, analyst and reviewer accounts; only root can make,
+change or remove administrator and root accounts.
+"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -6,7 +10,7 @@ from typing import Optional
 
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
-from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserError
+from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserError, assignable_roles
 from dashboard.auth import current_user, user_store
 from dashboard.components import callout, data_table, page_header, panel
 
@@ -14,9 +18,11 @@ PATH = "/users"
 NAME = "Users"
 ICON = "◉"
 SECTION = "Administration"
-ROLE = "admin"
+PERMISSION = "manage_users"
 
-ROLE_OPTIONS = [{"label": ROLE_LABELS[r], "value": r} for r in reversed(ROLES)]
+def role_options() -> list[dict]:
+    return [{"label": ROLE_LABELS[r], "value": r} for r in reversed(assignable_roles(current_user()))]
+
 STATUS_OPTIONS = [{"label": " Enabled", "value": "on"}, {"label": " Disabled", "value": "off"}]
 COLUMNS = [
     {"name": "Username", "id": "username"},
@@ -43,7 +49,7 @@ def layout(**_kwargs) -> html.Div:
                                 _field("Username", dcc.Input(id="users-new-username", className="text-input", autoComplete="off")),
                                 _field("Display name (optional)", dcc.Input(id="users-new-name", className="text-input", autoComplete="off")),
                                 _field("Password", dcc.Input(id="users-new-password", type="password", className="text-input", autoComplete="new-password")),
-                                _field("Role", dcc.Dropdown(id="users-new-role", options=ROLE_OPTIONS, value="viewer", clearable=False)),
+                                _field("Role", dcc.Dropdown(id="users-new-role", options=role_options(), value="analyst", clearable=False)),
                                 html.P(f"Passwords need at least {MIN_PASSWORD} characters. Share it with the person; they can change it under My account.", className="guide-text"),
                                 html.Button("Add account", id="users-create", className="btn btn-primary", n_clicks=0),
                                 html.Div(id="users-create-msg"),
@@ -56,7 +62,7 @@ def layout(**_kwargs) -> html.Div:
                         html.Div(
                             [
                                 _field("Account", dcc.Dropdown(id="users-pick", placeholder="Pick an account")),
-                                _field("Role", dcc.Dropdown(id="users-edit-role", options=ROLE_OPTIONS, clearable=False)),
+                                _field("Role", dcc.Dropdown(id="users-edit-role", options=role_options(), clearable=False)),
                                 _field("Status", dcc.RadioItems(id="users-edit-active", options=STATUS_OPTIONS, value="on", inline=True, className="option-list")),
                                 html.Button("Save role and status", id="users-save", className="btn btn-primary", n_clicks=0),
                                 _field("New password", dcc.Input(id="users-reset-password", type="password", className="text-input", autoComplete="new-password")),
@@ -113,20 +119,29 @@ def register_callbacks(app: Dash, repo) -> None:
         action = ctx.triggered_id if clicks.get(ctx.triggered_id) else None
         create_msg = edit_msg = None
         clear_new = clear_reset = no_update
+        allowed = assignable_roles(me)
         try:
             if action == "users-create":
+                if (new_role or "viewer") not in allowed:
+                    raise UserError("Only the root account can make administrator or root accounts.")
                 user = store.create(new_username, new_password, new_role or "viewer", new_name or "")
                 create_msg, clear_new = callout(f"Added {user.username} as {user.role_label}.", tone="good"), ""
             elif action:
                 target = store.get(pick) if pick else None
                 if target is None:
                     raise UserError("Pick an account first.")
+                if target.id == me.id and action != "users-reset":
+                    raise UserError("You can't change or delete your own account here; ask another administrator (or root).")
+                if target.role not in allowed:
+                    raise UserError(f"Only the root account can change {target.role_label.lower()} accounts.")
                 if action == "users-reset":
                     store.set_password(target.id, reset_password)
                     edit_msg, clear_reset = callout(f"{target.username}'s password is reset; they've been signed out.", tone="good"), ""
                 elif target.id == me.id:
-                    raise UserError("You can't change or delete your own account here; ask another administrator.")
+                    raise UserError("You can't change or delete your own account here; ask another administrator (or root).")
                 elif action == "users-save":
+                    if edit_role and edit_role not in allowed:
+                        raise UserError("Only the root account can make administrator or root accounts.")
                     user = store.update(target.id, role=edit_role or target.role, active=edit_active != "off")
                     edit_msg = callout(f"{user.username} is now {user.role_label}, {'enabled' if user.active else 'disabled'}.", tone="good")
                 elif action == "users-delete":

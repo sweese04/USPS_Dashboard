@@ -1,11 +1,17 @@
 """User accounts, stored in SQLite next to the analytics database.
 
-Accounts work like an operating system's: each has one role, and a role can do
-everything the roles below it can.
+Each account has one role. Roles grant permissions; most build on the one
+before, but administrators are IT staff rather than data staff:
 
-- viewer: the Explore pages (Welcome, Topics, Reports without AI write-ups).
-- analyst: also the Analyst workspace and AI write-ups.
-- admin: everything, plus managing accounts and refreshing the data cache.
+- viewer: views the Explore pages (Welcome, Topics, Reports without AI write-ups).
+- analyst: also the Analyst workspace and AI write-ups; builds graphs and
+  proposes data changes, which a reviewer must approve.
+- reviewer: everything an analyst can, plus approving other people's changes
+  (never their own).
+- admin: IT. Manages viewer, analyst and reviewer accounts and can view every
+  page, but doesn't propose or approve data changes.
+- root: everything, including making administrator accounts, approving any
+  change and rolling the data back to an earlier version.
 
 DuckDB stays read-only while the app runs, so accounts live in their own small
 SQLite file (USERS_DB_PATH, default data/users.db). Passwords are stored as
@@ -14,7 +20,7 @@ Werkzeug hashes, never in plain text.
 Command line (works while the app is running):
 
     python -m auth.users list
-    python -m auth.users create <username> --role admin
+    python -m auth.users create <username> --role root
     python -m auth.users passwd <username>
     python -m auth.users role <username> analyst
     python -m auth.users disable <username>      # or enable
@@ -36,12 +42,32 @@ from typing import Optional
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-ROLES = ("viewer", "analyst", "admin")  # lowest to highest
-ROLE_LABELS = {"viewer": "Viewer", "analyst": "Analyst", "admin": "Administrator"}
+ROLES = ("viewer", "analyst", "reviewer", "admin", "root")
+ROLE_LABELS = {"viewer": "Viewer", "analyst": "Analyst", "reviewer": "Reviewer", "admin": "Administrator", "root": "Root"}
 ROLE_HINTS = {
-    "viewer": "Explore pages only: Topics and Reports (no AI write-ups).",
-    "analyst": "Explore and the Analyst workspace, with AI write-ups.",
-    "admin": "Everything, plus managing accounts and refreshing data.",
+    "viewer": "Views the Explore pages: Topics and Reports (no AI write-ups).",
+    "analyst": "Also the Analyst workspace and AI write-ups. Builds graphs and proposes data changes for review.",
+    "reviewer": "Everything an analyst can, plus approving other people's change requests.",
+    "admin": "IT: manages viewer, analyst and reviewer accounts and can view every page. Doesn't change data.",
+    "root": "Everything: administrator accounts, approving any change, and rolling data back.",
+}
+_STAFF = frozenset({"analyst", "reviewer", "admin", "root"})
+# What each role may do. Pages and callbacks ask for a permission, never a role.
+PERMISSIONS = {
+    "explore": frozenset(ROLES),
+    "workspace": _STAFF,                                   # the Analyst workspace pages
+    "ai": _STAFF,                                          # AI write-ups
+    "contribute": frozenset({"analyst", "reviewer", "root"}),  # build graphs, propose data changes
+    "review": frozenset({"reviewer", "root"}),             # approve or reject other people's requests
+    "manage_users": frozenset({"admin", "root"}),
+    "manage_admins": frozenset({"root"}),                  # make, change or remove admin and root accounts
+    "rollback": frozenset({"root"}),                       # switch the published data to an earlier version
+}
+PERMISSION_LABELS = {
+    "explore": "any signed-in account", "workspace": "an Analyst, Reviewer, Administrator or Root account",
+    "ai": "an Analyst, Reviewer, Administrator or Root account", "contribute": "an Analyst, Reviewer or Root account",
+    "review": "a Reviewer or Root account", "manage_users": "an Administrator or Root account",
+    "manage_admins": "the Root account", "rollback": "the Root account",
 }
 MIN_PASSWORD = 8
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
@@ -84,12 +110,21 @@ class User:
     def role_label(self) -> str:
         return ROLE_LABELS.get(self.role, self.role)
 
-    def has_role(self, role: str) -> bool:
-        return self.active and role_rank(self.role) >= role_rank(role)
+    def can(self, permission: str) -> bool:
+        return self.active and role_can(self.role, permission)
 
 
-def role_rank(role: str) -> int:
-    return ROLES.index(role) if role in ROLES else -1
+def role_can(role: str, permission: str) -> bool:
+    return role in PERMISSIONS.get(permission, ())
+
+
+def assignable_roles(manager: Optional[User]) -> tuple[str, ...]:
+    """The roles `manager` may give (or take away): root any, administrators the data roles."""
+    if manager is None or not manager.can("manage_users"):
+        return ()
+    if manager.can("manage_admins"):
+        return ROLES
+    return ("viewer", "analyst", "reviewer")
 
 
 def check_password_rules(password: Optional[str]) -> None:
@@ -188,9 +223,9 @@ class UserStore:
         user = self._require(user_id)
         if role is not None:
             _check_role(role)
-        losing_admin = user.role == "admin" and user.active and ((role is not None and role != "admin") or active is False)
-        if losing_admin and self._active_admins() <= 1:
-            raise UserError("This is the last active administrator; make another one first.")
+        losing_root = user.role == "root" and user.active and ((role is not None and role != "root") or active is False)
+        if losing_root and self._active_roots() <= 1:
+            raise UserError("This is the last active root account; make another one first.")
         self._write(
             "UPDATE users SET role = ?, active = ?, display_name = ?, session_key = ? WHERE id = ?",
             role or user.role,
@@ -203,8 +238,8 @@ class UserStore:
 
     def delete(self, user_id: int) -> None:
         user = self._require(user_id)
-        if user.role == "admin" and user.active and self._active_admins() <= 1:
-            raise UserError("This is the last active administrator; make another one first.")
+        if user.role == "root" and user.active and self._active_roots() <= 1:
+            raise UserError("This is the last active root account; make another one first.")
         self._write("DELETE FROM users WHERE id = ?", user_id)
 
     def _require(self, user_id: int) -> User:
@@ -213,9 +248,9 @@ class UserStore:
             raise UserError("That account no longer exists.")
         return user
 
-    def _active_admins(self) -> int:
+    def _active_roots(self) -> int:
         with closing(self._connect()) as con:
-            return con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1").fetchone()[0]
+            return con.execute("SELECT COUNT(*) FROM users WHERE role = 'root' AND active = 1").fetchone()[0]
 
 
 _DUMMY_HASH = generate_password_hash("not-a-real-password")

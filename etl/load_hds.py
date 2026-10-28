@@ -8,6 +8,12 @@ Each report is replaced atomically: its previous rows are deleted and the new
 ones inserted in one transaction, so re-running is safe. A wide CSV of every
 extracted table is written under data/staging/<report_id>/ for spot checks
 against the PDF. Stop the dashboard first: it holds the database file open.
+
+Retired once the dashboard keeps version history (data/versions/): the data
+then lives in published versions, and new data comes in through the Add data
+page as reviewed change requests. Re-extracting would only rewrite the original
+base file, which nothing serves any more, so the loader refuses unless given
+--force (the published versions are never touched either way).
 """
 from __future__ import annotations
 
@@ -36,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PDF_DIR = ROOT / "pdf"
 DEFAULT_DB = ROOT / "data" / "analytics.duckdb"
 STAGING_DIR = ROOT / "data" / "staging"
+VERSIONS_DIR = ROOT / "data" / "versions"
 
 # Files whose name alone doesn't identify the report.
 REPORT_OVERRIDES = {
@@ -177,7 +184,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--all", action="store_true", help=f"load every PDF in {PDF_DIR.relative_to(ROOT)}/")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="DuckDB file (default: %(default)s)")
     parser.add_argument("--workers", type=int, default=1, help="reports to extract in parallel")
+    parser.add_argument("--force", action="store_true", help="extract even though version history has started (rewrites the base file only)")
     args = parser.parse_args(argv)
+    if (VERSIONS_DIR / "CURRENT").exists() and not args.force:
+        print(
+            "PDF extraction is retired: the dashboard keeps version history in "
+            f"{VERSIONS_DIR.relative_to(ROOT)}/, and new data goes through the Add data page as reviewed change requests.\n"
+            "Re-extracting would only rewrite the original base file, which the dashboard no longer serves. "
+            "Pass --force if you really mean to.",
+            file=sys.stderr,
+        )
+        return 2
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     pdfs = sorted(PDF_DIR.glob("*.pdf")) if args.all else args.pdfs

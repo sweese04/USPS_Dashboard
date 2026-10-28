@@ -17,6 +17,8 @@ waitress==3.0.2
 pdfplumber==0.11.10
 # Welcome page map art (scripts/build_welcome_map.py)
 pillow==13.0.0
+# Excel uploads on the Add data page (models/tabular.py)
+openpyxl==3.1.5
 # Claude as the AI provider (AI_PROVIDER=anthropic); Ollama and OpenAI-compatible servers need nothing extra
 anthropic==2.1.0
 

@@ -20,7 +20,7 @@ from dashboard import indicator_view as iv
 from dashboard import report_pdf
 from dashboard.components import callout, chart_type_picker, page_header
 from dashboard.pages.topic_detail import page_count, status_line
-from dashboard.state import FILTER_STORE
+from dashboard.state import FILTER_STORE, current_repo
 from models import indicators as ind
 from models.repository import AnalyticsRepository, HdsFilters
 from utils.chrome_pdf import PdfError
@@ -29,7 +29,7 @@ PATH = "/reports"
 NAME = "Reports"
 ICON = "⎙"
 SECTION = "Explore"
-ROLE = "viewer"
+PERMISSION = "explore"
 
 HUB = "report-indicators"
 OPTIONS = [
@@ -38,20 +38,20 @@ OPTIONS = [
     {"label": " Data tables", "value": "tables"},
     {"label": " AI write-ups and executive summary", "value": "ai"},
 ]
-AI_ROLE = "analyst"  # write-ups tie up the AI model for minutes, so viewers build reports without them
 
 
 def include_options() -> list[dict]:
-    if auth.has_role(AI_ROLE):
+    if auth.can("ai"):  # write-ups tie up the AI model for minutes, so viewers build reports without them
         return OPTIONS
     return [{**o, "label": o["label"] + " (Analyst accounts)", "disabled": True} if o["value"] == "ai" else o for o in OPTIONS]
 
 
 def catalog() -> dict:
-    counts = {t: sum(1 for i in ind.INDICATORS if i.topic == t) for t in ind.TOPICS}
+    graphs = ind.catalog(current_repo())
+    counts = {t: sum(1 for i in graphs if i.topic == t) for t in ind.TOPICS}
     return hub.catalog(
-        [hub.category(t, t, counts[t]) for t in ind.TOPICS],
-        [hub.item(i.id, i.title, category=i.topic, description=i.question) for i in ind.INDICATORS],
+        [hub.category(t, t, counts[t]) for t in ind.TOPICS if counts[t]],
+        [hub.item(i.id, i.title, category=i.topic, description=i.question) for i in graphs],
         multi=True,
     )
 
@@ -64,7 +64,7 @@ def layout(**_kwargs) -> html.Div:
                 [
                     hub.command_hub(
                         HUB, "Indicators", title="Report contents", placeholder="Search indicators; pick as many as you like",
-                        nav_label="Topics", value=[i.id for i in ind.INDICATORS], contents=catalog(), shortcut=True, class_name="span-2",
+                        nav_label="Topics", value=[i.id for i in ind.catalog(current_repo())], contents=catalog(), shortcut=True, class_name="span-2",
                     ),
                     html.Div([html.Label("Title", className="field-label", htmlFor="report-title"),
                               dcc.Input(id="report-title", value="Household Diary Study: Trends report", className="text-input", debounce=True)]),
@@ -114,14 +114,14 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     )
     def build(_n, chosen, title, options, chart_type, filter_state):
         options = set(options or [])
-        picked = [i for i in ind.INDICATORS if i.id in set(chosen or [])]
+        picked = [i for i in ind.catalog(repo) if i.id in set(chosen or [])]
         if not picked:
             return None, callout("Pick at least one indicator.", tone="warn")
         started = time.perf_counter()
         filters = HdsFilters.from_state(filter_state)
         provider = providers.get_provider()
         use_ai = "ai" in options
-        if use_ai and not auth.has_role(AI_ROLE):
+        if use_ai and not auth.can("ai"):
             return None, callout("AI write-ups need an Analyst or Administrator account.", tone="warn")
         if use_ai and not provider.status().ready:
             return None, callout(f"AI write-ups are on, but the model isn't available: {provider.status().message}", tone="warn")

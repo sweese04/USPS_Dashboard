@@ -1,0 +1,310 @@
+"""Change requests' contents: the operations, how they're applied, and the checks before review.
+
+A change request holds a list of operations (plain dicts, stored as JSON):
+
+- add_table         a new table and its cells. `report` names the edition it belongs
+                    to (made if new); `source` says where it came from ('manual',
+                    'upload:<file>', 'ai:<file>'). Uploads, pasted tables, hand-built
+                    tables and "add a year" all produce this.
+- set_cell          a corrected value for one existing cell, with the value it had
+                    when the change was written (a conflict if it has changed since).
+- put_indicator     a Topics graph, new or replacing one with the same id.
+- remove_indicator  takes a Topics graph off.
+
+`apply` writes the operations into a copy of the live database (utils/versions.py
+handles the copy), tagging every new row with the change id. `check` lists
+problems for the author and reviewer to look at; `blocking` ones stop a submit.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Iterable, Optional
+
+import duckdb
+
+from etl.normalize import NULL_TOKENS, parse_value, title_key
+from models import indicators as ind
+from models.repository import VALUE_MEASURE, AnalyticsRepository
+
+OP_LABELS = {"add_table": "New table", "set_cell": "Corrected cell", "put_indicator": "Topics graph", "remove_indicator": "Remove graph"}
+OUTLIER_RATIO = 3.0  # a new value this many times above (or below) the last published one is flagged
+
+
+class ChangeConflict(RuntimeError):
+    """The data moved on since the change was written; the reviewer has to send it back."""
+
+
+@dataclass(frozen=True)
+class Problem:
+    message: str
+    blocking: bool = False
+
+
+# --- building operations --------------------------------------------------------------
+
+
+def add_table(*, report_id: str, fiscal_year: int, table_number: str, title: str, cells: list[dict],
+              units: str = "", notes: str = "", source: str = "manual", report_title: str = "") -> dict:
+    return {
+        "op": "add_table",
+        "report": {"report_id": report_id.strip(), "fiscal_year": int(fiscal_year), "title": report_title or f"{report_id.strip()} (added data)"},
+        "table": {"table_number": table_number.strip(), "title": title.strip(), "units": units.strip(), "notes": notes.strip()},
+        "source": source,
+        "cells": cells,
+    }
+
+
+def cell(row_idx: int, col_idx: int, row_label: str, column_label: str, raw: str, *,
+         row_group: Optional[str] = None, column_group: Optional[str] = None, period_year: Optional[int] = None) -> dict:
+    value, unit = parse_value(raw)
+    return {
+        "row_idx": row_idx, "col_idx": col_idx, "row_group": row_group or None, "row_label": row_label,
+        "column_label": column_label, "column_group": column_group, "period_year": period_year,
+        "raw_text": (raw or "").strip(), "value": value, "unit": unit,
+    }
+
+
+def set_cell(table_id: str, row_idx: int, col_idx: int, old_value: Optional[float], new_raw: str, label: str = "") -> dict:
+    value, _unit = parse_value(new_raw)
+    return {"op": "set_cell", "table_id": table_id, "row_idx": row_idx, "col_idx": col_idx,
+            "old_value": old_value, "new_value": value, "new_raw": (new_raw or "").strip(), "label": label}
+
+
+def put_indicator(indicator: ind.Indicator) -> dict:
+    return {"op": "put_indicator", "indicator": indicator.to_dict()}
+
+
+def remove_indicator(indicator_id: str) -> dict:
+    return {"op": "remove_indicator", "indicator_id": indicator_id}
+
+
+def table_id_of(op: dict) -> str:
+    return f"{op['report']['report_id']}:{op['table']['table_number']}"
+
+
+# --- describing ------------------------------------------------------------------------
+
+
+def kind_of(ops: Iterable[dict]) -> str:
+    kinds = {"graph" if op["op"].endswith("indicator") else "data" for op in ops}
+    return kinds.pop() if len(kinds) == 1 else "data + graph"
+
+
+def describe(op: dict) -> str:
+    if op["op"] == "add_table":
+        t, cells = op["table"], op["cells"]
+        rows = len({(c["row_group"], c["row_label"]) for c in cells})
+        cols = len({c["column_label"] for c in cells})
+        return f"New table {table_id_of(op)} “{t['title']}”: {rows} rows × {cols} columns, {sum(c['value'] is not None for c in cells)} values ({op['source']})"
+    if op["op"] == "set_cell":
+        return f"{op['table_id']} {op['label']}: {_num(op['old_value'])} → {op['new_raw'] or 'blank'}"
+    if op["op"] == "put_indicator":
+        i = op["indicator"]
+        return f"Topics graph “{i['title']}” in {i['topic']} ({len(i['lines'])} lines)"
+    if op["op"] == "remove_indicator":
+        return f"Remove the Topics graph “{op['indicator_id']}”"
+    return op["op"]
+
+
+def _num(value: Optional[float]) -> str:
+    return "blank" if value is None else f"{value:g}"
+
+
+# --- checking --------------------------------------------------------------------------
+
+
+def check(repo: AnalyticsRepository, ops: list[dict]) -> list[Problem]:
+    if not ops:
+        return [Problem("There's nothing to submit.", blocking=True)]
+    problems: list[Problem] = []
+    existing_tables = set(repo.get_all_tables()["table_id"].to_list())
+    published = {i.id for i in ind.catalog(repo)}
+    new_ids = [table_id_of(op) for op in ops if op["op"] == "add_table"]
+    for dup in {t for t in new_ids if new_ids.count(t) > 1}:
+        problems.append(Problem(f"Two new tables are both {dup}; give one another table number.", blocking=True))
+    for op in ops:
+        if op["op"] == "add_table":
+            problems += _check_table(repo, op, existing_tables)
+        elif op["op"] == "set_cell":
+            if op["new_raw"] and op["new_value"] is None and op["new_raw"].lower() not in NULL_TOKENS:
+                problems.append(Problem(f"{op['table_id']} {op['label']}: “{op['new_raw']}” isn't a number."))
+        elif op["op"] == "put_indicator":
+            problems += _check_indicator(repo, op["indicator"])
+        elif op["op"] == "remove_indicator" and op["indicator_id"] not in published:
+            problems.append(Problem(f"There's no published graph “{op['indicator_id']}” to remove.", blocking=True))
+    return problems
+
+
+def _check_table(repo: AnalyticsRepository, op: dict, existing_tables: set[str]) -> list[Problem]:
+    t, r, cells = op["table"], op["report"], op["cells"]
+    problems = []
+    if not r["report_id"] or not r["fiscal_year"]:
+        problems.append(Problem("Say which edition and year the data belongs to.", blocking=True))
+    if not t["title"] or not t["table_number"]:
+        problems.append(Problem("A new table needs a title and a table number.", blocking=True))
+    if table_id_of(op) in existing_tables:
+        problems.append(Problem(f"Table {table_id_of(op)} already exists; pick another table number or edition.", blocking=True))
+    if not any(c["value"] is not None for c in cells):
+        problems.append(Problem("The table has no numbers in it.", blocking=True))
+    percent = "%" in t["units"] or "percent" in t["units"].lower()
+    for c in cells:
+        where = f"{_series(c)}, {c['column_label']}"
+        if c["raw_text"] and c["value"] is None and c["raw_text"].lower() not in NULL_TOKENS:
+            problems.append(Problem(f"{where}: “{c['raw_text']}” isn't a number."))
+        elif c["value"] is not None and (percent or c["unit"] == "%") and not 0 <= c["value"] <= 100:
+            problems.append(Problem(f"{where}: {c['value']:g} is outside 0–100 for a percentage."))
+    problems += _check_against_published(repo, op)
+    return problems
+
+
+def _check_against_published(repo: AnalyticsRepository, op: dict) -> list[Problem]:
+    """Years that already have a value, and values far from the last published one, for the same title."""
+    key = title_key(op["table"]["title"])
+    if key and key not in set(repo.get_title_catalog()["title_key"].to_list()):
+        return [Problem("No published table has this title, so its rows start new series. To continue a table's series "
+                        "on Topics and Compare, use that table's title (see Matches).")]
+    points = repo.get_points(key) if key else None
+    if points is None or points.is_empty():
+        return []
+    known: dict[tuple, list[tuple[int, float, str]]] = {}
+    for series, measure, year, value, report_id in points.iter_rows():
+        known.setdefault((series, measure), []).append((year, value, report_id))
+    problems, overlaps = [], []
+    for c in op["cells"]:
+        if c["value"] is None:
+            continue
+        history = known.get((_series(c), c["column_group"] or VALUE_MEASURE))
+        if not history:
+            continue
+        year = c["period_year"] or op["report"]["fiscal_year"]
+        same = next((h for h in history if h[0] == year), None)
+        if same:
+            overlaps.append(f"{_series(c)} {year} ({same[2]}: {same[1]:g})")
+        earlier = [h for h in history if h[0] < year]
+        if earlier:
+            last_year, last, _ = earlier[-1]
+            if last and (abs(c["value"]) > OUTLIER_RATIO * abs(last) or abs(c["value"]) * OUTLIER_RATIO < abs(last)):
+                problems.append(Problem(f"{_series(c)}, {c['column_label']}: {c['value']:g} is far from {last:g} published for {last_year}."))
+    if overlaps:
+        shown = "; ".join(overlaps[:5]) + (f"; and {len(overlaps) - 5} more" if len(overlaps) > 5 else "")
+        problems.append(Problem(f"Already published, and this edition is newer so it will replace them on Topics and Compare: {shown}."))
+    return problems
+
+
+def _check_indicator(repo: AnalyticsRepository, data: dict) -> list[Problem]:
+    problems = []
+    if not data.get("title"):
+        problems.append(Problem("The graph needs a title.", blocking=True))
+    if data.get("topic") not in ind.TOPICS:
+        problems.append(Problem("Pick one of the Topics sections for the graph.", blocking=True))
+    if not data.get("lines"):
+        problems.append(Problem("The graph needs at least one line.", blocking=True))
+        return problems
+    try:
+        indicator = ind.Indicator.from_dict(data)
+    except TypeError as exc:
+        return problems + [Problem(f"The graph definition is broken: {exc}", blocking=True)]
+    df = ind.load(repo, indicator)
+    empty = [line.name for line in indicator.shown_lines if df.filter(df["line"] == line.name).is_empty()]
+    if len(empty) == len(indicator.shown_lines):
+        problems.append(Problem("None of the lines has any data.", blocking=True))
+    elif empty:
+        problems.append(Problem(f"No data for: {', '.join(empty)}."))
+    return problems
+
+
+def _series(c: dict) -> str:
+    return f"{c['row_group']} › {c['row_label']}" if c.get("row_group") else c["row_label"]
+
+
+# --- applying ---------------------------------------------------------------------------
+
+
+def apply(con: duckdb.DuckDBPyConnection, ops: list[dict], change_id: str) -> str:
+    """Write `ops` into `con` (a fresh copy of the live data). Returns a one-line summary."""
+    for op in ops:
+        {"add_table": _apply_table, "set_cell": _apply_cell, "put_indicator": _apply_indicator,
+         "remove_indicator": _apply_removal}[op["op"]](con, op, change_id)
+    return "; ".join(describe(op) for op in ops)
+
+
+def _apply_table(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> None:
+    r, t, cells = op["report"], op["table"], op["cells"]
+    table_id = table_id_of(op)
+    if con.execute("SELECT 1 FROM hds_tables WHERE table_id = ?", [table_id]).fetchone():
+        raise ChangeConflict(f"Table {table_id} was added by someone else in the meantime.")
+    if not con.execute("SELECT 1 FROM hds_reports WHERE report_id = ?", [r["report_id"]]).fetchone():
+        con.execute(
+            "INSERT INTO hds_reports (report_id, fiscal_year, title, source_file, extracted_at) VALUES (?, ?, ?, ?, ?)",
+            [r["report_id"], r["fiscal_year"], r["title"], op["source"], datetime.now()],
+        )
+    fiscal_year = con.execute("SELECT fiscal_year FROM hds_reports WHERE report_id = ?", [r["report_id"]]).fetchone()[0]
+    n_rows = len({c["row_idx"] for c in cells})
+    n_cols = len({c["col_idx"] for c in cells})
+    con.execute(
+        """INSERT INTO hds_tables (table_id, report_id, table_number, part, title, subtitle, units, title_key, notes,
+                                   method, n_rows, n_cols, header_rows, source, change_id)
+           VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
+        [table_id, r["report_id"], t["table_number"], t["title"], f"({t['units']})" if t["units"] else None, t["units"] or None,
+         title_key(t["title"]) or None, t["notes"] or None, op["source"].split(":", 1)[0], n_rows, n_cols, op["source"], change_id],
+    )
+    con.executemany(
+        """INSERT INTO hds_values (table_id, report_id, fiscal_year, row_idx, col_idx, row_group, row_label, row_level,
+                                   column_label, column_group, period_year, raw_text, value, unit, change_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)""",
+        [[table_id, r["report_id"], fiscal_year, c["row_idx"], c["col_idx"], c["row_group"], c["row_label"], c["column_label"],
+          c["column_group"], c["period_year"], c["raw_text"], c["value"], c["unit"], change_id] for c in cells],
+    )
+
+
+def _apply_cell(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> None:
+    key = [op["table_id"], op["row_idx"], op["col_idx"]]
+    row = con.execute("SELECT value, raw_text FROM hds_values WHERE table_id = ? AND row_idx = ? AND col_idx = ?", key).fetchone()
+    if row is None:
+        raise ChangeConflict(f"{op['table_id']} {op['label']} no longer exists.")
+    if not _same(row[0], op["old_value"]):
+        raise ChangeConflict(f"{op['table_id']} {op['label']} was changed to {_num(row[0])} since this correction was written.")
+    con.execute("INSERT INTO hds_value_history VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [*key, row[0], row[1], op["new_value"], op["new_raw"], change_id])
+    _value, unit = parse_value(op["new_raw"])
+    con.execute(
+        "UPDATE hds_values SET value = ?, raw_text = ?, unit = COALESCE(?, unit), change_id = ? WHERE table_id = ? AND row_idx = ? AND col_idx = ?",
+        [op["new_value"], op["new_raw"], unit, change_id, *key],
+    )
+
+
+def _apply_indicator(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> None:
+    data = op["indicator"]
+    ind.Indicator.from_dict(data)  # refuse a definition the app can't read
+    position = con.execute("SELECT position FROM hds_indicators WHERE indicator_id = ?", [data["id"]]).fetchone()
+    if position is None:
+        position = con.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM hds_indicators").fetchone()
+    con.execute("DELETE FROM hds_indicators WHERE indicator_id = ?", [data["id"]])
+    con.execute("INSERT INTO hds_indicators VALUES (?, ?, ?, ?, ?)", [data["id"], position[0], json.dumps(data), change_id, datetime.now()])
+
+
+def _apply_removal(con: duckdb.DuckDBPyConnection, op: dict, _change_id: str) -> None:
+    if not con.execute("DELETE FROM hds_indicators WHERE indicator_id = ? RETURNING 1", [op["indicator_id"]]).fetchall():
+        raise ChangeConflict(f"The graph “{op['indicator_id']}” was already removed.")
+
+
+def _same(a: Optional[float], b: Optional[float]) -> bool:
+    return (a is None and b is None) or (a is not None and b is not None and abs(a - b) < 1e-9)
+
+
+def seed_indicators(con: duckdb.DuckDBPyConnection, change_id: str) -> None:
+    """Store the built-in Topics graphs (version 1 of the history)."""
+    con.execute("DELETE FROM hds_indicators")
+    con.executemany(
+        "INSERT INTO hds_indicators VALUES (?, ?, ?, ?, ?)",
+        [[i.id, n, json.dumps(i.to_dict()), change_id, datetime.now()] for n, i in enumerate(ind.INDICATORS)],
+    )
+
+
+def record(con: duckdb.DuckDBPyConnection, *, change_id: str, version: int, request_id: Optional[int], title: str,
+           message: str, author: str, reviewer: str, submitted_at: Optional[str], summary: str) -> None:
+    con.execute(
+        "INSERT INTO hds_changes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [change_id, version, request_id, title, message, author, reviewer, submitted_at, datetime.now(), summary],
+    )

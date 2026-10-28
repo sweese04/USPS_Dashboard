@@ -8,19 +8,21 @@ from dash import ALL, Dash, Input, Output, State, dcc, html
 
 from dashboard import auth
 from dashboard.config import Settings
-from dashboard.pages import PAGES, SECTIONS, in_nav, page_for, required_role, section
-from dashboard.state import FILTER_STORE, REFRESH_STORE
+from dashboard.pages import PAGES, SECTIONS, in_nav, page_for, required_permission, section
+from dashboard.state import FILTER_STORE, REFRESH_STORE, VERSION_STORE, data_service
 from models.repository import AnalyticsRepository
-from utils.db import DuckDBManager
 
 
 def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
     options = repo.get_filter_options()
+    version = data_service().version
     return html.Div(
         [
             dcc.Location(id="url"),
             dcc.Store(id=FILTER_STORE, storage_type="session"),
             dcc.Store(id=REFRESH_STORE, data=0),
+            dcc.Store(id=VERSION_STORE, data=version),
+            dcc.Interval(id="version-poll", interval=30_000),
             _sidebar(settings, options),
             html.Main(
                 [
@@ -34,6 +36,8 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
                                         className=f"badge badge-{settings.data_mode}",
                                     ),
                                     html.Span(f"{options['value_count']:,} values", className="topbar-meta"),
+                                    dcc.Link(f"Data v{version}", id="version-chip", href="/versions", className="topbar-meta version-chip",
+                                             title="The published data version; see its history"),
                                     html.Span(id="last-refreshed", className="topbar-meta"),
                                     _account_menu(),
                                 ],
@@ -41,6 +45,16 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
                             ),
                         ],
                         className="topbar",
+                    ),
+                    html.Div(
+                        [
+                            html.Span(id="version-banner-text"),
+                            html.Button("Refresh now", id="version-refresh", className="btn btn-primary", n_clicks=0),
+                        ],
+                        id="version-banner",
+                        className="version-banner",
+                        hidden=True,
+                        role="status",
                     ),
                     html.Div(dash.page_container, className="content"),
                 ],
@@ -78,13 +92,14 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
                 className="nav-link",
             )
             for page in PAGES
-            if in_nav(page) and section(page) == name and auth.has_role(required_role(page))
+            if in_nav(page) and section(page) == name and auth.can(required_permission(page))
         ]
         if links:  # a section the account can't open anything in isn't shown at all
             nav += [html.Div(name, className="nav-section"), *links]
-    actions = [html.Button("Reset", id="filter-reset", className="btn btn-ghost", n_clicks=0)]
-    if auth.has_role("admin"):  # clears the server's query cache for everyone
-        actions.append(html.Button("Refresh data", id="refresh-btn", className="btn btn-primary", n_clicks=0))
+    actions = [
+        html.Button("Reset", id="filter-reset", className="btn btn-ghost", n_clicks=0),
+        html.Button("Refresh data", id="refresh-btn", className="btn btn-primary", n_clicks=0, title="Load the newest published data"),
+    ]
     return html.Aside(
         [
             html.Div(
@@ -130,7 +145,7 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
                 open=True,
                 className="filters",
             ),
-            html.Div(f"DuckDB · {'in-memory mock' if settings.use_mock_db else 'local file'}", className="sidebar-foot"),
+            html.Div(f"DuckDB · {'mock data' if settings.use_mock_db else 'local file'}", className="sidebar-foot"),
         ],
         className="sidebar",
     )
@@ -163,7 +178,7 @@ def _account_menu() -> html.Details:
     )
 
 
-def register_shell_callbacks(app: Dash, db: DuckDBManager, repo: AnalyticsRepository) -> None:
+def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None:
     @app.callback(
         Output({"type": "nav-link", "index": ALL}, "className"),
         Output("topbar-title", "children"),
@@ -197,9 +212,27 @@ def register_shell_callbacks(app: Dash, db: DuckDBManager, repo: AnalyticsReposi
     @app.callback(
         Output(REFRESH_STORE, "data"),
         Output("last-refreshed", "children"),
+        Output(VERSION_STORE, "data"),
+        Output("version-chip", "children"),
         Input("refresh-btn", "n_clicks"),
+        Input("version-refresh", "n_clicks"),
+        State(REFRESH_STORE, "data"),
     )
-    def refresh(n_clicks):
-        if n_clicks and auth.has_role("admin"):
-            db.cache.clear()
-        return n_clicks, f"Updated {datetime.now():%H:%M:%S}"
+    def refresh(_n, _banner_n, token):
+        """Like a pull: every page recomputes against the newest published version."""
+        data.sync(force=True)
+        version = data.version
+        return (token or 0) + 1, f"Updated {datetime.now():%H:%M:%S}", version, f"Data v{version}"
+
+    @app.callback(
+        Output("version-banner", "hidden"),
+        Output("version-banner-text", "children"),
+        Input("version-poll", "n_intervals"),
+        Input(VERSION_STORE, "data"),
+    )
+    def check_version(_n, seen):
+        data.sync()
+        version = data.version
+        if seen is None or version == seen:
+            return True, ""
+        return False, f"New data was published (version {version}). Refresh to see it."

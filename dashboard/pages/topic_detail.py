@@ -19,7 +19,7 @@ from dashboard import command_hub as hub
 from dashboard import forecast_explain, report_pdf
 from dashboard import indicator_view as iv
 from dashboard.components import callout, chart_type_picker, data_table, graph, page_header, panel
-from dashboard.state import FILTER_STORE, STATE_INPUTS
+from dashboard.state import FILTER_STORE, STATE_INPUTS, current_repo
 from models import indicators as ind
 from models.repository import AnalyticsRepository, HdsFilters
 from utils.chrome_pdf import PdfError
@@ -29,7 +29,7 @@ PATH_TEMPLATE = "/topics/<indicator_id>"
 NAME = "Topic"
 ICON = "◈"
 SECTION = "Explore"
-ROLE = "viewer"
+PERMISSION = "explore"
 NAV = False  # reached from the Topics cards
 PARENT = "/topics"  # the sidebar highlights Topics while this page is open
 
@@ -37,11 +37,11 @@ HORIZON = iv.HORIZON
 
 
 def layout(indicator_id: str = None, **_kwargs) -> html.Div:
-    indicator = ind.get(indicator_id)
+    indicator = ind.find(current_repo(), indicator_id)
     back = dcc.Link("← All topics", href="/topics", className="topic-back")
     if indicator is None:
         return html.Div([back, callout("That topic doesn't exist. Pick one from the Topics page.", tone="warn")], className="stack")
-    lines = hub.catalog([], [hub.item(line.name, line.name) for line in indicator.lines], multi=True)
+    lines = hub.catalog([], [hub.item(line.name, line.name) for line in indicator.shown_lines], multi=True)
     return html.Div(
         [
             back,
@@ -51,7 +51,7 @@ def layout(indicator_id: str = None, **_kwargs) -> html.Div:
                 [
                     hub.command_hub(
                         "topic-lines", "Lines shown", title=indicator.title, placeholder="Search lines; pick as many as you like",
-                        persist=False, value=[line.name for line in indicator.lines], contents=lines, shortcut=True, class_name="span-2",
+                        persist=False, value=[line.name for line in indicator.shown_lines], contents=lines, shortcut=True, class_name="span-2",
                     ),
                     html.Div(
                         [
@@ -112,7 +112,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     hub.register(app, "topic-lines")
 
     def view_for(indicator_id, lines, forecast_on, filter_state):
-        indicator = ind.get(indicator_id)
+        indicator = ind.find(repo, indicator_id)
         if indicator is None:
             return None
         return iv.compute(repo, indicator, lines or [], "on" in (forecast_on or []), HdsFilters.from_state(filter_state))

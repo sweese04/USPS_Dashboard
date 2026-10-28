@@ -5,19 +5,40 @@ page navigation:
 
 - FILTER_STORE: the global filters (report editions, data-year range), derived
   from the sidebar controls. Pages read it and turn it into `HdsFilters`.
-- REFRESH_STORE: a counter bumped by "Refresh data". The server clears its
-  query cache, and every page callback listening to it recomputes.
+- REFRESH_STORE: a counter bumped by "Refresh data" (or the "new data
+  published" banner). Every page callback listening to it recomputes.
+- VERSION_STORE: the data version this browser last loaded, so the shell can
+  tell when a newer one has been published.
 
-Server-side state (the DuckDB connection and query cache) lives on the
-`DuckDBManager` created once in the app factory - never in module globals
-that callbacks mutate.
+Server-side state (the DuckDB connection and query cache, the version and
+request stores) lives on objects the app factory creates once and keeps in the
+Flask app's `extensions` - never in module globals that callbacks mutate. The
+helpers below fetch them inside a callback or layout.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from dash import Input
+from flask import current_app
 
 FILTER_STORE = "filter-state"
 REFRESH_STORE = "refresh-token"
+VERSION_STORE = "data-version"
 
 # Every data-bound page callback should depend on both.
 STATE_INPUTS = [Input(FILTER_STORE, "data"), Input(REFRESH_STORE, "data")]
+
+
+def data_service():
+    """The app's `models.publishing.DataService`."""
+    return current_app.extensions["cx_data"]
+
+
+def current_repo():
+    """The app's `AnalyticsRepository` (for layouts, which aren't handed one)."""
+    return current_app.extensions["cx_repo"]
+
+
+def uploads_dir() -> Path:
+    return current_app.extensions["cx_uploads"]

@@ -47,6 +47,14 @@ class Settings:
     cache_ttl_seconds: int = field(default_factory=lambda: _env_int("CACHE_TTL_SECONDS", 86400))
     cache_max_entries: int = field(default_factory=lambda: _env_int("CACHE_MAX_ENTRIES", 256))
 
+    # Version history and change requests (utils/versions.py, models/requests.py).
+    # Empty means data/versions, data/workspace.db and data/uploads, or a throwaway folder in mock mode.
+    versions_dir: str = field(default_factory=lambda: os.getenv("VERSIONS_DIR", ""))
+    # How many published versions stay on disk; 0 keeps every one.
+    versions_keep: int = field(default_factory=lambda: _env_int("DATA_VERSIONS_KEEP", 0))
+    workspace_db_path: str = field(default_factory=lambda: os.getenv("WORKSPACE_DB_PATH", ""))
+    uploads_dir: str = field(default_factory=lambda: os.getenv("UPLOADS_DIR", ""))
+
     # Accounts and sign-in (auth/users.py, dashboard/auth.py)
     users_db_path: str = field(default_factory=lambda: os.getenv("USERS_DB_PATH", str(USERS_DB_PATH)))
     # Signs the session cookie; with none set, one is generated once and kept in data/.secret_key.

@@ -1,0 +1,219 @@
+"""Change requests: drafts, submissions and reviews, kept apart from the published data.
+
+Like a pull request: an analyst saves a draft (or submits straight away), a
+reviewer who isn't the author approves or rejects it, and approval publishes it
+as a new data version (see models/publishing.py). The requests live in a small
+SQLite file (WORKSPACE_DB_PATH, default data/workspace.db), so saving a draft
+never touches the database the dashboard serves.
+
+    draft ──submit──► submitted ──approve──► published
+      ▲                  │  │
+      └────withdraw──────┘  └──reject──► rejected   (the author can delete drafts and rejected requests)
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from auth.users import User
+
+STATUSES = ("draft", "submitted", "published", "rejected")
+STATUS_LABELS = {"draft": "Draft", "submitted": "Waiting for review", "published": "Published", "rejected": "Rejected"}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS requests (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    message        TEXT NOT NULL DEFAULT '',
+    ops            TEXT NOT NULL,            -- JSON list, see models/changes.py
+    problems       TEXT NOT NULL DEFAULT '[]',
+    status         TEXT NOT NULL,
+    author_id      INTEGER NOT NULL,
+    author         TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    submitted_at   TEXT,
+    reviewer_id    INTEGER,
+    reviewer       TEXT,
+    reviewed_at    TEXT,
+    review_comment TEXT,
+    version        INTEGER
+)
+"""
+
+
+class RequestError(ValueError):
+    """A step the request's status or the user's account doesn't allow, with a message to show."""
+
+
+@dataclass(frozen=True)
+class Request:
+    id: int
+    kind: str
+    title: str
+    message: str
+    ops: list
+    problems: list
+    status: str
+    author_id: int
+    author: str
+    created_at: str
+    updated_at: str
+    submitted_at: Optional[str]
+    reviewer_id: Optional[int]
+    reviewer: Optional[str]
+    reviewed_at: Optional[str]
+    review_comment: Optional[str]
+    version: Optional[int]
+
+    @property
+    def status_label(self) -> str:
+        return STATUS_LABELS.get(self.status, self.status)
+
+
+def can_review(user: Optional[User], request: Request) -> Optional[str]:
+    """Why `user` may not approve or reject `request`, or None if they may."""
+    if user is None or not user.can("review"):
+        return "Only reviewers can approve or reject requests."
+    if request.status != "submitted":
+        return f"This request is {request.status_label.lower()}, not waiting for review."
+    if request.author_id == user.id and not user.can("manage_admins"):
+        return "Someone else has to review your own request."
+    return None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class RequestStore:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as con, con:
+            con.execute(SCHEMA)
+
+    def _connect(self) -> sqlite3.Connection:
+        con = sqlite3.connect(self.path, timeout=10)
+        con.row_factory = sqlite3.Row
+        return con
+
+    def _write(self, sql: str, *params) -> int:
+        with closing(self._connect()) as con, con:
+            return con.execute(sql, params).lastrowid
+
+    # --- reading -----------------------------------------------------------------
+
+    def get(self, request_id: Optional[int]) -> Optional[Request]:
+        if not request_id:
+            return None
+        with closing(self._connect()) as con:
+            row = con.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+        return _request(row) if row else None
+
+    def list(self, *, status: Optional[str] = None, author_id: Optional[int] = None) -> list[Request]:
+        where, params = [], []
+        if status:
+            where.append("status = ?")
+            params.append(status)
+        if author_id is not None:
+            where.append("author_id = ?")
+            params.append(author_id)
+        sql = "SELECT * FROM requests" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY updated_at DESC, id DESC"
+        with closing(self._connect()) as con:
+            return [_request(r) for r in con.execute(sql, params).fetchall()]
+
+    # --- writing -----------------------------------------------------------------
+
+    def create(self, author: User, *, kind: str, title: str, message: str, ops: list, problems: list, submit: bool) -> Request:
+        if not author.can("contribute"):
+            raise RequestError("Your account can't propose changes.")
+        if not (title or "").strip():
+            raise RequestError("Give the request a title.")
+        if submit and any(p.get("blocking") for p in problems):
+            raise RequestError("Fix the problems marked as blocking before submitting; you can save a draft meanwhile.")
+        now = _now()
+        new_id = self._write(
+            "INSERT INTO requests (kind, title, message, ops, problems, status, author_id, author, created_at, updated_at, submitted_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            kind, title.strip(), (message or "").strip(), json.dumps(ops), json.dumps(problems),
+            "submitted" if submit else "draft", author.id, author.username, now, now, now if submit else None,
+        )
+        return self.get(new_id)
+
+    def submit(self, request_id: int, user: User) -> Request:
+        request = self._own(request_id, user, "draft")
+        if any(p.get("blocking") for p in request.problems):
+            raise RequestError("This draft has blocking problems; fix them in a new request.")
+        now = _now()
+        self._write("UPDATE requests SET status = 'submitted', submitted_at = ?, updated_at = ? WHERE id = ?", now, now, request.id)
+        return self.get(request.id)
+
+    def withdraw(self, request_id: int, user: User) -> Request:
+        request = self._own(request_id, user, "submitted")
+        self._write("UPDATE requests SET status = 'draft', updated_at = ? WHERE id = ?", _now(), request.id)
+        return self.get(request.id)
+
+    def delete(self, request_id: int, user: User) -> None:
+        request = self.get(request_id)
+        if request is None:
+            raise RequestError("That request no longer exists.")
+        if request.author_id != user.id:
+            raise RequestError("Only the author can delete a request.")
+        if request.status not in ("draft", "rejected"):
+            raise RequestError("Only drafts and rejected requests can be deleted.")
+        self._write("DELETE FROM requests WHERE id = ?", request.id)
+
+    def reject(self, request_id: int, reviewer: User, comment: str) -> Request:
+        request = self._reviewable(request_id, reviewer)
+        if not (comment or "").strip():
+            raise RequestError("Say why it's rejected, so the author knows what to fix.")
+        now = _now()
+        self._write(
+            "UPDATE requests SET status = 'rejected', reviewer_id = ?, reviewer = ?, reviewed_at = ?, review_comment = ?, updated_at = ? WHERE id = ?",
+            reviewer.id, reviewer.username, now, comment.strip(), now, request.id,
+        )
+        return self.get(request.id)
+
+    def mark_published(self, request_id: int, reviewer: User, comment: str, version: int) -> Request:
+        now = _now()
+        self._write(
+            "UPDATE requests SET status = 'published', reviewer_id = ?, reviewer = ?, reviewed_at = ?, review_comment = ?, version = ?, updated_at = ? WHERE id = ?",
+            reviewer.id, reviewer.username, now, (comment or "").strip(), version, now, request_id,
+        )
+        return self.get(request_id)
+
+    def reviewable(self, request_id: int, reviewer: User) -> Request:
+        return self._reviewable(request_id, reviewer)
+
+    def _reviewable(self, request_id: int, reviewer: User) -> Request:
+        request = self.get(request_id)
+        if request is None:
+            raise RequestError("That request no longer exists.")
+        reason = can_review(reviewer, request)
+        if reason:
+            raise RequestError(reason)
+        return request
+
+    def _own(self, request_id: int, user: User, status: str) -> Request:
+        request = self.get(request_id)
+        if request is None:
+            raise RequestError("That request no longer exists.")
+        if request.author_id != user.id:
+            raise RequestError("Only the author can do that.")
+        if request.status != status:
+            raise RequestError(f"This request is {request.status_label.lower()}.")
+        return request
+
+
+def _request(row: sqlite3.Row) -> Request:
+    data = dict(row)
+    data["ops"] = json.loads(data["ops"])
+    data["problems"] = json.loads(data["problems"])
+    return Request(**data)

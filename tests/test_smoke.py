@@ -18,7 +18,7 @@ from utils.mock_data import seed_mock_database
 
 PAGE_PATHS = (
     "/", "/topics", "/topics/bills-paid-by-method", "/reports", "/overview", "/tables", "/compare", "/insights", "/quality",
-    "/users", "/account",
+    "/requests", "/builder", "/add-data", "/versions", "/users", "/account",
 )
 
 
@@ -40,7 +40,8 @@ class QueryCacheTest(unittest.TestCase):
 class DuckDBManagerTest(unittest.TestCase):
     def test_mock_database_and_caching(self):
         with DuckDBManager(MEMORY_DB, bootstrap=seed_mock_database) as db:
-            self.assertEqual(db.list_tables(), ["hds_issues", "hds_reports", "hds_tables", "hds_values", "v_hds_values"])
+            self.assertEqual(db.list_tables(), ["hds_changes", "hds_indicators", "hds_issues", "hds_reports", "hds_tables",
+                                                "hds_value_history", "hds_values", "v_hds_values"])
             self.assertEqual(db.scalar("SELECT COUNT(*) FROM hds_reports"), 4)
             first = db.query("SELECT report_id, SUM(value) v FROM hds_values GROUP BY 1")
             second = db.query("SELECT report_id,   SUM(value) v FROM hds_values GROUP BY 1")
@@ -153,7 +154,7 @@ class AppBootTest(unittest.TestCase):
         from dashboard.pages import PAGES
 
         with self.app.server.test_request_context("/"):  # layouts may look up asset URLs
-            g.user = account(self.app, "admin")
+            g.user = account(self.app, "root")
             for page in PAGES:
                 with self.subTest(page=page.NAME):
                     self.assertIsNotNone(page.layout())
@@ -221,7 +222,7 @@ class AppBootTest(unittest.TestCase):
                     "changedPropIds": [f"{_id_str(dep['inputs'][0]['id'])}.{dep['inputs'][0]['property']}"],
                 }
                 resp = self.client.post("/_dash-update-component", data=json.dumps(payload), content_type="application/json")
-                self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True)[:500])
+                self.assertIn(resp.status_code, (200, 204), resp.get_data(as_text=True)[:500])  # 204: ran, nothing to update
 
 
 class CallbackOutputTest(unittest.TestCase):

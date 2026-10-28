@@ -1,0 +1,195 @@
+"""Requests: change requests waiting for review, your own, and every past one.
+
+Authors submit, withdraw or delete their requests here. Reviewers approve or
+reject other people's; approving publishes the change as a new data version.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+
+from dashboard import change_view as cv
+from dashboard.auth import current_user
+from dashboard.components import callout, data_table, page_header, panel
+from dashboard.state import data_service
+from models.publishing import PublishError
+from models.requests import RequestError
+
+PATH = "/requests"
+NAME = "Requests"
+ICON = "⇄"
+SECTION = "Data changes"
+PERMISSION = "contribute"
+
+VIEWS = [{"label": html.Span(text), "value": value} for text, value in (("Waiting for review", "review"), ("Mine", "mine"), ("All", "all"))]
+COLUMNS = [
+    {"name": "#", "id": "id", "type": "numeric"},
+    {"name": "Title", "id": "title"},
+    {"name": "Kind", "id": "kind"},
+    {"name": "Author", "id": "author"},
+    {"name": "Status", "id": "status"},
+    {"name": "Updated", "id": "updated"},
+]
+
+
+def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id= in the URL)
+    user = current_user()
+    reviewer = bool(user and user.can("review"))
+    try:
+        selected = int(id) if id else None
+    except ValueError:
+        selected = None
+    return html.Div(
+        [
+            page_header(NAME, "Proposed changes to the data and the Topics graphs. A reviewer who isn't the author approves each one.",
+                        eyebrow="Data changes"),
+            dcc.Store(id="req-selected", data=selected),
+            dcc.Store(id="req-changed", data=0),
+            panel(
+                "Requests",
+                html.Div(
+                    [dcc.RadioItems(id="req-view", options=VIEWS, value="review" if reviewer and not selected else "mine" if not selected else "all",
+                                    inline=True, className="chart-types"),
+                     data_table("req-table", page_size=20)],
+                    className="stack-sm",
+                ),
+                subtitle="Click a row to open it.",
+            ),
+            html.Section(
+                [
+                    html.Div(id="req-detail", className="stack-sm"),
+                    html.Div(
+                        [
+                            html.Div([html.Label("Review comment", className="field-label", htmlFor="req-comment"),
+                                      dcc.Textarea(id="req-comment", className="text-area", placeholder="Required to reject; optional to approve")],
+                                     id="req-comment-wrap", hidden=True),
+                            html.Div(
+                                [
+                                    html.Button("Approve and publish", id="req-approve", className="btn btn-primary", n_clicks=0, hidden=True),
+                                    html.Button("Reject", id="req-reject", className="btn btn-danger", n_clicks=0, hidden=True),
+                                    html.Button("Submit for review", id="req-submit", className="btn btn-primary", n_clicks=0, hidden=True),
+                                    html.Button("Withdraw to draft", id="req-withdraw", className="btn btn-ghost", n_clicks=0, hidden=True),
+                                    dcc.ConfirmDialogProvider(html.Button("Delete", id="req-delete-btn", className="btn btn-danger", hidden=True),
+                                                              id="req-delete", message="Delete this request? This can't be undone."),
+                                ],
+                                className="filter-actions",
+                            ),
+                            html.P(id="req-note", className="guide-text"),
+                            dcc.Loading(html.Div(id="req-msg"), type="dot", color="#22d3ee"),
+                        ],
+                        className="form-stack",
+                    ),
+                ],
+                className="card panel stack-sm",
+            ),
+        ],
+        className="stack",
+    )
+
+
+def register_callbacks(app: Dash, repo) -> None:
+    @app.callback(
+        Output("req-table", "data"),
+        Output("req-table", "columns"),
+        Input("req-view", "value"),
+        Input("req-changed", "data"),
+    )
+    def load_table(view, _changed):
+        store, user = data_service().requests, current_user()
+        if view == "review":
+            rows = [r for r in store.list(status="submitted") if cv.review_note(r) is None]
+        elif view == "mine":
+            rows = store.list(author_id=user.id)
+        else:
+            rows = store.list()
+        return [{"id": r.id, "title": r.title, "kind": r.kind, "author": r.author, "status": r.status_label,
+                 "updated": r.updated_at.replace("T", " ")[:16]} for r in rows], COLUMNS
+
+    @app.callback(
+        Output("req-selected", "data"),
+        Input("req-table", "active_cell"),
+        State("req-table", "derived_viewport_data"),
+        prevent_initial_call=True,
+    )
+    def select(active, rows):
+        if not active or not rows or active["row"] >= len(rows):
+            return no_update
+        return rows[active["row"]]["id"]
+
+    @app.callback(
+        Output("req-detail", "children"),
+        Output("req-approve", "hidden"),
+        Output("req-reject", "hidden"),
+        Output("req-comment-wrap", "hidden"),
+        Output("req-submit", "hidden"),
+        Output("req-withdraw", "hidden"),
+        Output("req-delete-btn", "hidden"),
+        Output("req-note", "children"),
+        Input("req-selected", "data"),
+        Input("req-changed", "data"),
+    )
+    def show(selected, _changed):
+        request, user = data_service().requests.get(selected), current_user()
+        if request is None:
+            return callout("Pick a request from the list.", tone="info"), True, True, True, True, True, True, ""
+        mine = request.author_id == user.id
+        note = cv.review_note(request)
+        can_review = note is None
+        detail = [
+            *cv.request_summary(request),
+            html.H3("Changes", className="subhead"),
+            *[cv.op_view(repo, op) for op in request.ops],
+            html.H3("Checks", className="subhead"),
+            cv.problems_view(request.problems),
+        ]
+        if request.status == "submitted" and not can_review and user.can("review"):
+            hint = note
+        elif request.status == "submitted" and mine:
+            hint = "Waiting for a reviewer. Withdraw it to stop the review."
+        elif can_review and mine:
+            hint = "This is your own request; as root you may approve it, but another reviewer is better."
+        else:
+            hint = ""
+        return (detail, not can_review, not can_review, not can_review, not (mine and request.status == "draft"),
+                not (mine and request.status == "submitted"), not (mine and request.status in ("draft", "rejected")), hint)
+
+    @app.callback(
+        Output("req-msg", "children"),
+        Output("req-changed", "data"),
+        Output("req-comment", "value"),
+        Input("req-approve", "n_clicks"),
+        Input("req-reject", "n_clicks"),
+        Input("req-submit", "n_clicks"),
+        Input("req-withdraw", "n_clicks"),
+        Input("req-delete", "submit_n_clicks"),
+        State("req-selected", "data"),
+        State("req-comment", "value"),
+        State("req-changed", "data"),
+        prevent_initial_call=True,
+    )
+    def act(approve_n, reject_n, submit_n, withdraw_n, delete_n, selected, comment, changed):
+        clicks = {"req-approve": approve_n, "req-reject": reject_n, "req-submit": submit_n, "req-withdraw": withdraw_n, "req-delete": delete_n}
+        action = ctx.triggered_id if clicks.get(ctx.triggered_id) else None
+        if not action or not selected:
+            return no_update, no_update, no_update
+        data, user = data_service(), current_user()
+        try:
+            if action == "req-approve":
+                request = data.approve(selected, user, comment or "")
+                msg = callout(f"Approved and published as data version {request.version}. Everyone sees it after refreshing.", tone="good")
+            elif action == "req-reject":
+                data.reject(selected, user, comment or "")
+                msg = callout("Rejected; the author can see your comment.", tone="good")
+            elif action == "req-submit":
+                data.requests.submit(selected, user)
+                msg = callout("Submitted for review.", tone="good")
+            elif action == "req-withdraw":
+                data.requests.withdraw(selected, user)
+                msg = callout("Withdrawn; it's a draft again.", tone="good")
+            else:
+                data.requests.delete(selected, user)
+                msg = callout("Deleted.", tone="good")
+        except (RequestError, PublishError) as exc:
+            return callout(str(exc), tone="warn"), (changed or 0) + 1, no_update
+        return msg, (changed or 0) + 1, ""

@@ -1,0 +1,55 @@
+"""Serve the dashboard on mock data for visual checks, with test accounts and sample requests.
+
+    python scripts/serve_check.py [port]          # default 8061
+
+Everything (accounts, versions, requests) lives in a throwaway temp folder, so
+the real data/ folder is never touched. Accounts: root, reviewer, analyst,
+viewer, admin, all with the password "check-pass-1". Two requests are waiting
+for review: a pasted table and a Topics graph. Used by scripts/screenshots.py.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
+
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8061
+HOME = Path(tempfile.mkdtemp(prefix="cx-check-"))
+os.environ.update(USE_MOCK_DB="true", USERS_DB_PATH=str(HOME / "users.db"), SECRET_KEY="check", PORT=str(PORT), HOST="127.0.0.1",
+                  AI_PROVIDER="none")
+PASSWORD = "check-pass-1"
+
+from auth.users import UserStore  # noqa: E402
+from models import changes, tabular  # noqa: E402
+from models import indicators as ind  # noqa: E402
+
+users = UserStore(HOME / "users.db")
+accounts = {name: users.create(name, PASSWORD, role, name.title()) for name, role in
+            (("root", "root"), ("reviewer", "reviewer"), ("analyst", "analyst"), ("viewer", "viewer"), ("admin", "admin"))}
+
+import app  # noqa: E402  (builds the app with the settings above)
+
+data = app.app.data
+grid = tabular.detect(tabular.read_paste(
+    "Total Mail Volume: FY 2023 to 2025\n(Billions of Pieces)\nClass\t2025\nFirst-Class Mail\t44.0\nMarketing Mail\t59.0\nPeriodicals\t4.1\n"
+    "Source: RPW Reports."))
+table = changes.add_table(report_id="FY2025", fiscal_year=2025, table_number="1.1", title=grid.title, cells=grid.cells(), units=grid.units,
+                          notes=grid.notes, source="upload:pasted table")
+graph = ind.with_id(ind.Indicator(
+    id="", topic="Mail volume", title="First-Class and Marketing Mail together", question="How much First-Class and Marketing Mail moves in total?",
+    unit="Billions of pieces", title_keys=("total mail volume to",),
+    lines=(ind.Line("First-Class Mail", rows=("First-Class Mail",)), ind.Line("Marketing Mail", rows=("Marketing Mail",)),
+           ind.Line("Both", op="sum", of=("First-Class Mail", "Marketing Mail"))),
+), set())
+for title, ops, message in (("Add FY2025 total mail volume", [table], "From the FY2025 RPW summary."),
+                            ("New graph: First-Class and Marketing Mail together", [changes.put_indicator(graph)], "")):
+    problems = [{"message": p.message, "blocking": p.blocking} for p in changes.check(app.app.repo, ops)]
+    data.requests.create(accounts["analyst"], kind=changes.kind_of(ops), title=title, message=message, ops=ops, problems=problems, submit=True)
+
+print(f"Accounts in {HOME}; password {PASSWORD}", flush=True)
+app.main()

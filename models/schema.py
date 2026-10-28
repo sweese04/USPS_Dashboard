@@ -8,6 +8,14 @@ share one schema and be compared across years:
 - `hds_values`   one row per data cell: row label x column label -> value
 - `hds_issues`   extraction problems to review (uncaptioned grids, unparsed cells, ...)
 
+Version history (see utils/versions.py and models/changes.py) adds:
+
+- `hds_changes`        one row per published change request: who wrote it, who approved it
+- `hds_value_history`  the value a corrected cell had before each correction
+- `hds_indicators`     the Topics graphs, as JSON definitions (models/indicators.py)
+- `change_id` on tables and values: the change that added them (NULL: extracted
+  from the PDFs); `source` on tables: 'pdf', 'manual', 'upload:<file>', 'ai:<file>'
+
 `period_year` is the year a value describes when the column (or row) header is a
 year, e.g. the 2014..2024 columns of an appendix trend table. Many values are
 repeated across reports this way, so `report_id` is always part of a value's
@@ -75,6 +83,45 @@ CREATE TABLE IF NOT EXISTS hds_issues (
     detail        VARCHAR
 );
 
+"""
+
+VERSIONING_SQL = """
+ALTER TABLE hds_tables ADD COLUMN IF NOT EXISTS source VARCHAR;
+ALTER TABLE hds_tables ADD COLUMN IF NOT EXISTS change_id VARCHAR;
+ALTER TABLE hds_values ADD COLUMN IF NOT EXISTS change_id VARCHAR;
+
+CREATE TABLE IF NOT EXISTS hds_changes (
+    change_id     VARCHAR NOT NULL,      -- 'r12' for change request 12
+    version       INTEGER NOT NULL,      -- the data version it was published in
+    request_id    INTEGER,
+    title         VARCHAR,
+    message       VARCHAR,
+    author        VARCHAR,
+    reviewer      VARCHAR,
+    submitted_at  TIMESTAMP,
+    published_at  TIMESTAMP,
+    summary       VARCHAR
+);
+
+CREATE TABLE IF NOT EXISTS hds_value_history (
+    table_id      VARCHAR NOT NULL,
+    row_idx       INTEGER NOT NULL,
+    col_idx       INTEGER NOT NULL,
+    old_value     DOUBLE,
+    old_raw       VARCHAR,
+    new_value     DOUBLE,
+    new_raw       VARCHAR,
+    change_id     VARCHAR NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS hds_indicators (
+    indicator_id  VARCHAR NOT NULL,
+    position      INTEGER NOT NULL,      -- order within the Topics page
+    definition    VARCHAR NOT NULL,      -- JSON, see Indicator.to_dict
+    change_id     VARCHAR,
+    updated_at    TIMESTAMP
+);
+
 CREATE OR REPLACE VIEW v_hds_values AS
 SELECT
     v.*,
@@ -91,3 +138,9 @@ JOIN hds_tables t USING (table_id);
 def ensure_schema(conn: duckdb.DuckDBPyConnection) -> None:
     """Create the HDS tables and view if they don't exist yet."""
     conn.execute(SCHEMA_SQL)
+    migrate(conn)
+
+
+def migrate(conn: duckdb.DuckDBPyConnection) -> None:
+    """Add the version-history columns and tables to a database made before them (safe to repeat)."""
+    conn.execute(VERSIONING_SQL)

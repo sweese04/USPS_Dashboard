@@ -18,7 +18,7 @@ def account(app, role: str):
     return app.users.find(username) or app.users.create(username, PASSWORD, role, f"Test {role.title()}")
 
 
-def signed_in_client(app, role: str = "admin"):
+def signed_in_client(app, role: str = "root"):
     """A test client whose session belongs to the `role` test account."""
     user = account(app, role)
     client = app.server.test_client()

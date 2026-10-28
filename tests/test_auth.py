@@ -8,7 +8,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from auth.users import UserError, UserStore
+from auth.users import PERMISSIONS, ROLES, UserError, UserStore, assignable_roles, role_can
 from dashboard.factory import create_app
 from tests.support import MOCK, PASSWORD, account, signed_in_client
 
@@ -33,28 +33,37 @@ class UserStoreTest(unittest.TestCase):
 
     def test_rules(self):
         self.store.create("ada", PASSWORD)
-        for args in (("ada", PASSWORD), ("a", PASSWORD), ("bad name", PASSWORD), ("bob", "short"), ("bob", PASSWORD, "root")):
+        for args in (("ada", PASSWORD), ("a", PASSWORD), ("bad name", PASSWORD), ("bob", "short"), ("bob", PASSWORD, "superuser")):
             with self.subTest(args=args), self.assertRaises(UserError):
                 self.store.create(*args)
 
-    def test_roles_rank(self):
+    def test_permissions(self):
+        can = {role: {p for p in PERMISSIONS if role_can(role, p)} for role in ROLES}
+        self.assertEqual(can["viewer"], {"explore"})
+        self.assertEqual(can["analyst"], {"explore", "workspace", "ai", "contribute"})
+        self.assertEqual(can["reviewer"], {"explore", "workspace", "ai", "contribute", "review"})
+        self.assertEqual(can["admin"], {"explore", "workspace", "ai", "manage_users"})  # IT: no proposing or approving data
+        self.assertEqual(can["root"], set(PERMISSIONS))
         viewer = self.store.create("vic", PASSWORD, "viewer")
-        admin = self.store.create("ann", PASSWORD, "admin")
-        self.assertTrue(viewer.has_role("viewer"))
-        self.assertFalse(viewer.has_role("analyst"))
-        self.assertTrue(admin.has_role("analyst") and admin.has_role("admin"))
         disabled = self.store.update(viewer.id, active=False)
-        self.assertFalse(disabled.has_role("viewer"))
+        self.assertFalse(disabled.can("explore"))
         self.assertIsNone(self.store.authenticate("vic", PASSWORD))
 
-    def test_last_admin_is_protected(self):
+    def test_only_root_manages_admins(self):
         admin = self.store.create("ann", PASSWORD, "admin")
-        for change in (lambda: self.store.update(admin.id, role="viewer"), lambda: self.store.update(admin.id, active=False),
-                       lambda: self.store.delete(admin.id)):
+        root = self.store.create("rob", PASSWORD, "root")
+        self.assertEqual(assignable_roles(admin), ("viewer", "analyst", "reviewer"))
+        self.assertEqual(assignable_roles(root), ROLES)
+        self.assertEqual(assignable_roles(self.store.create("ana", PASSWORD, "analyst")), ())
+
+    def test_last_root_is_protected(self):
+        root = self.store.create("rob", PASSWORD, "root")
+        for change in (lambda: self.store.update(root.id, role="admin"), lambda: self.store.update(root.id, active=False),
+                       lambda: self.store.delete(root.id)):
             with self.assertRaises(UserError):
                 change()
-        other = self.store.create("bea", PASSWORD, "admin")
-        self.store.update(admin.id, role="analyst")  # fine once another admin exists
+        other = self.store.create("ria", PASSWORD, "root")
+        self.store.update(root.id, role="analyst")  # fine once another root exists
         with self.assertRaises(UserError):
             self.store.delete(other.id)
 
@@ -156,7 +165,7 @@ class RoleTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = create_app(MOCK)
         cls.app.server.config["PROPAGATE_EXCEPTIONS"] = True
-        cls.clients = {role: signed_in_client(cls.app, role) for role in ("viewer", "analyst", "admin")}
+        cls.clients = {role: signed_in_client(cls.app, role) for role in ("viewer", "analyst", "reviewer", "admin", "root")}
         cls.deps = cls.clients["admin"].get("/_dash-dependencies").get_json()
 
     @classmethod
@@ -170,14 +179,17 @@ class RoleTest(unittest.TestCase):
 
     def test_sidebar_shows_only_what_the_role_can_open(self):
         def links(role):
-            return set(re.findall(r'"href": ?"(/[a-z]*)"', json.dumps(self.clients[role].get("/_dash-layout").get_json())))
+            return set(re.findall(r'"href": ?"(/[a-z-]*)"', json.dumps(self.clients[role].get("/_dash-layout").get_json())))
 
         self.assertIn("/topics", links("viewer"))
         self.assertNotIn("/overview", links("viewer"))
+        self.assertNotIn("/requests", links("viewer"))
         self.assertIn("/overview", links("analyst"))
+        self.assertIn("/requests", links("analyst"))
         self.assertNotIn("/users", links("analyst"))
         self.assertIn("/users", links("admin"))
-        self.assertNotIn("refresh-btn", json.dumps(self.clients["analyst"].get("/_dash-layout").get_json()))
+        self.assertNotIn("/requests", links("admin"))  # IT doesn't propose or review data
+        self.assertTrue({"/users", "/requests", "/builder", "/add-data", "/overview"} <= links("root"))
 
     def test_pages_check_the_role(self):
         self.assertIn("No access", self.page("viewer", "/overview"))
@@ -186,12 +198,17 @@ class RoleTest(unittest.TestCase):
         self.assertIn("No access", self.page("analyst", "/users"))
         self.assertIn("users-table", self.page("admin", "/users"))
         self.assertIn("account-save", self.page("viewer", "/account"))
+        self.assertIn("No access", self.page("viewer", "/add-data"))
+        self.assertIn("No access", self.page("admin", "/builder"))
+        self.assertNotIn("No access", self.page("analyst", "/builder"))
 
     def test_callbacks_check_the_role(self):
         quality = {("filter-state", "data"): self.STATE, ("refresh-token", "data"): 0}
         self.assertEqual(_fire(self.clients["viewer"], self.deps, "quality-summary.data", quality).status_code, 204)
         self.assertEqual(_fire(self.clients["analyst"], self.deps, "quality-summary.data", quality).status_code, 200)
         self.assertEqual(_fire(self.clients["analyst"], self.deps, "users-table.data", {}).status_code, 204)
+        self.assertEqual(_fire(self.clients["admin"], self.deps, "req-table.data", {("req-view", "value"): "all"}).status_code, 204)
+        self.assertEqual(_fire(self.clients["analyst"], self.deps, "req-table.data", {("req-view", "value"): "all"}).status_code, 200)
 
     def test_viewers_cant_use_ai_write_ups(self):
         values = {("report-build", "n_clicks"): 1, ("report-indicators", "data"): ["bills-paid-by-method"], ("report-options", "value"): ["ai"],
@@ -206,6 +223,10 @@ class RoleTest(unittest.TestCase):
         self.assertIn("Added test-made", _fire(admin, self.deps, "users-table.data", values).get_data(as_text=True))
         made = self.app.users.find("test-made")
         self.assertEqual(made.role, "analyst")
+        refused = _fire(admin, self.deps, "users-table.data", {("users-create", "n_clicks"): 1, ("users-new-username", "value"): "test-admin2",
+                                                               ("users-new-password", "value"): PASSWORD, ("users-new-role", "value"): "admin"})
+        self.assertIn("Only the root account", refused.get_data(as_text=True))
+        self.assertIsNone(self.app.users.find("test-admin2"))
         me = self.app.users.find("test-admin")
         delete = lambda user: _fire(admin, self.deps, "users-table.data", {("users-delete", "submit_n_clicks"): 1, ("users-pick", "value"): user.id},  # noqa: E731
                                     changed="users-delete.submit_n_clicks")
@@ -216,7 +237,7 @@ class RoleTest(unittest.TestCase):
 
 
 class FirstRunTest(unittest.TestCase):
-    def test_setup_creates_the_admin_from_this_machine_only(self):
+    def test_setup_creates_root_from_this_machine_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = create_app(replace(MOCK, users_db_path=str(Path(tmp) / "users.db")))
             try:
@@ -227,7 +248,7 @@ class FirstRunTest(unittest.TestCase):
                 form = {"csrf": _csrf(client, "/setup"), "username": "owner", "password": PASSWORD, "confirm": PASSWORD}
                 resp = client.post("/setup", data=form)
                 self.assertEqual(resp.status_code, 302)
-                self.assertEqual(app.users.find("owner").role, "admin")
+                self.assertEqual(app.users.find("owner").role, "root")
                 self.assertEqual(client.get("/_dash-layout").status_code, 200)
                 self.assertEqual(client.get("/setup").headers["Location"], "/login")  # only while there are no accounts
             finally:

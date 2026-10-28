@@ -21,7 +21,7 @@ PATH = "/topics"
 NAME = "Topics"
 ICON = "◈"
 SECTION = "Explore"
-ROLE = "viewer"
+PERMISSION = "explore"
 
 SPARK_LINES = 3  # lines drawn on a card; the indicator's page shows them all
 
@@ -38,7 +38,7 @@ def layout(**_kwargs) -> html.Div:
 
 def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
     """Load every indicator for the default filters at startup."""
-    for indicator in ind.INDICATORS:
+    for indicator in ind.catalog(repo):
         ind.load(repo, indicator, filters)
 
 
@@ -47,8 +47,11 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     def show_topics(filter_state, _refresh):
         filters = HdsFilters.from_state(filter_state)
         sections = []
+        graphs = ind.catalog(repo)
         for topic, blurb in ind.TOPICS.items():
-            cards = [_card(i, ind.load(repo, i, filters)) for i in ind.INDICATORS if i.topic == topic]
+            cards = [_card(i, ind.load(repo, i, filters)) for i in graphs if i.topic == topic]
+            if not cards:
+                continue
             sections.append(
                 html.Section(
                     [
@@ -62,7 +65,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
 
 
 def _card(indicator: ind.Indicator, df) -> dcc.Link:
-    names = [line.name for line in indicator.lines]
+    names = [line.name for line in indicator.shown_lines]
     colors = color_map(names)
     shown = [n for n in names if not df.filter(df["line"] == n).is_empty()][:SPARK_LINES]
     series = []
@@ -74,7 +77,9 @@ def _card(indicator: ind.Indicator, df) -> dcc.Link:
         html.Div(indicator.title, className="topic-card-title"),
         html.P(indicator.question, className="topic-card-question"),
     ]
-    if series:
+    if series and indicator.display == "table":
+        body.append(_mini_table(indicator, df, names))
+    elif series:
         body.append(html.Img(src=sparkline.render(series, [colors[n] for n in shown], percent=indicator.percent), className="topic-spark", alt=""))
         body.append(_headline(indicator, series[0]))
         body.append(html.Div(
@@ -86,6 +91,18 @@ def _card(indicator: ind.Indicator, df) -> dcc.Link:
         body.append(html.Div("No data for the current filters", className="topic-empty"))
     body.append(html.Span("Explore →", className="topic-card-cta", **{"aria-hidden": "true"}))
     return dcc.Link(body, href=f"/topics/{indicator.id}", className="card topic-card")
+
+
+def _mini_table(indicator: ind.Indicator, df, names: list[str], years: int = 4) -> html.Table:
+    """The latest few years of each line, for graphs built as tables."""
+    recent = sorted(set(df["data_year"].to_list()))[-years:]
+    values = {(r["line"], r["data_year"]): r["value"] for r in df.filter(df["data_year"].is_in(recent)).iter_rows(named=True)}
+    head = html.Tr([html.Th("")] + [html.Th(str(y)) for y in recent])
+    rows = [
+        html.Tr([html.Th(n, scope="row")] + [html.Td(_fmt(values[(n, y)], indicator.percent) if (n, y) in values else "—") for y in recent])
+        for n in names[:5]
+    ]
+    return html.Table([html.Thead(head), html.Tbody(rows)], className="topic-mini-table")
 
 
 def _headline(indicator: ind.Indicator, series: tuple[str, list, list]) -> html.Div:

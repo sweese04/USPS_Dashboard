@@ -12,14 +12,17 @@ A production-ready Python web application built with Dash, Polars, and DuckDB fo
 ## Project structure
 
 - `app.py` – application entry point (`app`, `server`)
-- `/auth` – user accounts: roles and the SQLite user store (`python -m auth.users`)
+- `/auth` – user accounts: roles, permissions and the SQLite user store (`python -m auth.users`)
 - `/dashboard` – Dash app factory, shell layout, sign-in (`dashboard/auth.py`), theme, and `pages/`
-- `/data` – local datasets and analytical database files
-- `/models` – domain logic and query/repository layer; `models/indicators.py` holds the curated Topics indicators
-- `/utils` – DuckDB connection manager, query cache, mock data
+- `/data` – local datasets, the analytical database, its published versions and the request store
+- `/models` – domain logic and query/repository layer; `models/indicators.py` holds the Topics graph definitions; `changes.py`, `requests.py` and `publishing.py` the change requests; `tabular.py` and `matching.py` reading and matching new tables
+- `/ai` – AI providers, the write-up drafter and checker, and the spreadsheet scanner (`sheet_scan.py`)
+- `/utils` – DuckDB connection manager, query cache, data versions, background jobs, mock data
+- `/scripts` – helper scripts (accounts, table inventory, visual checks: `serve_check.py` + `screenshots.py` write `screenshots/`)
+- `/docs` – generated reference (table inventory)
 - `/tests` – boot and data-layer smoke tests
 
-Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **Administration**: Users (`/users`, administrators only: add accounts, set roles, reset passwords, disable or delete). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
+Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
 
 ## Quick start
 
@@ -53,7 +56,9 @@ The server keeps running after the terminal is closed. Output goes to `logs\app.
 
 ## Loading the report data
 
-The dashboard reads tables extracted from the USPS Household Diary Study PDFs in `pdf/`. Extraction is a separate step that writes to `data/analytics.duckdb` (stop the app first, since it holds the file open):
+**Retired:** all the reports are extracted, and new data now comes in through Add data as reviewed requests. Once version history has started, `etl.load_hds` refuses to run (`--force` overrides; it would only rewrite the base file, which is no longer served).
+
+The dashboard reads tables extracted from the USPS Household Diary Study PDFs in `pdf/`. Extraction was a separate step that writes to `data/analytics.duckdb` (stop the app first, since it holds the file open):
 
 ```bash
 .\stop.bat
@@ -66,31 +71,61 @@ Re-running a report replaces its rows. Each extracted table is also written as a
 
 ## Accounts and sign-in
 
-Everyone signs in at `/login`. Accounts work like an operating system's: each has one role, and each role can do everything the roles below it can.
+Everyone signs in at `/login`. Each account has one role:
 
-| Role | Can open |
+| Role | Can do |
 |---|---|
-| Viewer | Explore: Welcome, Topics and Reports (without AI write-ups) |
-| Analyst | Also the Analyst workspace (Overview, Table Explorer, Compare, Future Insights, Data Quality) and AI write-ups |
-| Administrator | Everything, plus Users (managing accounts) and "Refresh data" |
+| Viewer | View the Explore pages: Welcome, Topics, Reports (without AI write-ups) |
+| Analyst | Also the Analyst workspace and AI write-ups; builds graphs and proposes data changes (Requests, Graph builder, Add data) |
+| Reviewer | Everything an analyst can, plus approving or rejecting **other people's** requests |
+| Administrator | IT: manages viewer, analyst and reviewer accounts (Users) and can view every page, but doesn't propose or approve data changes |
+| Root | Everything: the only role that can make, change or remove administrator and root accounts, approve any request, and roll the data back |
 
-The sidebar shows only the pages an account can open, and the server checks the role for every page and every callback, so hiding a link isn't the only protection.
+The sidebar shows only the pages an account can open, and the server checks the permission for every page and every callback, so hiding a link isn't the only protection. Permissions are defined in one place, `PERMISSIONS` in `auth/users.py`.
 
-**First run:** with no accounts yet, `/login` opens a page that creates the first administrator. For safety it only works from the computer running the dashboard. From anywhere else, or to recover a lost admin password, use the command line (works while the app runs):
+**First run:** with no accounts yet, `/login` opens a page that creates the root account. For safety it only works from the computer running the dashboard. From anywhere else, or to recover a lost password, use the command line (works while the app runs):
 
 ```bash
-python -m auth.users create alice --role admin     # prompts for the password
+python -m auth.users create alice --role root      # prompts for the password
 python -m auth.users passwd alice                  # reset a password
 python -m auth.users list                          # also: role <user> <role>, enable, disable, delete
+python scripts/seed_accounts.py                    # one account per role, sign-ins written to accounts.txt (gitignored)
 ```
 
-Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Five wrong passwords for one username lock it for five minutes. Resetting a password or disabling an account signs it out everywhere. The last active administrator can't be demoted, disabled or deleted.
+Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Five wrong passwords for one username lock it for five minutes. Resetting a password or disabling an account signs it out everywhere. The last active root account can't be demoted, disabled or deleted.
+
+## Changing the data: requests, review and versions
+
+The data works like a git repository. Nobody edits the live data directly:
+
+1. **Propose.** An analyst (or reviewer, or root) adds data or builds a graph, and saves it as a draft or submits it as a **request**:
+   - **Add data** (`/add-data`): upload a CSV or Excel file, or paste a table, and it's read into an editable grid (title, units, header rows, row groups and year columns are found automatically). For messy sheets, **Scan with AI** has the configured model lay the tables out; any value it returns that isn't on the sheet is flagged. **Add a year to a table** gives the newest printing's rows and columns, empty, for a new year. **Build a new table** starts from an empty grid. **Correct cells** edits a published table's values one by one (the old values are kept).
+   - The page suggests which published table the data continues and renames rows to the published names, so new years join their series on Topics and Compare. **Checks** flag non-numbers, percentages outside 0–100, years already published, values far from the last published one, and titles that don't continue any table.
+   - **Graph builder** (`/builder`): make a Topics graph or table from published data. Pick a table and row per line (the builder stitches in the same row under the table's other titles across editions), combine lines (sum, difference, ratio, share), preview it, submit it. Published graphs can be edited or removed the same way.
+2. **Review.** On **Requests** (`/requests`) a reviewer who isn't the author sees each change with a preview and its checks, and approves or rejects it (a reason is required to reject). Root may approve its own requests; reviewers never can.
+3. **Publish.** Approving copies the live data, applies the change to the copy, and makes it the next **data version**. The live data is never written in place, so a failed change leaves it untouched.
+4. **Refresh.** Every open dashboard shows "New data was published" within 30 seconds; **Refresh now** (or **Refresh data** in the sidebar) loads it. The version is shown at the top right.
+
+**Data versions** (`/versions`) lists every version with who wrote and approved it. Root can make any saved version live again (nothing is deleted, so a rollback can be undone). Files:
+
+```
+data/analytics.duckdb      version 0: the PDF extraction, never modified again
+data/versions/v0001.duckdb version 1 (made on first start: adds the history tables and the built-in Topics graphs), v0002, ...
+data/versions/CURRENT      which version is live
+data/versions/log.jsonl    every publish and rollback
+data/workspace.db          drafts and requests
+data/uploads/              a copy of every uploaded file
+```
+
+All versions are kept; set `DATA_VERSIONS_KEEP` to keep only the newest N. Each server process reads `CURRENT`, so several processes (a hosted site) stay in step.
+
+`docs/table_inventory.md` (made by `python scripts/table_inventory.py`) ranks all 585 table titles by how many years they cover, for choosing future Topics graphs.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `USE_MOCK_DB` | `false` | Use a seeded in-memory DuckDB instead of the file |
+| `USE_MOCK_DB` | `false` | Use seeded synthetic data (with its own throwaway version history and requests) instead of the file |
 | `DUCKDB_PATH` | `data/analytics.duckdb` | Database file (empty `hds_*` tables are created if missing) |
 | `DUCKDB_READ_ONLY` | `true` | Serve the file read-only so multiple workers can share it |
 | `DUCKDB_THREADS` / `DUCKDB_MEMORY_LIMIT` | unset | DuckDB tuning |
@@ -100,6 +135,9 @@ Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes,
 | `SECRET_KEY` | generated, in `data/.secret_key` | Signs the session cookie; set the same value on every worker |
 | `SESSION_HOURS` | `12` | How long a sign-in lasts |
 | `SESSION_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS |
+| `VERSIONS_DIR` | `data/versions` | Published data versions |
+| `DATA_VERSIONS_KEEP` | `0` (all) | How many versions stay on disk |
+| `WORKSPACE_DB_PATH` / `UPLOADS_DIR` | `data/workspace.db` / `data/uploads` | Requests; copies of uploaded files |
 
 Health check: `GET /healthz` (no sign-in needed) returns database, table, and cache status.
 

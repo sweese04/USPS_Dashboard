@@ -44,7 +44,7 @@ class View:
 
 def compute(repo: AnalyticsRepository, indicator: ind.Indicator, lines: Optional[list[str]], forecast: bool, filters: HdsFilters) -> View:
     df = ind.load(repo, indicator, filters)
-    wanted = lines if lines is not None else [line.name for line in indicator.lines]
+    wanted = lines if lines is not None else [line.name for line in indicator.shown_lines]
     chosen = [n for n in wanted if not df.filter(df["line"] == n).is_empty()]
     view = View(indicator, df, chosen, forecast=forecast)
     latest = repo.get_latest_data_year() if forecast else None

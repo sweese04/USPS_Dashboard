@@ -11,14 +11,14 @@ PATH = "/account"
 NAME = "My account"
 ICON = "◌"
 SECTION = "Administration"
-ROLE = "viewer"
+PERMISSION = "explore"
 NAV = False  # opened from the account menu in the top bar
 
 
 def layout(**_kwargs) -> html.Div:
     user = current_user()
     if user is None:
-        return access_denied(ROLE)
+        return access_denied(PERMISSION)
     facts = [
         ("Username", user.username),
         ("Display name", user.display_name or "—"),

@@ -4,12 +4,12 @@ Every request loads the signed-in user (`current_user()`) before Dash sees it.
 Without one, page requests redirect to /login and Dash's own requests (layout,
 callbacks) answer 401, which assets/auth.js turns into a trip to the login page.
 
-Roles are enforced on the server, not just by hiding links: a page's layout and
-every callback it registers check the page's ROLE (see dashboard/pages), so a
-viewer can't fetch an analyst page's data by calling its callbacks directly.
+Permissions are enforced on the server, not just by hiding links: a page's layout
+and every callback it registers check the page's PERMISSION (see dashboard/pages),
+so a viewer can't fetch an analyst page's data by calling its callbacks directly.
 
 With no accounts yet, /login sends the first visitor to /setup to create the
-administrator; that page only answers requests from this machine.
+root account; that page only answers requests from this machine.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from dash import Dash, html
 from dash.exceptions import PreventUpdate
 from flask import Response, current_app, g, has_request_context, redirect, render_template_string, request, session
 
-from auth.users import MIN_PASSWORD, ROLE_LABELS, User, UserError, UserStore
+from auth.users import MIN_PASSWORD, PERMISSION_LABELS, User, UserError, UserStore
 from dashboard.components import page_header
 from dashboard.config import Settings
 
@@ -51,45 +51,46 @@ def user_store() -> UserStore:
     return current_app.extensions["cx_users"]
 
 
-def has_role(role: str) -> bool:
+def can(permission: str) -> bool:
     user = current_user()
-    return bool(user and user.has_role(role))
+    return bool(user and user.can(permission))
 
 
-def access_denied(role: str) -> html.Div:
+def access_denied(permission: str) -> html.Div:
     user = current_user()
     yours = f"Your account is {user.role_label}." if user else "You're not signed in."
+    needs = PERMISSION_LABELS.get(permission, permission)
     return html.Div(
-        page_header("No access", f"This page needs the {ROLE_LABELS.get(role, role)} role. {yours} Ask an administrator if you need it.", eyebrow="Account"),
+        page_header("No access", f"This page needs {needs}. {yours} Ask an administrator if you need access.", eyebrow="Account"),
         className="stack",
     )
 
 
-def guard_layout(layout: Callable, role: str) -> Callable:
-    """A page layout that renders only for users with `role`."""
+def guard_layout(layout: Callable, permission: str) -> Callable:
+    """A page layout that renders only for users with `permission`."""
 
     @functools.wraps(layout)
     def guarded(**kwargs):
-        return layout(**kwargs) if has_role(role) else access_denied(role)
+        return layout(**kwargs) if can(permission) else access_denied(permission)
 
     return guarded
 
 
-class RoleGatedApp:
+class PermissionGatedApp:
     """Stands in for the Dash app while a page registers its callbacks: each server callback
-    refuses (no update) unless the caller has `role`. Clientside callbacks pass through."""
+    refuses (no update) unless the caller has `permission`. Clientside callbacks pass through."""
 
-    def __init__(self, app: Dash, role: str):
-        self._app, self._role = app, role
+    def __init__(self, app: Dash, permission: str):
+        self._app, self._permission = app, permission
 
     def callback(self, *args, **kwargs):
         register = self._app.callback(*args, **kwargs)
-        role = self._role
+        permission = self._permission
 
         def decorator(func):
             @functools.wraps(func)
             def gated(*a, **kw):
-                if not has_role(role):
+                if not can(permission):
                     raise PreventUpdate
                 return func(*a, **kw)
 
@@ -172,12 +173,12 @@ def init_app(app: Dash, cfg: Settings, store: UserStore) -> None:
                 error = "The passwords don't match."
             else:
                 try:
-                    user = store.create(username, password, "admin", display_name)
+                    user = store.create(username, password, "root", display_name)
                 except UserError as exc:
                     error = str(exc)
                 else:
                     _start_session(user)
-                    logger.info("Administrator account created: %s", user.username)
+                    logger.info("Root account created: %s", user.username)
                     return redirect("/")
         return _render("setup", cfg, error=error, local=local, username=username, display_name=display_name), 200 if local else 403
 
@@ -316,9 +317,9 @@ PAGE = """<!doctype html>
       </form>
       <p class="auth-foot">Forgot your password? An administrator can reset it.</p>
     {% else %}
-      <h1 class="auth-title">Create the administrator</h1>
+      <h1 class="auth-title">Create the root account</h1>
       {% if local %}
-      <p class="auth-sub">No accounts exist yet. This first account can do everything, including making accounts for everyone else.</p>
+      <p class="auth-sub">No accounts exist yet. This first account is root: it can do everything, including making administrator accounts.</p>
       {% if error %}<div class="auth-msg auth-msg-error" role="alert">{{ error }}</div>{% endif %}
       <form method="post" action="/setup" class="auth-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -334,8 +335,8 @@ PAGE = """<!doctype html>
         <button class="auth-btn" type="submit">Create account and sign in <span aria-hidden="true">→</span></button>
       </form>
       {% else %}
-      <p class="auth-sub">No accounts exist yet. For safety, the first administrator can only be created from the computer running the dashboard: open this page there, or run</p>
-      <pre class="auth-code">python -m auth.users create &lt;username&gt; --role admin</pre>
+      <p class="auth-sub">No accounts exist yet. For safety, the root account can only be created from the computer running the dashboard: open this page there, or run</p>
+      <pre class="auth-code">python -m auth.users create &lt;username&gt; --role root</pre>
       {% endif %}
     {% endif %}
     </section>

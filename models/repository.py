@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
+import duckdb
 import polars as pl
 
 from utils.db import DuckDBManager
@@ -433,6 +434,87 @@ class AnalyticsRepository:
             """,
             [title_keys, *params, measures, rows, rows, measures, title_keys],
         )
+
+    # -- published graphs and change history ------------------------------------
+
+    def get_indicator_definitions(self) -> list[str]:
+        """The Topics graphs' JSON definitions, in page order (empty before version history starts)."""
+        try:
+            df = self.db.query("SELECT definition FROM hds_indicators ORDER BY position, indicator_id")
+        except duckdb.CatalogException:
+            return []
+        return df["definition"].to_list()
+
+    def get_changes(self) -> pl.DataFrame:
+        """Published change requests, newest first."""
+        try:
+            return self.db.query("SELECT * FROM hds_changes ORDER BY version DESC, published_at DESC")
+        except duckdb.CatalogException:
+            return pl.DataFrame()
+
+    # -- lookups for adding and correcting data ---------------------------------
+
+    def get_title_catalog(self) -> pl.DataFrame:
+        """Every table title (by title_key) with its newest printing: one row per title_key."""
+        return self.db.query(
+            """
+            SELECT t.title_key,
+                   arg_max(t.title, r.fiscal_year) AS title,
+                   arg_max(t.table_number, r.fiscal_year) AS table_number,
+                   arg_max(t.units, r.fiscal_year) AS units,
+                   arg_max(t.table_id, r.fiscal_year) AS latest_table_id,
+                   COUNT(DISTINCT t.report_id) AS reports,
+                   MAX(r.fiscal_year) AS last_year
+            FROM hds_tables t JOIN hds_reports r USING (report_id)
+            WHERE t.title_key IS NOT NULL
+            GROUP BY title_key
+            ORDER BY reports DESC, title
+            """
+        )
+
+    def get_title_rows(self) -> pl.DataFrame:
+        """Distinct (title_key, row) pairs, rows written 'Group › Row' like everywhere else."""
+        return self.db.query(
+            """
+            SELECT DISTINCT title_key,
+                   CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series
+            FROM v_hds_values
+            WHERE title_key IS NOT NULL AND row_label IS NOT NULL
+            """
+        )
+
+    def get_points(self, title_key: str) -> pl.DataFrame:
+        """Newest published value per (row, measure, year) of a title, for checking new data against."""
+        return self.db.query(
+            f"""
+            SELECT series, measure, data_year, value, report_id
+            FROM (
+                SELECT *, {MEASURE_SQL} AS measure,
+                       CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series
+                FROM v_hds_values
+                WHERE title_key = ? AND value IS NOT NULL AND row_label IS NOT NULL
+            )
+            QUALIFY row_number() OVER (PARTITION BY series, measure, data_year ORDER BY fiscal_year DESC, table_id) = 1
+            ORDER BY series, measure, data_year
+            """,
+            [title_key],
+        )
+
+    def get_all_tables(self) -> pl.DataFrame:
+        return self.db.query("SELECT table_id, report_id, table_number, title FROM hds_tables ORDER BY report_id DESC, table_id")
+
+    def get_table_cells(self, table_id: str) -> pl.DataFrame:
+        """A table's cells in long form, in printed order."""
+        return self.db.query(
+            """
+            SELECT row_idx, col_idx, row_group, row_label, column_label, column_group, period_year, raw_text, value
+            FROM hds_values WHERE table_id = ? ORDER BY row_idx, col_idx
+            """,
+            [table_id],
+        )
+
+    def get_report_ids(self) -> dict[str, int]:
+        return dict(self.db.query("SELECT report_id, fiscal_year FROM hds_reports ORDER BY fiscal_year").iter_rows())
 
     # -- data quality ---------------------------------------------------------
 

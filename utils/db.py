@@ -96,7 +96,9 @@ class DuckDBManager:
     - `bootstrap` runs once with a writable connection to create/seed tables.
     - File databases are then reopened read-only by default, which lets several
       worker processes (e.g. gunicorn) read the same file concurrently.
-    - `:memory:` databases (mock mode) keep the bootstrap connection.
+    - `:memory:` databases keep the bootstrap connection.
+    - `switch()` moves to another file (a newly published data version, see
+      utils/versions.py) without interrupting queries already running.
     """
 
     def __init__(
@@ -115,6 +117,8 @@ class DuckDBManager:
         self.cache = cache or QueryCache()
         self._local = threading.local()
         self._lock = threading.Lock()
+        self._generation = 0  # bumped by switch(); thread cursors from an older root are replaced
+        self._retired: list[duckdb.DuckDBPyConnection] = []
         self._root = self._open(bootstrap)
 
     @property
@@ -144,14 +148,37 @@ class DuckDBManager:
     def cursor(self) -> duckdb.DuckDBPyConnection:
         """Return this thread's cursor, creating it on first use."""
         cur = getattr(self._local, "cursor", None)
-        if cur is None:
+        if cur is None or getattr(self._local, "generation", -1) != self._generation:
             with self._lock:
                 cur = self._root.cursor()
+                self._local.generation = self._generation
             self._local.cursor = cur
         return cur
 
+    def switch(self, database_path: PathLike) -> None:
+        """Serve another database file from now on, and forget cached results.
+
+        The previous connection is kept until the next switch, so a query that
+        started on it can finish.
+        """
+        database_path = str(database_path)
+        if database_path == self.database_path:
+            return
+        new_root = duckdb.connect(database_path, read_only=self.read_only, config=self._config)
+        with self._lock:
+            for old in self._retired:
+                old.close()
+            self._retired = [self._root]
+            self._root = new_root
+            self.database_path = database_path
+            self._generation += 1
+        self.cache.clear()
+        logger.info("Now serving %s", database_path)
+
     def close(self) -> None:
         self.cache.clear()
+        for old in self._retired:
+            old.close()
         self._root.close()
 
     def __enter__(self) -> "DuckDBManager":

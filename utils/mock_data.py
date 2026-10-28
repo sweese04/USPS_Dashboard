@@ -12,16 +12,17 @@ from datetime import datetime
 
 import duckdb
 
-from models.schema import ensure_schema
+from models.schema import SCHEMA_SQL, migrate
 
 MAIL_CLASSES = ("First-Class Mail", "Marketing Mail", "Periodicals")
 INCOME_GROUPS = ("Under $35,000", "$35,000-$64,999", "$65,000-$99,999", "$100,000 or More")
 
 
 def seed_mock_database(conn: duckdb.DuckDBPyConnection, reports: int = 4, last_year: int = 2024) -> None:
-    for table in ("hds_values", "hds_tables", "hds_reports", "hds_issues"):
+    conn.execute("DROP VIEW IF EXISTS v_hds_values")
+    for table in ("hds_values", "hds_tables", "hds_reports", "hds_issues", "hds_changes", "hds_value_history", "hds_indicators"):
         conn.execute(f"DROP TABLE IF EXISTS {table}")
-    ensure_schema(conn)
+    conn.execute(SCHEMA_SQL)  # the base tables; the version-history columns are added after the rows go in
 
     report_rows, table_rows, value_rows, issue_rows = [], [], [], []
     for year in range(last_year - reports + 1, last_year + 1):
@@ -56,6 +57,7 @@ def seed_mock_database(conn: duckdb.DuckDBPyConnection, reports: int = 4, last_y
     conn.executemany("INSERT INTO hds_tables VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", table_rows)
     conn.executemany("INSERT INTO hds_values VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", value_rows)
     conn.executemany("INSERT INTO hds_issues VALUES (?, ?, ?, ?, ?)", issue_rows)
+    migrate(conn)
 
 
 def _volume(mail_class: str, year: int) -> float:

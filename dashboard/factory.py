@@ -2,23 +2,29 @@ from __future__ import annotations
 
 import atexit
 import logging
+import tempfile
 import time
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Optional
 
 import dash
+import duckdb
 from dash import Dash, html
 
 from auth.users import UserStore
 from dashboard import auth, theme  # noqa: F401  (theme registers the Plotly template)
-from dashboard.config import Settings, settings as default_settings
+from dashboard.config import DATA_DIR, Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
-from dashboard.pages import PAGES, required_role
+from dashboard.pages import PAGES, required_permission
+from models.publishing import DataService, start_history
 from models.repository import AnalyticsRepository, HdsFilters
+from models.requests import RequestStore
 from models.schema import ensure_schema
-from utils.db import MEMORY_DB, DuckDBManager, QueryCache
+from utils.db import DuckDBManager, QueryCache
 from utils.mock_data import seed_mock_database
+from utils.versions import DataVersions
 
 logger = logging.getLogger(__name__)
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -26,17 +32,49 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 FONT_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
 
 
-def create_db(cfg: Settings) -> DuckDBManager:
-    cache = QueryCache(max_entries=cfg.cache_max_entries, ttl_seconds=cfg.cache_ttl_seconds)
-    common = dict(threads=cfg.duckdb_threads, memory_limit=cfg.duckdb_memory_limit, cache=cache)
+@dataclass(frozen=True)
+class DataPaths:
+    base: Path        # version 0: the extracted data (a seeded throwaway file in mock mode)
+    versions: Path    # published versions
+    workspace: Path   # change requests
+    uploads: Path     # copies of uploaded spreadsheets
+
+
+def data_paths(cfg: Settings) -> DataPaths:
     if cfg.use_mock_db:
-        return DuckDBManager(MEMORY_DB, bootstrap=seed_mock_database, **common)
-    return DuckDBManager(
-        cfg.database_path,
-        bootstrap=ensure_schema,  # empty tables until `python -m etl.load_hds` fills them
-        read_only=cfg.duckdb_read_only,
-        **common,
+        home = Path(tempfile.mkdtemp(prefix="cx-mock-"))
+        base = home / "mock.duckdb"
+    else:
+        home, base = DATA_DIR, Path(cfg.database_path)
+    return DataPaths(
+        base=base,
+        versions=Path(cfg.versions_dir or home / "versions"),
+        workspace=Path(cfg.workspace_db_path or home / "workspace.db"),
+        uploads=Path(cfg.uploads_dir or home / "uploads"),
     )
+
+
+def create_data(cfg: Settings) -> tuple[DuckDBManager, DataVersions, DataPaths]:
+    """The version store, started if new, and the database opened on its live version (read-only)."""
+    paths = data_paths(cfg)
+    versions = DataVersions(paths.base, paths.versions, keep=cfg.versions_keep)
+    if not versions.numbers():
+        if cfg.use_mock_db:
+            with duckdb.connect(str(paths.base)) as conn:
+                seed_mock_database(conn)
+        elif not paths.base.exists():
+            paths.base.parent.mkdir(parents=True, exist_ok=True)
+            with duckdb.connect(str(paths.base)) as conn:
+                ensure_schema(conn)  # empty tables: there's no extracted data yet
+        start_history(versions)
+    versions.prune()  # DATA_VERSIONS_KEEP may have been lowered since the last run
+    cache = QueryCache(max_entries=cfg.cache_max_entries, ttl_seconds=cfg.cache_ttl_seconds)
+    db = DuckDBManager(versions.current().path, read_only=True, threads=cfg.duckdb_threads, memory_limit=cfg.duckdb_memory_limit, cache=cache)
+    return db, versions, paths
+
+
+def create_db(cfg: Settings) -> DuckDBManager:
+    return create_data(cfg)[0]
 
 
 def warm_cache(repo: AnalyticsRepository) -> None:
@@ -59,12 +97,13 @@ def warm_cache(repo: AnalyticsRepository) -> None:
     logger.info("Cache warmed in %.0f ms", 1000 * (time.perf_counter() - started))
 
 
-def create_app(cfg: Optional[Settings] = None, db: Optional[DuckDBManager] = None, users: Optional[UserStore] = None) -> Dash:
+def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None) -> Dash:
     cfg = cfg or default_settings
-    db = db or create_db(cfg)
+    db, versions, paths = create_data(cfg)
     atexit.register(db.close)
     repo = AnalyticsRepository(db)
     users = users or UserStore(cfg.users_db_path)
+    data = DataService(db, versions, RequestStore(paths.workspace), repo)
 
     app = Dash(
         __name__,
@@ -78,13 +117,15 @@ def create_app(cfg: Optional[Settings] = None, db: Optional[DuckDBManager] = Non
     )
 
     auth.init_app(app, cfg, users)
+    app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads)
+    app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
-        role = required_role(page)  # checked on the server for the page and each of its callbacks
+        permission = required_permission(page)  # checked on the server for the page and each of its callbacks
         dash.register_page(
             page.__name__, path=page.PATH, path_template=getattr(page, "PATH_TEMPLATE", None),
-            name=page.NAME, title=f"{page.NAME} · {cfg.app_name}", order=order, layout=auth.guard_layout(page.layout, role),
+            name=page.NAME, title=f"{page.NAME} · {cfg.app_name}", order=order, layout=auth.guard_layout(page.layout, permission),
         )
-        page.register_callbacks(auth.RoleGatedApp(app, role), repo)
+        page.register_callbacks(auth.PermissionGatedApp(app, permission), repo)
 
     dash.register_page(
         "not_found_404",
@@ -93,7 +134,7 @@ def create_app(cfg: Optional[Settings] = None, db: Optional[DuckDBManager] = Non
 
     warm_cache(repo)
     app.layout = partial(build_shell, cfg, repo)  # callable: filter options refresh on reload
-    register_shell_callbacks(app, db, repo)
+    register_shell_callbacks(app, data, repo)
 
     @app.server.get("/healthz")
     def healthz():
@@ -103,5 +144,6 @@ def create_app(cfg: Optional[Settings] = None, db: Optional[DuckDBManager] = Non
     app.db = db
     app.repo = repo
     app.users = users
-    logger.info("App ready (%s data, %s)", cfg.data_mode, db.database_path)
+    app.data = data
+    logger.info("App ready (%s data, version %s: %s)", cfg.data_mode, data.version, db.database_path)
     return app

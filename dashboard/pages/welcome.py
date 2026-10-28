@@ -20,7 +20,7 @@ PATH = "/"
 NAME = "Welcome"
 ICON = "◇"
 SECTION = "Explore"
-ROLE = "viewer"
+PERMISSION = "explore"
 
 ENTER_HREF = "/overview"
 VIEWER_HREF = "/topics"  # viewers can't open the Overview
@@ -64,7 +64,7 @@ def layout(**_kwargs) -> html.Div:
                 ],
                 className="wm-hero",
             ),
-            dcc.Link("Overview", href=ENTER_HREF if auth.has_role("analyst") else VIEWER_HREF, id="welcome-go", className="wm-go"),
+            dcc.Link("Overview", href=ENTER_HREF if auth.can("workspace") else VIEWER_HREF, id="welcome-go", className="wm-go"),
         ],
         id="welcome",
         className="welcome",

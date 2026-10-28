@@ -5,24 +5,29 @@ Each module exposes PATH, NAME, ICON, `layout(**kwargs)` and
 factory runs at startup to fill the query cache for the page's default view.
 Optional too: SECTION (the sidebar group, default "Analyst workspace"), NAV = False
 to leave a page out of the sidebar, PATH_TEMPLATE for pages with a variable in their
-URL, PARENT (the sidebar entry to highlight while the page is open), and ROLE, the
-lowest account role that may open the page and run its callbacks (default
-"analyst"; see auth/users.py). Pages are registered explicitly by the
+URL, PARENT (the sidebar entry to highlight while the page is open), and PERMISSION,
+what an account needs to open the page and run its callbacks (default "workspace";
+see PERMISSIONS in auth/users.py). Pages are registered explicitly by the
 app factory rather than auto-discovered, so import order and dependencies
 stay obvious.
 """
-from dashboard.pages import account, compare, insights, overview, quality, reports, tables, topic_detail, topics, users, welcome
+from dashboard.pages import (
+    account, add_data, builder, compare, insights, overview, quality, reports, requests, tables, topic_detail, topics, users, versions, welcome,
+)
 
-PAGES = (welcome, topics, topic_detail, reports, overview, tables, compare, insights, quality, users, account)
-SECTIONS = ("Explore", "Analyst workspace", "Administration")
+PAGES = (
+    welcome, topics, topic_detail, reports, overview, tables, compare, insights, quality,
+    requests, builder, add_data, versions, users, account,
+)
+SECTIONS = ("Explore", "Analyst workspace", "Data changes", "Administration")
 
 
 def section(page) -> str:
     return getattr(page, "SECTION", "Analyst workspace")
 
 
-def required_role(page) -> str:
-    return getattr(page, "ROLE", "analyst")
+def required_permission(page) -> str:
+    return getattr(page, "PERMISSION", "workspace")
 
 
 def in_nav(page) -> bool:

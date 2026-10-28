@@ -7,12 +7,20 @@ column names and the row names, which drift between editions ("Standard Mail"
 became "Marketing Mail" in 2017; FY2025 retitled E.1 "...in FY2025"). Each year
 takes the newest report's value, the same rule as Compare Across Years.
 
-Pure definitions plus one loader; the SQL is `AnalyticsRepository.get_stitched_series`.
+The definitions below are the seed: version 1 of the published data stores them
+in `hds_indicators`, and from then on the Topics pages read that table
+(`catalog`), so graphs people build in the Graph builder and reviewers approve
+appear next to these. A line can also come from its own tables (`title_keys`), or
+combine other lines of the graph (`op` over `of`: sum, difference, ratio, share).
+
+Definitions plus one loader; the SQL is `AnalyticsRepository.get_stitched_series`.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Optional
+import json
+import re
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any, Optional
 
 import polars as pl
 
@@ -26,12 +34,24 @@ def aliases(label: str, prefixes: tuple[str, ...] = ("",), suffixes: tuple[str, 
     return tuple(f"{p}{label}{s}" for p in prefixes for s in suffixes)
 
 
+OPS = {
+    "sum": "Sum of",
+    "difference": "First minus the rest of",
+    "ratio": "First divided by the second of",
+    "share": "First as a % of the second of",
+}
+
+
 @dataclass(frozen=True)
 class Line:
     name: str
-    rows: tuple[str, ...]
+    rows: tuple[str, ...] = ()
     measures: tuple[str, ...] = (VALUE_MEASURE,)
     complement: bool = False  # show 100 minus the printed share ("made a purchase" from "made none")
+    title_keys: tuple[str, ...] = ()  # this line's own tables; empty: the indicator's
+    op: str = ""                      # combine other lines (OPS) instead of reading rows
+    of: tuple[str, ...] = ()          # the lines `op` combines, by name
+    hidden: bool = False              # an input to a combined line, not drawn itself
 
 
 @dataclass(frozen=True)
@@ -46,6 +66,21 @@ class Indicator:
     percent: bool = False
     note: str = ""                  # caveat shown on the indicator's page
     measures: tuple[str, ...] = field(default=(VALUE_MEASURE,))
+    display: str = "chart"          # how the Topics card shows it: "chart" or "table"
+    author: str = ""                # who built it in the Graph builder ("" for the seed graphs)
+
+    @property
+    def shown_lines(self) -> tuple[Line, ...]:
+        return tuple(line for line in self.lines if not line.hidden)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Indicator":
+        lines = tuple(Line(**{k: tuple(v) if isinstance(v, list) else v for k, v in line.items()}) for line in data.get("lines", ()))
+        fields = {k: tuple(v) if isinstance(v, list) else v for k, v in data.items() if k != "lines"}
+        return cls(**fields, lines=lines)
 
 
 # Topics in reading order, with a one-line summary.
@@ -268,22 +303,79 @@ INDICATORS: tuple[Indicator, ...] = (
 )
 
 BY_ID = {ind.id: ind for ind in INDICATORS}
+EMPTY_SCHEMA = {"data_year": pl.Int32, "line": pl.Utf8, "value": pl.Float64, "report_id": pl.Utf8, "table_number": pl.Utf8}
 
 
 def get(indicator_id: Optional[str]) -> Optional[Indicator]:
+    """A seed definition by id (the published catalog may differ: see `find`)."""
     return BY_ID.get(indicator_id or "")
 
 
-def load(repo: AnalyticsRepository, ind: Indicator, filters: HdsFilters = HdsFilters()) -> pl.DataFrame:
-    """Long frame: data_year, line, value, report_id, table_number (one row per line and year)."""
-    parts = []
-    for line in ind.lines:
-        df = repo.get_stitched_series(list(ind.title_keys), list(line.measures), list(line.rows), filters)
-        if df.is_empty():
+def catalog(repo: AnalyticsRepository) -> tuple[Indicator, ...]:
+    """The published graphs, in Topics order; the seed definitions if none are published yet."""
+    rows = repo.get_indicator_definitions()
+    if not rows:
+        return INDICATORS
+    out = []
+    for definition in rows:
+        try:
+            out.append(Indicator.from_dict(json.loads(definition)))
+        except (TypeError, ValueError):  # a definition this version of the code can't read; skip it
             continue
-        if line.complement:
-            df = df.with_columns((100 - pl.col("value")).alias("value"))
-        parts.append(df.select("data_year", pl.lit(line.name).alias("line"), "value", "report_id", "table_number"))
+    return tuple(out)
+
+
+def find(repo: AnalyticsRepository, indicator_id: Optional[str]) -> Optional[Indicator]:
+    return next((i for i in catalog(repo) if i.id == indicator_id), None)
+
+
+def load(repo: AnalyticsRepository, ind: Indicator, filters: HdsFilters = HdsFilters()) -> pl.DataFrame:
+    """Long frame: data_year, line, value, report_id, table_number (one row per shown line and year)."""
+    frames: dict[str, pl.DataFrame] = {}
+    for line in ind.lines:
+        if line.op:
+            df = _combine(line, frames)
+        else:
+            df = repo.get_stitched_series(list(line.title_keys or ind.title_keys), list(line.measures), list(line.rows), filters)
+            if not df.is_empty():
+                if line.complement:
+                    df = df.with_columns((100 - pl.col("value")).alias("value"))
+                df = df.select("data_year", pl.lit(line.name).alias("line"), "value", "report_id", "table_number")
+        if df is not None and not df.is_empty():
+            frames[line.name] = df
+    parts = [frames[line.name] for line in ind.lines if not line.hidden and line.name in frames]
     if not parts:
-        return pl.DataFrame(schema={"data_year": pl.Int32, "line": pl.Utf8, "value": pl.Float64, "report_id": pl.Utf8, "table_number": pl.Utf8})
+        return pl.DataFrame(schema=EMPTY_SCHEMA)
     return pl.concat(parts, how="vertical_relaxed")
+
+
+def _combine(line: Line, frames: dict[str, pl.DataFrame]) -> Optional[pl.DataFrame]:
+    """`line.op` over the years every input line has; sources are the first input's."""
+    inputs = [frames[name] for name in line.of if name in frames]
+    if len(inputs) < (1 if line.op == "sum" else 2) or len(inputs) < len(line.of):
+        return None
+    joined = inputs[0].select("data_year", "report_id", "table_number", pl.col("value").alias("v0"))
+    for i, df in enumerate(inputs[1:], start=1):
+        joined = joined.join(df.select("data_year", pl.col("value").alias(f"v{i}")), on="data_year", how="inner")
+    cols = [pl.col(f"v{i}") for i in range(len(inputs))]
+    if line.op == "sum":
+        value = pl.sum_horizontal(cols)
+    elif line.op == "difference":
+        value = cols[0] - pl.sum_horizontal(cols[1:])
+    elif line.op == "ratio":
+        value = pl.when(cols[1] != 0).then(cols[0] / cols[1])
+    elif line.op == "share":
+        value = pl.when(cols[1] != 0).then(100 * cols[0] / cols[1])
+    else:
+        return None
+    return (joined.with_columns(value.alias("value")).drop_nulls("value")
+            .select("data_year", pl.lit(line.name).alias("line"), "value", "report_id", "table_number").sort("data_year"))
+
+
+def with_id(ind: Indicator, taken: set[str]) -> Indicator:
+    """`ind` with an id made from its title that isn't in `taken`."""
+    base = re.sub(r"[^a-z0-9]+", "-", ind.title.lower()).strip("-")[:48] or "graph"
+    candidate, n = base, 2
+    while candidate in taken:
+        candidate, n = f"{base}-{n}", n + 1
+    return replace(ind, id=candidate)
