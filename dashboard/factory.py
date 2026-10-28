@@ -10,10 +10,11 @@ from typing import Optional
 import dash
 from dash import Dash, html
 
-from dashboard import theme  # noqa: F401  (registers the Plotly template)
+from auth.users import UserStore
+from dashboard import auth, theme  # noqa: F401  (theme registers the Plotly template)
 from dashboard.config import Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
-from dashboard.pages import PAGES
+from dashboard.pages import PAGES, required_role
 from models.repository import AnalyticsRepository, HdsFilters
 from models.schema import ensure_schema
 from utils.db import MEMORY_DB, DuckDBManager, QueryCache
@@ -58,11 +59,12 @@ def warm_cache(repo: AnalyticsRepository) -> None:
     logger.info("Cache warmed in %.0f ms", 1000 * (time.perf_counter() - started))
 
 
-def create_app(cfg: Optional[Settings] = None, db: Optional[DuckDBManager] = None) -> Dash:
+def create_app(cfg: Optional[Settings] = None, db: Optional[DuckDBManager] = None, users: Optional[UserStore] = None) -> Dash:
     cfg = cfg or default_settings
     db = db or create_db(cfg)
     atexit.register(db.close)
     repo = AnalyticsRepository(db)
+    users = users or UserStore(cfg.users_db_path)
 
     app = Dash(
         __name__,
@@ -75,12 +77,14 @@ def create_app(cfg: Optional[Settings] = None, db: Optional[DuckDBManager] = Non
         meta_tags=[{"name": "viewport", "content": "width=device-width, initial-scale=1"}],
     )
 
+    auth.init_app(app, cfg, users)
     for order, page in enumerate(PAGES):
+        role = required_role(page)  # checked on the server for the page and each of its callbacks
         dash.register_page(
             page.__name__, path=page.PATH, path_template=getattr(page, "PATH_TEMPLATE", None),
-            name=page.NAME, title=f"{page.NAME} · {cfg.app_name}", order=order, layout=page.layout,
+            name=page.NAME, title=f"{page.NAME} · {cfg.app_name}", order=order, layout=auth.guard_layout(page.layout, role),
         )
-        page.register_callbacks(app, repo)
+        page.register_callbacks(auth.RoleGatedApp(app, role), repo)
 
     dash.register_page(
         "not_found_404",
@@ -98,5 +102,6 @@ def create_app(cfg: Optional[Settings] = None, db: Optional[DuckDBManager] = Non
     # Exposed for tests and tooling.
     app.db = db
     app.repo = repo
+    app.users = users
     logger.info("App ready (%s data, %s)", cfg.data_mode, db.database_path)
     return app

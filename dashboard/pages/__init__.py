@@ -5,18 +5,24 @@ Each module exposes PATH, NAME, ICON, `layout(**kwargs)` and
 factory runs at startup to fill the query cache for the page's default view.
 Optional too: SECTION (the sidebar group, default "Analyst workspace"), NAV = False
 to leave a page out of the sidebar, PATH_TEMPLATE for pages with a variable in their
-URL, and PARENT (the sidebar entry to highlight while the page is open). Pages are registered explicitly by the
+URL, PARENT (the sidebar entry to highlight while the page is open), and ROLE, the
+lowest account role that may open the page and run its callbacks (default
+"analyst"; see auth/users.py). Pages are registered explicitly by the
 app factory rather than auto-discovered, so import order and dependencies
 stay obvious.
 """
-from dashboard.pages import compare, insights, overview, quality, reports, tables, topic_detail, topics, welcome
+from dashboard.pages import account, compare, insights, overview, quality, reports, tables, topic_detail, topics, users, welcome
 
-PAGES = (welcome, topics, topic_detail, reports, overview, tables, compare, insights, quality)
-SECTIONS = ("Explore", "Analyst workspace")
+PAGES = (welcome, topics, topic_detail, reports, overview, tables, compare, insights, quality, users, account)
+SECTIONS = ("Explore", "Analyst workspace", "Administration")
 
 
 def section(page) -> str:
     return getattr(page, "SECTION", "Analyst workspace")
+
+
+def required_role(page) -> str:
+    return getattr(page, "ROLE", "analyst")
 
 
 def in_nav(page) -> bool:

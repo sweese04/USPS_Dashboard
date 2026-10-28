@@ -342,6 +342,7 @@ body::before {
 .topbar-title:empty { display: none; }
 .topbar-right { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .topbar-meta { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; padding: 6px 14px; }
+.topbar-meta:empty { display: none; } /* "Updated" stays blank for accounts that can't refresh */
 
 .badge { font-size: 12px; font-weight: 800; padding: 6px 14px; border-radius: 999px; letter-spacing: 0.04em; text-transform: uppercase; backdrop-filter: blur(14px); }
 .badge-live {

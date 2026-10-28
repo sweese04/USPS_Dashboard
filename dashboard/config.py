@@ -14,6 +14,7 @@ except ImportError:
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 DB_PATH = DATA_DIR / "analytics.duckdb"
+USERS_DB_PATH = DATA_DIR / "users.db"
 
 
 def _env_bool(name: str, default: str = "false") -> bool:
@@ -45,6 +46,14 @@ class Settings:
     # A day: the file is read-only while the app runs, and "Refresh data" clears the cache.
     cache_ttl_seconds: int = field(default_factory=lambda: _env_int("CACHE_TTL_SECONDS", 86400))
     cache_max_entries: int = field(default_factory=lambda: _env_int("CACHE_MAX_ENTRIES", 256))
+
+    # Accounts and sign-in (auth/users.py, dashboard/auth.py)
+    users_db_path: str = field(default_factory=lambda: os.getenv("USERS_DB_PATH", str(USERS_DB_PATH)))
+    # Signs the session cookie; with none set, one is generated once and kept in data/.secret_key.
+    secret_key: str = field(default_factory=lambda: os.getenv("SECRET_KEY", ""))
+    session_hours: int = field(default_factory=lambda: _env_int("SESSION_HOURS", 12))
+    # Set true when the app is served over HTTPS, so the session cookie is never sent in the clear.
+    secure_cookies: bool = field(default_factory=lambda: _env_bool("SESSION_COOKIE_SECURE"))
 
     @property
     def data_mode(self) -> str:

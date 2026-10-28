@@ -21,6 +21,7 @@ PATH = "/topics"
 NAME = "Topics"
 ICON = "◈"
 SECTION = "Explore"
+ROLE = "viewer"
 
 SPARK_LINES = 3  # lines drawn on a card; the indicator's page shows them all
 

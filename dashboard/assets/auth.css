@@ -1,0 +1,105 @@
+/* Accounts: the login and first-run pages (served by dashboard/auth.py with styles.css),
+ * the account menu in the top bar, and the Users and My account pages. */
+
+/* ---- Login / setup page --------------------------------------------------- */
+
+.auth-body { display: grid; place-items: center; padding: 32px 16px; }
+.auth-wrap { position: relative; z-index: 1; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 22px; }
+.auth-brand { display: flex; align-items: center; gap: 14px; padding: 0 6px; }
+.auth-mark {
+  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; flex: none;
+  background: var(--gradient); color: #fff; font-weight: 900; letter-spacing: -0.02em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 10px 30px -10px var(--glow-violet);
+}
+.auth-app { font-weight: 800; font-size: 17px; color: #fff; }
+.auth-tag { font-size: 13px; color: var(--ink-3); }
+.auth-card {
+  padding: 30px 28px 26px; border-radius: var(--radius);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02) 60%), rgba(13, 19, 40, 0.72);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: var(--slab), 0 0 0 1px var(--line-strong);
+}
+.auth-title { margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: #fff; }
+.auth-sub { margin: 0 0 18px; color: var(--ink-2); line-height: 1.55; }
+.auth-form { display: flex; flex-direction: column; }
+.auth-label { margin: 14px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-3); }
+.auth-optional { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--ink-3); opacity: 0.8; }
+.auth-input {
+  height: 46px; padding: 0 14px; border-radius: var(--radius-sm); font: 600 15px var(--font); color: var(--ink);
+  background: rgba(4, 8, 20, 0.72); border: 1px solid rgba(120, 190, 255, 0.28);
+}
+.auth-input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.14); }
+.auth-hint { margin: 10px 0 0; font-size: 13px; color: var(--ink-3); }
+.auth-btn {
+  margin-top: 22px; height: 48px; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+  font: 800 15px var(--font); color: #fff; background: var(--gradient); background-size: 200% 200%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 0 -1px rgba(40, 30, 110, 0.9), 0 12px 26px -10px var(--glow-violet);
+  transition: transform 0.2s var(--ease), box-shadow 0.25s var(--ease);
+}
+.auth-btn:hover { transform: translateY(-2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 0 -1px rgba(40, 30, 110, 0.9), 0 16px 34px -10px var(--glow-cyan); }
+.auth-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.auth-msg { margin-bottom: 6px; padding: 11px 14px; border-radius: var(--radius-sm); font-size: 14px; line-height: 1.5; }
+.auth-msg-error { background: rgba(224, 82, 82, 0.14); border: 1px solid rgba(224, 82, 82, 0.5); color: #ffc9c9; }
+.auth-msg-ok { background: rgba(25, 194, 138, 0.12); border: 1px solid rgba(25, 194, 138, 0.45); color: #b5f3dc; }
+.auth-foot { margin: 18px 0 0; font-size: 13px; color: var(--ink-3); text-align: center; }
+.auth-code {
+  margin: 0; padding: 12px 14px; border-radius: var(--radius-sm); overflow-x: auto;
+  background: rgba(4, 8, 20, 0.8); border: 1px solid var(--line-strong); color: #cfe6ff; font-size: 13px;
+}
+
+/* ---- Account menu (top bar) ------------------------------------------------ */
+
+.account-menu { position: relative; }
+.account-summary {
+  display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none;
+  padding: 4px 14px 4px 4px; border-radius: 999px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03) 55%), rgba(20, 24, 34, 0.30);
+  backdrop-filter: blur(14px) saturate(150%);
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.30), 0 0 0 1px rgba(255, 255, 255, 0.08), 10px 18px 26px -10px rgba(0, 0, 0, 0.85);
+}
+.account-summary::-webkit-details-marker { display: none; }
+.account-summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.account-avatar {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--gradient); color: #fff; font-weight: 800; font-size: 13px;
+}
+.account-who { display: flex; flex-direction: column; line-height: 1.15; }
+.account-name { font-size: 13px; font-weight: 700; color: #fff; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-role { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.account-pop {
+  position: absolute; right: 0; top: calc(100% + 8px); min-width: 180px; padding: 6px; z-index: 50;
+  display: flex; flex-direction: column; border-radius: var(--radius-sm);
+  background: rgba(13, 19, 40, 0.96); backdrop-filter: blur(18px);
+  box-shadow: 0 0 0 1px var(--line-strong), 0 24px 40px -16px rgba(0, 0, 0, 0.9);
+}
+.account-item { padding: 9px 12px; border-radius: 8px; color: var(--ink-2); text-decoration: none; font-size: 14px; font-weight: 600; }
+.account-item:hover, .account-item:focus-visible { background: var(--glass-strong); color: #fff; outline: none; }
+.account-signout { color: #ffb4b4; }
+
+/* Role colors, shared by the menu and the Users page. */
+.role-admin { color: #f0abfc; }
+.role-analyst { color: #7dd3fc; }
+.role-viewer { color: #a7f3d0; }
+
+/* ---- Users and My account pages ------------------------------------------- */
+
+.role-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.role-card { padding: 18px 20px; }
+.role-name { font-weight: 800; font-size: 15px; letter-spacing: 0.02em; }
+.role-hint { margin: 6px 0 0; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.form-stack { display: flex; flex-direction: column; gap: 12px; }
+.form-stack .field-label { margin: 0 0 6px; }
+.form-stack > .btn { flex: none; align-self: flex-start; padding: 10px 18px; }
+.form-stack .filter-actions { margin-top: 0; }
+.form-stack .filter-actions .btn { flex: none; padding: 10px 18px; }
+.btn-danger { background: rgba(224, 82, 82, 0.12); color: #ffc9c9; border-color: rgba(224, 82, 82, 0.5); }
+.btn-danger:hover { background: rgba(224, 82, 82, 0.24); color: #fff; }
+
+.callout-good { background: linear-gradient(135deg, rgba(25, 194, 138, 0.18), rgba(25, 194, 138, 0.05)), rgba(8, 12, 28, 0.5); border-color: rgba(25, 194, 138, 0.5); color: #c2f5e2; box-shadow: 0 0 26px -12px rgba(25, 194, 138, 0.6); }
+.callout-good::before { content: "✓"; font-style: normal; background: rgba(25, 194, 138, 0.6); box-shadow: 0 0 12px rgba(25, 194, 138, 0.7); }
+
+@media (max-width: 900px) {
+  .role-cards { grid-template-columns: minmax(0, 1fr); }
+  .account-who { display: none; }
+  .account-summary { padding: 4px; }
+}

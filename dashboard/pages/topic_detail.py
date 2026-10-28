@@ -29,6 +29,7 @@ PATH_TEMPLATE = "/topics/<indicator_id>"
 NAME = "Topic"
 ICON = "◈"
 SECTION = "Explore"
+ROLE = "viewer"
 NAV = False  # reached from the Topics cards
 PARENT = "/topics"  # the sidebar highlights Topics while this page is open
 

@@ -14,6 +14,7 @@ import time
 from dash import Dash, Input, Output, State, dcc, html
 
 from ai import providers, writer
+from dashboard import auth
 from dashboard import command_hub as hub
 from dashboard import indicator_view as iv
 from dashboard import report_pdf
@@ -28,6 +29,7 @@ PATH = "/reports"
 NAME = "Reports"
 ICON = "⎙"
 SECTION = "Explore"
+ROLE = "viewer"
 
 HUB = "report-indicators"
 OPTIONS = [
@@ -36,6 +38,13 @@ OPTIONS = [
     {"label": " Data tables", "value": "tables"},
     {"label": " AI write-ups and executive summary", "value": "ai"},
 ]
+AI_ROLE = "analyst"  # write-ups tie up the AI model for minutes, so viewers build reports without them
+
+
+def include_options() -> list[dict]:
+    if auth.has_role(AI_ROLE):
+        return OPTIONS
+    return [{**o, "label": o["label"] + " (Analyst accounts)", "disabled": True} if o["value"] == "ai" else o for o in OPTIONS]
 
 
 def catalog() -> dict:
@@ -60,7 +69,7 @@ def layout(**_kwargs) -> html.Div:
                     html.Div([html.Label("Title", className="field-label", htmlFor="report-title"),
                               dcc.Input(id="report-title", value="Household Diary Study: Trends report", className="text-input", debounce=True)]),
                     html.Div([html.Label("Include", className="field-label"),
-                              dcc.Checklist(id="report-options", options=OPTIONS, value=["forecast", "working", "tables"], className="option-list")],
+                              dcc.Checklist(id="report-options", options=include_options(), value=["forecast", "working", "tables"], className="option-list")],
                              className="span-2"),
                     html.Div([html.Label("Chart type", className="field-label"), chart_type_picker("report-chart-type")]),
                 ],
@@ -112,6 +121,8 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         filters = HdsFilters.from_state(filter_state)
         provider = providers.get_provider()
         use_ai = "ai" in options
+        if use_ai and not auth.has_role(AI_ROLE):
+            return None, callout("AI write-ups need an Analyst or Administrator account.", tone="warn")
         if use_ai and not provider.status().ready:
             return None, callout(f"AI write-ups are on, but the model isn't available: {provider.status().message}", tone="warn")
 

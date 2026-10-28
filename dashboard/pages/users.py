@@ -1,0 +1,181 @@
+"""Users: administrators add accounts, set their roles, reset passwords and disable or delete them."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+
+from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserError
+from dashboard.auth import current_user, user_store
+from dashboard.components import callout, data_table, page_header, panel
+
+PATH = "/users"
+NAME = "Users"
+ICON = "◉"
+SECTION = "Administration"
+ROLE = "admin"
+
+ROLE_OPTIONS = [{"label": ROLE_LABELS[r], "value": r} for r in reversed(ROLES)]
+STATUS_OPTIONS = [{"label": " Enabled", "value": "on"}, {"label": " Disabled", "value": "off"}]
+COLUMNS = [
+    {"name": "Username", "id": "username"},
+    {"name": "Name", "id": "display_name"},
+    {"name": "Role", "id": "role"},
+    {"name": "Status", "id": "status"},
+    {"name": "Last sign-in", "id": "last_login"},
+    {"name": "Created", "id": "created_at"},
+]
+
+
+def layout(**_kwargs) -> html.Div:
+    return html.Div(
+        [
+            page_header(NAME, "Who can sign in, and what each account can open. Changes apply on the account's next click.", eyebrow="Administration"),
+            html.Div([_role_card(r) for r in reversed(ROLES)], className="role-cards"),
+            panel("Accounts", data_table("users-table")),
+            html.Div(
+                [
+                    panel(
+                        "Add an account",
+                        html.Div(
+                            [
+                                _field("Username", dcc.Input(id="users-new-username", className="text-input", autoComplete="off")),
+                                _field("Display name (optional)", dcc.Input(id="users-new-name", className="text-input", autoComplete="off")),
+                                _field("Password", dcc.Input(id="users-new-password", type="password", className="text-input", autoComplete="new-password")),
+                                _field("Role", dcc.Dropdown(id="users-new-role", options=ROLE_OPTIONS, value="viewer", clearable=False)),
+                                html.P(f"Passwords need at least {MIN_PASSWORD} characters. Share it with the person; they can change it under My account.", className="guide-text"),
+                                html.Button("Add account", id="users-create", className="btn btn-primary", n_clicks=0),
+                                html.Div(id="users-create-msg"),
+                            ],
+                            className="form-stack",
+                        ),
+                    ),
+                    panel(
+                        "Change an account",
+                        html.Div(
+                            [
+                                _field("Account", dcc.Dropdown(id="users-pick", placeholder="Pick an account")),
+                                _field("Role", dcc.Dropdown(id="users-edit-role", options=ROLE_OPTIONS, clearable=False)),
+                                _field("Status", dcc.RadioItems(id="users-edit-active", options=STATUS_OPTIONS, value="on", inline=True, className="option-list")),
+                                html.Button("Save role and status", id="users-save", className="btn btn-primary", n_clicks=0),
+                                _field("New password", dcc.Input(id="users-reset-password", type="password", className="text-input", autoComplete="new-password")),
+                                html.Div(
+                                    [
+                                        html.Button("Reset password", id="users-reset", className="btn btn-ghost", n_clicks=0),
+                                        dcc.ConfirmDialogProvider(
+                                            html.Button("Delete account", className="btn btn-danger"),
+                                            id="users-delete",
+                                            message="Delete this account? This can't be undone.",
+                                        ),
+                                    ],
+                                    className="filter-actions",
+                                ),
+                                html.P("Resetting a password or disabling an account signs it out everywhere.", className="guide-text"),
+                                html.Div(id="users-edit-msg"),
+                            ],
+                            className="form-stack",
+                        ),
+                    ),
+                ],
+                className="grid-2",
+            ),
+        ],
+        className="stack",
+    )
+
+
+def register_callbacks(app: Dash, repo) -> None:
+    @app.callback(
+        Output("users-table", "data"),
+        Output("users-table", "columns"),
+        Output("users-pick", "options"),
+        Output("users-create-msg", "children"),
+        Output("users-edit-msg", "children"),
+        Output("users-new-password", "value"),
+        Output("users-reset-password", "value"),
+        Input("users-create", "n_clicks"),
+        Input("users-save", "n_clicks"),
+        Input("users-reset", "n_clicks"),
+        Input("users-delete", "submit_n_clicks"),
+        State("users-new-username", "value"),
+        State("users-new-name", "value"),
+        State("users-new-password", "value"),
+        State("users-new-role", "value"),
+        State("users-pick", "value"),
+        State("users-edit-role", "value"),
+        State("users-edit-active", "value"),
+        State("users-reset-password", "value"),
+    )
+    def manage(create_n, save_n, reset_n, delete_n, new_username, new_name, new_password, new_role, pick, edit_role, edit_active, reset_password):
+        store, me = user_store(), current_user()
+        clicks = {"users-create": create_n, "users-save": save_n, "users-reset": reset_n, "users-delete": delete_n}
+        action = ctx.triggered_id if clicks.get(ctx.triggered_id) else None
+        create_msg = edit_msg = None
+        clear_new = clear_reset = no_update
+        try:
+            if action == "users-create":
+                user = store.create(new_username, new_password, new_role or "viewer", new_name or "")
+                create_msg, clear_new = callout(f"Added {user.username} as {user.role_label}.", tone="good"), ""
+            elif action:
+                target = store.get(pick) if pick else None
+                if target is None:
+                    raise UserError("Pick an account first.")
+                if action == "users-reset":
+                    store.set_password(target.id, reset_password)
+                    edit_msg, clear_reset = callout(f"{target.username}'s password is reset; they've been signed out.", tone="good"), ""
+                elif target.id == me.id:
+                    raise UserError("You can't change or delete your own account here; ask another administrator.")
+                elif action == "users-save":
+                    user = store.update(target.id, role=edit_role or target.role, active=edit_active != "off")
+                    edit_msg = callout(f"{user.username} is now {user.role_label}, {'enabled' if user.active else 'disabled'}.", tone="good")
+                elif action == "users-delete":
+                    store.delete(target.id)
+                    edit_msg = callout(f"Deleted {target.username}.", tone="good")
+        except UserError as exc:
+            msg = callout(str(exc), tone="warn")
+            create_msg, edit_msg = (msg, None) if action == "users-create" else (None, msg)
+
+        accounts = store.all()
+        options = [{"label": f"{u.username} · {u.role_label}{'' if u.active else ' (disabled)'}", "value": u.id} for u in accounts]
+        return [_row(u, me) for u in accounts], COLUMNS, options, create_msg, edit_msg, clear_new, clear_reset
+
+    @app.callback(
+        Output("users-edit-role", "value"),
+        Output("users-edit-active", "value"),
+        Input("users-pick", "value"),
+    )
+    def load_account(pick):
+        user = user_store().get(pick) if pick else None
+        return (user.role, "on" if user.active else "off") if user else (None, "on")
+
+
+def _role_card(role: str) -> html.Div:
+    return html.Div(
+        [html.Div(ROLE_LABELS[role], className=f"role-name role-{role}"), html.P(ROLE_HINTS[role], className="role-hint")],
+        className="card role-card",
+    )
+
+
+def _field(label: str, control) -> html.Div:
+    return html.Div([html.Label(label, className="field-label"), control])
+
+
+def _row(user: User, me: Optional[User]) -> dict:
+    return {
+        "username": user.username + (" (you)" if me and user.id == me.id else ""),
+        "display_name": user.display_name,
+        "role": user.role_label,
+        "status": "Enabled" if user.active else "Disabled",
+        "last_login": _when(user.last_login),
+        "created_at": _when(user.created_at),
+    }
+
+
+def _when(stamp: Optional[str]) -> str:
+    if not stamp:
+        return "Never"
+    try:
+        return datetime.fromisoformat(stamp).astimezone().strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return stamp

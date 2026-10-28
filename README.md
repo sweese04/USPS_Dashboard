@@ -12,13 +12,14 @@ A production-ready Python web application built with Dash, Polars, and DuckDB fo
 ## Project structure
 
 - `app.py` – application entry point (`app`, `server`)
-- `/dashboard` – Dash app factory, shell layout, theme, and `pages/`
+- `/auth` – user accounts: roles and the SQLite user store (`python -m auth.users`)
+- `/dashboard` – Dash app factory, shell layout, sign-in (`dashboard/auth.py`), theme, and `pages/`
 - `/data` – local datasets and analytical database files
 - `/models` – domain logic and query/repository layer; `models/indicators.py` holds the curated Topics indicators
 - `/utils` – DuckDB connection manager, query cache, mock data
 - `/tests` – boot and data-layer smoke tests
 
-Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). Sidebar filters: report editions and data years.
+Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **Administration**: Users (`/users`, administrators only: add accounts, set roles, reset passwords, disable or delete). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
 
 ## Quick start
 
@@ -63,6 +64,28 @@ python -m etl.load_hds --all --workers 4      # every PDF in pdf/
 
 Re-running a report replaces its rows. Each extracted table is also written as a CSV under `data/staging/<report>/` for checking against the PDF, and anything that needs review (uncaptioned grids, cells that didn't parse) is in the `hds_issues` table. Tables: `hds_reports`, `hds_tables`, `hds_values` (one row per cell), view `v_hds_values`.
 
+## Accounts and sign-in
+
+Everyone signs in at `/login`. Accounts work like an operating system's: each has one role, and each role can do everything the roles below it can.
+
+| Role | Can open |
+|---|---|
+| Viewer | Explore: Welcome, Topics and Reports (without AI write-ups) |
+| Analyst | Also the Analyst workspace (Overview, Table Explorer, Compare, Future Insights, Data Quality) and AI write-ups |
+| Administrator | Everything, plus Users (managing accounts) and "Refresh data" |
+
+The sidebar shows only the pages an account can open, and the server checks the role for every page and every callback, so hiding a link isn't the only protection.
+
+**First run:** with no accounts yet, `/login` opens a page that creates the first administrator. For safety it only works from the computer running the dashboard. From anywhere else, or to recover a lost admin password, use the command line (works while the app runs):
+
+```bash
+python -m auth.users create alice --role admin     # prompts for the password
+python -m auth.users passwd alice                  # reset a password
+python -m auth.users list                          # also: role <user> <role>, enable, disable, delete
+```
+
+Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Five wrong passwords for one username lock it for five minutes. Resetting a password or disabling an account signs it out everywhere. The last active administrator can't be demoted, disabled or deleted.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -73,8 +96,12 @@ Re-running a report replaces its rows. Each extracted table is also written as a
 | `DUCKDB_THREADS` / `DUCKDB_MEMORY_LIMIT` | unset | DuckDB tuning |
 | `CACHE_TTL_SECONDS` / `CACHE_MAX_ENTRIES` | `86400` / `256` | Query result cache |
 | `HOST` / `PORT` / `DEBUG` | `0.0.0.0` / `8050` / `false` | Server |
+| `USERS_DB_PATH` | `data/users.db` | Accounts database |
+| `SECRET_KEY` | generated, in `data/.secret_key` | Signs the session cookie; set the same value on every worker |
+| `SESSION_HOURS` | `12` | How long a sign-in lasts |
+| `SESSION_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS |
 
-Health check: `GET /healthz` returns database, table, and cache status.
+Health check: `GET /healthz` (no sign-in needed) returns database, table, and cache status.
 
 ## PDF reports and AI write-ups
 

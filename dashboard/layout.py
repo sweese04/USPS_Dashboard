@@ -6,8 +6,9 @@ from datetime import datetime
 import dash
 from dash import ALL, Dash, Input, Output, State, dcc, html
 
+from dashboard import auth
 from dashboard.config import Settings
-from dashboard.pages import PAGES, SECTIONS, in_nav, page_for, section
+from dashboard.pages import PAGES, SECTIONS, in_nav, page_for, required_role, section
 from dashboard.state import FILTER_STORE, REFRESH_STORE
 from models.repository import AnalyticsRepository
 from utils.db import DuckDBManager
@@ -34,6 +35,7 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
                                     ),
                                     html.Span(f"{options['value_count']:,} values", className="topbar-meta"),
                                     html.Span(id="last-refreshed", className="topbar-meta"),
+                                    _account_menu(),
                                 ],
                                 className="topbar-right",
                             ),
@@ -68,8 +70,7 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
     lo, hi = _year_bounds(options)
     nav = []
     for name in SECTIONS:
-        nav.append(html.Div(name, className="nav-section"))
-        nav += [
+        links = [
             dcc.Link(
                 [html.Span(page.ICON, className="nav-icon", **{"aria-hidden": "true"}), html.Span(page.NAME)],
                 href=page.PATH,
@@ -77,8 +78,13 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
                 className="nav-link",
             )
             for page in PAGES
-            if in_nav(page) and section(page) == name
+            if in_nav(page) and section(page) == name and auth.has_role(required_role(page))
         ]
+        if links:  # a section the account can't open anything in isn't shown at all
+            nav += [html.Div(name, className="nav-section"), *links]
+    actions = [html.Button("Reset", id="filter-reset", className="btn btn-ghost", n_clicks=0)]
+    if auth.has_role("admin"):  # clears the server's query cache for everyone
+        actions.append(html.Button("Refresh data", id="refresh-btn", className="btn btn-primary", n_clicks=0))
     return html.Aside(
         [
             html.Div(
@@ -116,13 +122,7 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
                                 persistence=True,
                                 persistence_type="session",
                             ),
-                            html.Div(
-                                [
-                                    html.Button("Reset", id="filter-reset", className="btn btn-ghost", n_clicks=0),
-                                    html.Button("Refresh data", id="refresh-btn", className="btn btn-primary", n_clicks=0),
-                                ],
-                                className="filter-actions",
-                            ),
+                            html.Div(actions, className="filter-actions"),
                         ],
                         className="filters-body",
                     ),
@@ -133,6 +133,33 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
             html.Div(f"DuckDB · {'in-memory mock' if settings.use_mock_db else 'local file'}", className="sidebar-foot"),
         ],
         className="sidebar",
+    )
+
+
+def _account_menu() -> html.Details:
+    user = auth.current_user()
+    if user is None:
+        return html.Details()
+    return html.Details(
+        [
+            html.Summary(
+                [
+                    html.Span(user.name[:1].upper(), className="account-avatar", **{"aria-hidden": "true"}),
+                    html.Span([html.Span(user.name, className="account-name"), html.Span(user.role_label, className=f"account-role role-{user.role}")], className="account-who"),
+                ],
+                className="account-summary",
+                title=f"Signed in as {user.username}",
+            ),
+            html.Div(
+                [
+                    dcc.Link("My account", href="/account", className="account-item"),
+                    # A full page load, not a Dash link: /logout is a Flask route.
+                    html.A("Sign out", href="/logout", className="account-item account-signout"),
+                ],
+                className="account-pop",
+            ),
+        ],
+        className="account-menu",
     )
 
 
@@ -173,6 +200,6 @@ def register_shell_callbacks(app: Dash, db: DuckDBManager, repo: AnalyticsReposi
         Input("refresh-btn", "n_clicks"),
     )
     def refresh(n_clicks):
-        if n_clicks:
+        if n_clicks and auth.has_role("admin"):
             db.cache.clear()
         return n_clicks, f"Updated {datetime.now():%H:%M:%S}"

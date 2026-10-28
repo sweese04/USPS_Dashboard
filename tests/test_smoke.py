@@ -5,20 +5,21 @@ import json
 import tempfile
 import time
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
 import polars as pl
 
-from dashboard.config import Settings
 from dashboard.factory import create_app, create_db
 from models.repository import AnalyticsRepository, HdsFilters
 from models.schema import ensure_schema
 from utils.db import MEMORY_DB, DuckDBManager, QueryCache
+from tests.support import MOCK, account, signed_in_client
 from utils.mock_data import seed_mock_database
 
-MOCK = replace(Settings(), use_mock_db=True)
-PAGE_PATHS = ("/", "/topics", "/topics/bills-paid-by-method", "/reports", "/overview", "/tables", "/compare", "/insights", "/quality")
+PAGE_PATHS = (
+    "/", "/topics", "/topics/bills-paid-by-method", "/reports", "/overview", "/tables", "/compare", "/insights", "/quality",
+    "/users", "/account",
+)
 
 
 class QueryCacheTest(unittest.TestCase):
@@ -135,7 +136,7 @@ class AppBootTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = create_app(MOCK)
         cls.app.server.config["PROPAGATE_EXCEPTIONS"] = True
-        cls.client = cls.app.server.test_client()
+        cls.client = signed_in_client(cls.app)
 
     @classmethod
     def tearDownClass(cls):
@@ -147,9 +148,12 @@ class AppBootTest(unittest.TestCase):
                 self.assertEqual(self.client.get(path).status_code, 200)
 
     def test_page_layouts_build(self):
+        from flask import g
+
         from dashboard.pages import PAGES
 
         with self.app.server.test_request_context("/"):  # layouts may look up asset URLs
+            g.user = account(self.app, "admin")
             for page in PAGES:
                 with self.subTest(page=page.NAME):
                     self.assertIsNotNone(page.layout())
@@ -198,6 +202,8 @@ class AppBootTest(unittest.TestCase):
             ("fi-cat-formula", "data"): "damped",
             ("fi-cat-horizon", "value"): 3,
             ("fi-cat-tracker", "active_cell"): {"row": 0, "column": 0, "column_id": "row"},
+            ("users-create", "n_clicks"): 1,
+            ("account-save", "n_clicks"): 1,
         }
         from dashboard.pages import PAGES, in_nav
 
@@ -227,7 +233,7 @@ class CallbackOutputTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = create_app(MOCK)
         cls.app.server.config["PROPAGATE_EXCEPTIONS"] = True
-        cls.client = cls.app.server.test_client()
+        cls.client = signed_in_client(cls.app)
         cls.deps = cls.client.get("/_dash-dependencies").get_json()
 
     @classmethod

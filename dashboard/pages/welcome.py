@@ -3,7 +3,7 @@
 Decorative only: the terrain, state lines and city lights don't come from the survey
 data. The images are rendered by `scripts/build_welcome_map.py`; this module stacks
 them into a tilted glass slab, and `assets/welcome.js` plays the entrance (click,
-scroll or press Enter) before navigating to the Overview.
+scroll or press Enter) before navigating to the Overview (Topics, for viewer accounts).
 """
 from __future__ import annotations
 
@@ -13,14 +13,17 @@ from functools import lru_cache
 import dash
 from dash import Dash, dcc, html
 
+from dashboard import auth
 from dashboard.welcome_map import CITIES, MAP_H, MAP_W, ROUTES, city_position
 
 PATH = "/"
 NAME = "Welcome"
 ICON = "◇"
 SECTION = "Explore"
+ROLE = "viewer"
 
 ENTER_HREF = "/overview"
+VIEWER_HREF = "/topics"  # viewers can't open the Overview
 SLAB_LAYERS = 14  # stacked copies of the land shape that make the glass edge
 
 
@@ -61,7 +64,7 @@ def layout(**_kwargs) -> html.Div:
                 ],
                 className="wm-hero",
             ),
-            dcc.Link("Overview", href=ENTER_HREF, id="welcome-go", className="wm-go"),
+            dcc.Link("Overview", href=ENTER_HREF if auth.has_role("analyst") else VIEWER_HREF, id="welcome-go", className="wm-go"),
         ],
         id="welcome",
         className="welcome",

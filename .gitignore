@@ -3,6 +3,9 @@ __pycache__/
 *.pyc
 .env
 *.duckdb
+# Accounts and the session signing key (auth/users.py, dashboard/auth.py)
+data/users.db*
+data/.secret_key
 logs/
 app.pid
 data/staging/
