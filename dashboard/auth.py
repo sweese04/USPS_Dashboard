@@ -29,7 +29,7 @@ from dash.exceptions import PreventUpdate
 from flask import Response, current_app, g, has_request_context, redirect, render_template_string, request, session
 
 from auth.users import MIN_PASSWORD, PERMISSION_LABELS, User, UserError, UserStore
-from dashboard.components import page_header
+from dashboard.components import FONT_CSS, brand_logo_src, page_header
 from dashboard.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,6 @@ logger = logging.getLogger(__name__)
 PUBLIC_PATHS = {"/login", "/logout", "/setup", "/healthz", "/_favicon.ico"}
 PUBLIC_PREFIXES = ("/assets/",)  # the login page's stylesheets; nothing private is kept there
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
-FONT_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
 
 
 # --- who is signed in --------------------------------------------------------------
@@ -277,7 +276,9 @@ class _Throttle:
 
 
 def _render(kind: str, cfg: Settings, **context) -> str:
-    return render_template_string(PAGE, kind=kind, app_name=cfg.app_name, csrf=_csrf_token(), min_password=MIN_PASSWORD, font_css=FONT_CSS, **context)
+    logo, logo_alt = brand_logo_src()
+    return render_template_string(PAGE, kind=kind, app_name=cfg.app_name, csrf=_csrf_token(), min_password=MIN_PASSWORD, font_css=FONT_CSS,
+                                  logo=logo, logo_alt=logo_alt, **context)
 
 
 PAGE = """<!doctype html>
@@ -294,10 +295,10 @@ PAGE = """<!doctype html>
 <body class="auth-body">
   <main class="auth-wrap">
     <div class="auth-brand">
-      <div class="auth-mark">CX</div>
+      <img class="auth-mark" src="{{ logo }}" alt="{{ logo_alt }}">
       <div>
         <div class="auth-app">{{ app_name }}</div>
-        <div class="auth-tag">Household Diary Study explorer</div>
+        <div class="auth-tag">Household Diary Study archive</div>
       </div>
     </div>
     <section class="auth-card">
@@ -313,7 +314,7 @@ PAGE = """<!doctype html>
         <input class="auth-input" id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" required {% if not username %}autofocus{% endif %}>
         <label class="auth-label" for="password">Password</label>
         <input class="auth-input" id="password" name="password" type="password" autocomplete="current-password" required {% if username %}autofocus{% endif %}>
-        <button class="auth-btn" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        <button class="auth-btn" type="submit">Sign in</button>
       </form>
       <p class="auth-foot">Forgot your password? An administrator can reset it.</p>
     {% else %}
@@ -332,7 +333,7 @@ PAGE = """<!doctype html>
         <label class="auth-label" for="confirm">Confirm password</label>
         <input class="auth-input" id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="{{ min_password }}" required>
         <p class="auth-hint">At least {{ min_password }} characters.</p>
-        <button class="auth-btn" type="submit">Create account and sign in <span aria-hidden="true">→</span></button>
+        <button class="auth-btn" type="submit">Create account and sign in</button>
       </form>
       {% else %}
       <p class="auth-sub">No accounts exist yet. For safety, the root account can only be created from the computer running the dashboard: open this page there, or run</p>

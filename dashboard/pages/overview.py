@@ -11,8 +11,8 @@ from dashboard.components import data_table, kpi_card, page_header, panel, table
 from dashboard.state import STATE_INPUTS
 from models.repository import AnalyticsRepository, HdsFilters
 
-# Ice-blue crystal, lightness rising: more report editions = brighter, icier column.
-EDITION_SCALE = ((0.0, "#2d58a6"), (0.5, "#6fb4ff"), (1.0, "#dff4ff"))
+# Stone, darkening: pale travertine for a year printed once, dark granite for one reprinted in many editions.
+EDITION_SCALE = ((0.0, "#cfc1a4"), (0.5, "#9a8f7b"), (1.0, "#4b505b"))
 # The 1987 study baseline, reprinted by every early report, towers over the rest; the chart leaves it out
 # (display only: the data, KPIs, filters and other pages keep it).
 HIDDEN_YEARS = (1987,)
@@ -39,7 +39,7 @@ def layout(**_kwargs) -> html.Div:
                 "Values by data year",
                 # A static picture of the data (SVG, drawn per filter state): no hover or 3D scene needed.
                 html.Div(html.Img(id="overview-years-chart", className="years-image"), className="years-scroll"),
-                subtitle="Each pillar is a year; height is how many values describe it, brightness how many report editions printed it.",
+                subtitle="Each column is a year; its height is how many values describe it, its stone how many report editions printed it.",
                 class_name="chart-stage",
             ),
             panel("Reports", data_table("overview-reports-table"), class_name="plane-tilt"),
@@ -52,7 +52,7 @@ def layout(**_kwargs) -> html.Div:
                         html.Li("Values: numeric table cells whose year falls in the Data years range. Text cells such as labels and "
                                 "footnotes aren't counted, which is why the top bar's total of all cells is higher."),
                         html.Li("Years covered: the earliest and latest year those values describe."),
-                        html.Li("Chart: one column per year. Its height is how many numeric values describe that year; its brightness "
+                        html.Li("Chart: one column per year. Its height is how many numeric values describe that year; the darkness of its stone "
                                 "is how many report editions printed them. The 1987 baseline is left out of the chart only, because "
                                 "every early report reprinted it and it dwarfs the rest."),
                         html.Li("Reports table: Table cells counts every extracted cell (text included); Issues to review counts what "
@@ -114,10 +114,10 @@ def _years_image_from_rows(columns: tuple, rows: tuple) -> tuple[str, str]:
 
 
 def _years_svg(df) -> tuple[str, str]:
-    """The crystal column chart (`dashboard.crystal_chart`) for this data, plus alt text.
+    """The stone column chart (`dashboard.crystal_chart`) for this data, plus alt text.
 
     One column per year with data; height is how many values describe it and
-    brightness how many report editions printed it.
+    the stone's darkness how many report editions printed it.
     """
     if not df.is_empty():
         df = df.filter(~pl.col("data_year").is_in(HIDDEN_YEARS))
@@ -131,7 +131,7 @@ def _years_svg(df) -> tuple[str, str]:
     svg = crystal_chart.render(
         years, values, [_edition_color((e - 1) / (cmax - 1)) for e in editions],
         legend=(
-            "Brighter glass: printed in more report editions",
+            "Darker stone: printed in more report editions",
             "".join(f'<stop offset="{o}" stop-color="{c}"/>' for o, c in EDITION_SCALE),
             "1 edition", f"{cmax} editions",
         ),

@@ -294,17 +294,17 @@ h2 { font-size: 13.5pt; margin: 18px 0 6px; color: #0b1f3a; break-after: avoid; 
 h3 { font-size: 10pt; margin: 16px 0 6px; color: #0b1f3a; text-transform: uppercase; letter-spacing: 0.08em; break-after: avoid; }
 p { margin: 0 0 8px; }
 .page { break-before: page; }
-.eyebrow { font-size: 8.5pt; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: #0e7490; }
+.eyebrow { font-size: 8.5pt; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: #6e5122; }
 .question { color: #5b6678; font-size: 11pt; margin-bottom: 12px; }
-.cover { position: relative; height: 11in; padding: 2.4in 0.9in 0.8in; background: linear-gradient(160deg, #061428 0%, #0b2547 55%, #0e3a63 100%); color: #eaf6ff; }
-.cover-band { position: absolute; left: 0; right: 0; top: 1.7in; height: 3px; background: linear-gradient(90deg, transparent, #22d3ee, transparent); }
-.cover .eyebrow { color: #7fe6ff; }
+.cover { position: relative; height: 11in; padding: 2.4in 0.9in 0.8in; background: linear-gradient(170deg, #1b2a4e 0%, #14203f 100%); color: #f8efd8; }
+.cover-band { position: absolute; left: 0.9in; right: 0.9in; top: 1.7in; height: 4px; border-top: 1px solid #d3a956; border-bottom: 1px solid #d3a956; }
+.cover .eyebrow { color: #e2c47e; }
 .cover-title { font-size: 34pt; color: #fff; margin: 14px 0 10px; }
-.cover-sub { font-size: 13pt; color: #b9d3ea; max-width: 5.6in; }
+.cover-sub { font-size: 13pt; color: #e0d3b2; max-width: 5.6in; }
 .cover-facts { margin-top: 0.6in; border-collapse: collapse; font-size: 10.5pt; }
-.cover-facts th { text-align: left; color: #7fb8de; font-weight: 600; padding: 5px 22px 5px 0; vertical-align: top; }
+.cover-facts th { text-align: left; color: #d3b46e; font-weight: 600; padding: 5px 22px 5px 0; vertical-align: top; }
 .cover-facts td { color: #fff; padding: 5px 0; }
-.cover-foot { position: absolute; left: 0.9in; right: 0.9in; bottom: 0.8in; font-size: 9pt; color: #8fb0cc; }
+.cover-foot { position: absolute; left: 0.9in; right: 0.9in; bottom: 0.8in; font-size: 9pt; color: #c7b48a; }
 .toc ol { list-style: none; padding: 0; margin: 14px 0 0; }
 .toc li { padding: 4px 0; border-bottom: 1px solid #edf0f5; }
 .toc li.toc-topic { border: 0; margin-top: 12px; font-size: 8.5pt; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #0e7490; }

@@ -1,8 +1,9 @@
-"""Welcome: a full-screen glass map of the United States that opens onto the dashboard.
+"""Welcome: the lobby, with the United States in a glass display table; it opens onto the dashboard.
 
-Decorative only: the terrain, state lines and city lights don't come from the survey
+Decorative only: the terrain, state lines and cities don't come from the survey
 data. The images are rendered by `scripts/build_welcome_map.py`; this module stacks
-them into a tilted glass slab, and `assets/welcome.js` plays the entrance (click,
+them into the table's glass slab (welcome.css tones them bronze and brass), and
+`assets/welcome.js` plays the entrance (click,
 scroll or press Enter) before navigating to the Overview (Topics, for viewer accounts).
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ import dash
 from dash import Dash, dcc, html
 
 from dashboard import auth
+from dashboard.components import brand_logo
 from dashboard.welcome_map import CITIES, MAP_H, MAP_W, ROUTES, city_position
 
 PATH = "/"
@@ -50,17 +52,12 @@ def layout(**_kwargs) -> html.Div:
             ),
             html.Div(
                 [
+                    brand_logo("wm-seal"),
                     html.Div("United States Postal Service", className="wm-eyebrow"),
-                    html.H1(["Household ", html.Span("Diary Study", className="wm-title-accent")], className="wm-title"),
+                    html.H1("Household Diary Study", className="wm-title"),
                     html.P("Four decades of how America's households send and receive mail.", className="wm-subtitle"),
-                    html.Button(
-                        [html.Span("Enter dashboard"), html.Span("→", className="wm-enter-arrow", **{"aria-hidden": "true"})],
-                        id="welcome-enter", className="wm-enter", type="button",
-                    ),
-                    html.Div(
-                        [html.Span(className="wm-mouse", **{"aria-hidden": "true"}), "Click or scroll to enter"],
-                        className="wm-hint",
-                    ),
+                    html.Button("Enter the archive", id="welcome-enter", className="wm-enter", type="button"),
+                    html.Div("Or click anywhere, or scroll down", className="wm-hint"),
                 ],
                 className="wm-hero",
             ),
@@ -90,7 +87,7 @@ def _city(name: str, lon: float, lat: float, tier: int) -> html.Div:
 
 @lru_cache(maxsize=1)
 def _routes_svg() -> str:
-    """Faint arcs of light between some of the big cities, as an SVG data URI (animates on its own)."""
+    """Engraved brass routes between some of the big cities, as an SVG data URI (a highlight runs along them)."""
     where = {name: city_position(lon, lat) for name, lon, lat, _ in CITIES}
     paths = []
     for i, (a, b) in enumerate(ROUTES):
@@ -101,9 +98,9 @@ def _routes_svg() -> str:
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {MAP_W:g} {MAP_H:g}">'
         "<style>"
-        ".b{fill:none;stroke:#7fe6ff;stroke-width:0.7;stroke-opacity:0.18}"
-        ".r{fill:none;stroke:#bff4ff;stroke-width:1.4;stroke-linecap:round;stroke-dasharray:40 400;stroke-dashoffset:440;"
-        "animation:f 7s linear infinite;filter:drop-shadow(0 0 2px #5fe3ff)}"
+        ".b{fill:none;stroke:#8a6326;stroke-width:0.8;stroke-opacity:0.35}"
+        ".r{fill:none;stroke:#d9b45e;stroke-width:1.6;stroke-linecap:round;stroke-dasharray:40 400;stroke-dashoffset:440;"
+        "animation:f 9s linear infinite}"
         "@keyframes f{to{stroke-dashoffset:0}}"
         "@media (prefers-reduced-motion:reduce){.r{animation:none;stroke-dasharray:none;stroke-opacity:.3}}"
         "</style>"

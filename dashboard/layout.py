@@ -7,6 +7,7 @@ import dash
 from dash import ALL, Dash, Input, Output, State, dcc, html
 
 from dashboard import auth
+from dashboard.components import brand_logo
 from dashboard.config import Settings
 from dashboard.pages import PAGES, SECTIONS, in_nav, page_for, required_permission, section
 from dashboard.state import FILTER_STORE, REFRESH_STORE, VERSION_STORE, data_service
@@ -34,6 +35,7 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
                                     html.Span(
                                         "Mock data" if settings.use_mock_db else "Live data",
                                         className=f"badge badge-{settings.data_mode}",
+                                        title="Synthetic data for testing" if settings.use_mock_db else "The Household Diary Study reports",
                                     ),
                                     html.Span(f"{options['value_count']:,} values", className="topbar-meta"),
                                     dcc.Link(f"Data v{version}", id="version-chip", href="/versions", className="topbar-meta version-chip",
@@ -104,8 +106,8 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
         [
             html.Div(
                 [
-                    html.Div("CX", className="brand-mark"),
-                    html.Div([settings.app_name, html.Span("Household Diary Study explorer", className="brand-tag")], className="brand-name"),
+                    brand_logo("brand-mark"),
+                    html.Div([settings.app_name, html.Span("Household Diary Study archive", className="brand-tag")], className="brand-name"),
                 ],
                 className="brand",
             ),
@@ -145,7 +147,7 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
                 open=True,
                 className="filters",
             ),
-            html.Div(f"DuckDB · {'mock data' if settings.use_mock_db else 'local file'}", className="sidebar-foot"),
+            html.Div("Mock data" if settings.use_mock_db else "United States Postal Service", className="sidebar-foot"),
         ],
         className="sidebar",
     )

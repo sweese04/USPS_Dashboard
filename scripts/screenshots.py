@@ -50,19 +50,29 @@ box.dispatchEvent(new Event('input', {bubbles: true}));
 setTimeout(() => document.getElementById('ai-send').click(), 300);
 """
 SHOTS = {
+    "guest": [("/login", "login.png", None)],
+    "root": [("/", "welcome.png", None)],
     "analyst": [
+        ("/overview", "overview.png", None),
+        ("/topics", "topics.png", None),
+        ("/topics/mail-received", "topic_detail.png", None),
+        ("/tables", "table_explorer.png", None),
+        ("/compare", "compare.png", None),
+        ("/reports", "reports.png", None),
         ("/add-data", "add_data_paste.png", [PASTE_MODE_JS, PASTE_JS]),
         ("/builder", "graph_builder.png", None),
         ("/assistant", "assistant_empty.png", None),
         ("/assistant", "assistant_chat.png", [ASK_JS, "WAIT:75"]),
     ],
     "reviewer": [("/requests?id=1", "request_review.png", None), ("/requests?id=2", "request_graph.png", None)],
-    "root": [("/versions", "data_versions.png", None), ("/users", "users_root.png", None)],
+    "admin": [("/versions", "data_versions.png", None), ("/users", "users_root.png", None)],
     "viewer": [("/topics", "topics_viewer.png", None)],
 }
 
 
 def login(user: str) -> str:
+    if user == "guest":
+        return "signed-out"  # not a valid session: pages redirect to the login form
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
     html = opener.open(BASE + "/login").read().decode()

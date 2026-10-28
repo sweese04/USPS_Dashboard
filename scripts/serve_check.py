@@ -1,9 +1,11 @@
 """Serve the dashboard on mock data for visual checks, with test accounts and sample requests.
 
-    python scripts/serve_check.py [port] [--ai]   # default 8061; --ai keeps the configured AI model (else AI is off)
+    python scripts/serve_check.py [port] [--ai] [--live]
+        default port 8061; --ai keeps the configured AI model (else AI is off);
+        --live serves the real data/analytics.duckdb instead of mock data
 
-Everything (accounts, versions, requests) lives in a throwaway temp folder, so
-the real data/ folder is never touched. Accounts: root, reviewer, analyst,
+Everything written (accounts, versions, requests, uploads) lives in a throwaway
+temp folder, so the real data/ folder is never touched (--live only reads it). Accounts: root, reviewer, analyst,
 viewer, admin, all with the password "check-pass-1". Two requests are waiting
 for review: a pasted table and a Topics graph. Used by scripts/screenshots.py.
 """
@@ -21,7 +23,9 @@ os.chdir(ROOT)
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 PORT = int(ARGS[0]) if ARGS else 8061
 HOME = Path(tempfile.mkdtemp(prefix="cx-check-"))
-os.environ.update(USE_MOCK_DB="true", USERS_DB_PATH=str(HOME / "users.db"), SECRET_KEY="check", PORT=str(PORT), HOST="127.0.0.1")
+os.environ.update(USERS_DB_PATH=str(HOME / "users.db"), SECRET_KEY="check", PORT=str(PORT), HOST="127.0.0.1",
+                  USE_MOCK_DB="false" if "--live" in sys.argv else "true",
+                  VERSIONS_DIR=str(HOME / "versions"), WORKSPACE_DB_PATH=str(HOME / "workspace.db"), UPLOADS_DIR=str(HOME / "uploads"))
 if "--ai" not in sys.argv:
     os.environ["AI_PROVIDER"] = "none"
 PASSWORD = "check-pass-1"
@@ -51,7 +55,8 @@ graph = ind.with_id(ind.Indicator(
 for title, ops, message in (("Add FY2025 total mail volume", [table], "From the FY2025 RPW summary."),
                             ("New graph: First-Class and Marketing Mail together", [changes.put_indicator(graph)], "")):
     problems = [{"message": p.message, "blocking": p.blocking} for p in changes.check(app.app.repo, ops)]
-    data.requests.create(accounts["analyst"], kind=changes.kind_of(ops), title=title, message=message, ops=ops, problems=problems, submit=True)
+    data.requests.create(accounts["analyst"], kind=changes.kind_of(ops), title=title, message=message, ops=ops, problems=problems,
+                         submit=not any(p["blocking"] for p in problems))  # the samples are written for mock data
 
 print(f"Accounts in {HOME}; password {PASSWORD}", flush=True)
 app.main()

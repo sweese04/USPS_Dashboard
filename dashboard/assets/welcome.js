@@ -1,10 +1,10 @@
 /* Welcome page entrance (dashboard/pages/welcome.py, styles in welcome.css).
  *
  * While the Welcome page is mounted: the body stops scrolling, the sidebar and top bar
- * behind it are made inert, the light layer in fx.js pauses, and the pointer tilts the map
- * a little. Clicking, scrolling down, swiping up or pressing Enter / Space / ↓ plays the
- * entrance: the camera dives into the map, two frosted glass doors close over it, the
- * hidden Overview link is clicked, and the doors open on the dashboard once it has drawn.
+ * behind it are made inert, and the pointer tilts the map a little. Clicking, scrolling
+ * down, swiping up or pressing Enter / Space / ↓ plays the entrance: the view walks up to
+ * the display table, a pair of bronze doors swings shut over it, the hidden Overview link
+ * is clicked, and the doors open on the dashboard once it has drawn.
  * The doors live on <body>, outside Dash's React tree, so they survive the page change.
  */
 (function () {
@@ -41,7 +41,7 @@
     el.innerHTML =
       '<div class="wm-door wm-door-top"></div><div class="wm-door wm-door-bottom"></div>' +
       '<div class="wm-curtain-seam"></div>' +
-      '<div class="wm-curtain-hud"><div class="wm-curtain-label">Opening dashboard</div><div class="wm-curtain-bar"></div></div>';
+      '<div class="wm-curtain-hud"><div class="wm-curtain-label">Opening the archive</div><div class="wm-curtain-bar"></div></div>';
     document.body.appendChild(el);
     return el;
   }

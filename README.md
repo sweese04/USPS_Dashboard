@@ -24,6 +24,14 @@ A production-ready Python web application built with Dash, Polars, and DuckDB fo
 
 Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **AI**: AI assistant (see below). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
 
+## Look and feel
+
+The dashboard is styled as a historic federal post office lobby turned archive: white Carrara marble walls and panels, a cast-bronze plaque for the sidebar directory, brass for engraved and polished details, postal navy for headings and primary buttons, and glass display cases for the headline numbers and the Reports table. Titles and plaques use Cinzel (Roman inscriptional capitals); everything read uses Libre Franklin (Franklin Gothic). Chart colours are postal-first (postal blue, letterbox red, verdigris, brass, …), validated for colour-blind separation and contrast on the marble (`dashboard/theme.py`).
+
+- Textures (`dashboard/assets/textures/`) are generated, tileable, by `python scripts/build_textures.py`.
+- The seal in `dashboard/assets/brand/emblem.svg` is an original post-horn emblem, not the USPS logo. **To show the official USPS logo**, put the file at `dashboard/assets/brand/usps-logo.svg` (or `.png` / `.webp`); the sidebar, login, welcome page and assistant pick it up automatically.
+- `python scripts/serve_check.py --live` serves the real data with throwaway accounts and history, and `python scripts/screenshots.py` saves every main page to `screenshots/`.
+
 ## Quick start
 
 ```bash

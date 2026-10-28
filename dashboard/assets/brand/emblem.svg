@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Household Diary Study seal">
+  <!-- An original seal for the dashboard: a post horn under thirteen stars, gold on postal navy.
+       Not the USPS logo; put the official file at assets/brand/usps-logo.svg (or .png) to show it instead. -->
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f1d58e"/>
+      <stop offset="0.45" stop-color="#c99a46"/>
+      <stop offset="1" stop-color="#8a6326"/>
+    </linearGradient>
+    <radialGradient id="enamel" cx="0.4" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#2b3f73"/>
+      <stop offset="1" stop-color="#14203f"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="58" fill="url(#gold)"/>
+  <circle cx="60" cy="60" r="53" fill="#5c4120"/>
+  <circle cx="60" cy="60" r="51.5" fill="url(#gold)"/>
+  <circle cx="60" cy="60" r="48" fill="url(#enamel)"/>
+  <circle cx="60" cy="60" r="44" fill="none" stroke="#c99a46" stroke-opacity="0.55" stroke-width="0.8"/>
+  <g fill="url(#gold)">
+    <!-- thirteen five-point stars on an arc over the horn -->
+    <g id="s"><path d="M0-3.2 0.94-1 3.04-1 1.35 0.38 1.98 2.6 0 1.25-1.98 2.6-1.35 0.38-3.04-1-0.94-1Z"/></g>
+    <use href="#s" transform="translate(60 19.5)"/>
+    <use href="#s" transform="translate(72.6 21.6)"/>
+    <use href="#s" transform="translate(83.6 27.7)"/>
+    <use href="#s" transform="translate(92 37)"/>
+    <use href="#s" transform="translate(96.9 48.5)"/>
+    <use href="#s" transform="translate(47.4 21.6)"/>
+    <use href="#s" transform="translate(36.4 27.7)"/>
+    <use href="#s" transform="translate(28 37)"/>
+    <use href="#s" transform="translate(23.1 48.5)"/>
+    <use href="#s" transform="translate(66.4 30.5) scale(0.8)"/>
+    <use href="#s" transform="translate(53.6 30.5) scale(0.8)"/>
+    <use href="#s" transform="translate(76.5 35.5) scale(0.8)"/>
+    <use href="#s" transform="translate(43.5 35.5) scale(0.8)"/>
+  </g>
+  <g fill="none" stroke="url(#gold)" stroke-linecap="round">
+    <!-- the post horn: a coiled tube, mouthpiece left, bell flaring right -->
+    <circle cx="54" cy="70" r="12.5" stroke-width="5"/>
+    <path d="M54 57.5 C66 57.5 72 60 78 63.5" stroke-width="5"/>
+    <path d="M41.5 70 L31 66.5" stroke-width="4"/>
+  </g>
+  <path d="M76 58.6 L76 68.4 Q84 72 92 82 Q97.5 64 92 46 Q84 56 76 58.6 Z" fill="url(#gold)"/>
+  <circle cx="28.4" cy="65.6" r="3.2" fill="url(#gold)"/>
+  <path d="M54 82.5 Q50 92 43 95 M54 82.5 Q58 92 65 95" fill="none" stroke="#c99a46" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

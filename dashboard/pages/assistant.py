@@ -20,12 +20,12 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from ai import agent, providers
 from dashboard import assistant as tools
 from dashboard.auth import current_user
-from dashboard.components import callout
+from dashboard.components import brand_logo, callout
 from dashboard.state import current_repo, data_service, uploads_dir
 
 PATH = "/assistant"
 NAME = "AI assistant"
-ICON = "✧"
+ICON = "✉"
 SECTION = "AI"
 PERMISSION = "ai"
 
@@ -45,7 +45,7 @@ def layout(**_kwargs) -> html.Div:
             dcc.Interval(id="ai-poll", interval=POLL_MS, disabled=True),
             html.Div(
                 [
-                    html.Div([html.Div("AI", className="page-eyebrow"), html.H1(NAME, className="page-title")]),
+                    html.Div([html.Div("AI", className="page-eyebrow"), html.H1(NAME, className="page-title")], className="page-header"),
                     html.Div(
                         [html.Span(status.message, className=f"ai-model {'ai-model-ok' if status.ready else 'ai-model-off'}"),
                          html.Button("New chat", id="ai-new", className="btn btn-ghost", n_clicks=0)],
@@ -230,7 +230,7 @@ def _render(m: dict, working: bool = False) -> html.Div:
         parts.append(dcc.Markdown(m["text"], className="chat-text chat-markdown"))
     if m.get("error"):
         parts.append(callout(m["error"], tone="warn"))
-    return html.Div(html.Div([html.Div("✧", className="ai-avatar", **{"aria-hidden": "true"}), html.Div(parts, className="ai-body")],
+    return html.Div(html.Div([brand_logo("ai-avatar"), html.Div(parts, className="ai-body")],
                              className="ai-bubble ai-bubble-assistant"), className="ai-row")
 
 
@@ -238,7 +238,7 @@ def _welcome() -> html.Div:
     tips = tools.welcome_tips(current_user())
     return html.Div(
         [
-            html.Div("✧", className="ai-welcome-mark", **{"aria-hidden": "true"}),
+            brand_logo("ai-welcome-mark"),
             html.H2("What should we work on?", className="ai-welcome-title"),
             html.P("Attach a spreadsheet with 📎 and ask for a chart, ask about the published tables, or have a new table or Topics graph "
                    "drafted. You'll see each step as the assistant works.", className="guide-text"),

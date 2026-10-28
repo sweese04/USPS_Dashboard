@@ -30,11 +30,10 @@ def render(lines: Sequence[tuple[str, Sequence[int], Sequence[float]]], colors: 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {H:g}">',
         "<defs>",
-        f'<linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{colors[0]}" stop-opacity="0.38"/>'
+        f'<linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{colors[0]}" stop-opacity="0.22"/>'
         f'<stop offset="1" stop-color="{colors[0]}" stop-opacity="0"/></linearGradient>',
-        '<filter id="g" x="-10%" y="-30%" width="120%" height="160%"><feGaussianBlur stdDeviation="2.4"/></filter>',
         "</defs>",
-        f'<line x1="{PAD_X}" y1="{H - PAD_BOTTOM:.1f}" x2="{W - PAD_X}" y2="{H - PAD_BOTTOM:.1f}" stroke="#8fb4ff" stroke-opacity="0.18"/>',
+        f'<line x1="{PAD_X}" y1="{H - PAD_BOTTOM:.1f}" x2="{W - PAD_X}" y2="{H - PAD_BOTTOM:.1f}" stroke="#b9b0a0" stroke-opacity="0.7"/>',
     ]
     for i, (_, xs, ys) in reversed(list(enumerate(lines))):  # first line last, so it sits on top
         if not xs:
@@ -44,14 +43,13 @@ def render(lines: Sequence[tuple[str, Sequence[int], Sequence[float]]], colors: 
         if i == 0:
             area = f"{sx(xs[0]):.1f},{H - PAD_BOTTOM:.1f} {coords} {sx(xs[-1]):.1f},{H - PAD_BOTTOM:.1f}"
             parts.append(f'<polygon points="{area}" fill="url(#f)"/>')
-            parts.append(f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="5" stroke-opacity="0.45" filter="url(#g)"/>')
             parts.append(f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>')
             cx, cy = sx(xs[-1]), sy(ys[-1])
             parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6" fill="{color}" fill-opacity="0.3"/>')
-            parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="3" fill="#fff"/>')
+            parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="3" fill="#fff" stroke="{color}" stroke-width="1.5"/>')
         else:
             parts.append(f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="1.5" stroke-opacity="0.75" stroke-linejoin="round"/>')
-    label = 'font-family="Segoe UI, system-ui, sans-serif" font-size="10.5" fill="#8a94b0"'
+    label = 'font-family="Franklin Gothic Medium, Libre Franklin, Arial, sans-serif" font-size="10.5" fill="#626a79"'
     parts.append(f'<text x="{PAD_X}" y="{H - 4}" {label}>{int(x0)}</text>')
     parts.append(f'<text x="{W - PAD_X}" y="{H - 4}" text-anchor="end" {label}>{int(x1)}</text>')
     parts.append("</svg>")

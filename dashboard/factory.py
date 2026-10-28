@@ -15,6 +15,7 @@ from dash import Dash, html
 
 from auth.users import UserStore
 from dashboard import auth, theme  # noqa: F401  (theme registers the Plotly template)
+from dashboard.components import FONT_CSS
 from dashboard.config import DATA_DIR, Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
 from dashboard.pages import PAGES, required_permission
@@ -28,8 +29,6 @@ from utils.versions import DataVersions
 
 logger = logging.getLogger(__name__)
 PACKAGE_DIR = Path(__file__).resolve().parent
-# Inter for the UI; styles.css falls back to the system sans if it can't load.
-FONT_CSS = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
 
 
 @dataclass(frozen=True)

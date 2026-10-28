@@ -89,7 +89,7 @@ def _card(indicator: ind.Indicator, df) -> dcc.Link:
         ))
     else:
         body.append(html.Div("No data for the current filters", className="topic-empty"))
-    body.append(html.Span("Explore →", className="topic-card-cta", **{"aria-hidden": "true"}))
+    body.append(html.Span("Explore", className="topic-card-cta", **{"aria-hidden": "true"}))
     return dcc.Link(body, href=f"/topics/{indicator.id}", className="card topic-card")
 
 

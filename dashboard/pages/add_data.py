@@ -44,13 +44,13 @@ MODES = [
 GRID_MODES = ("upload", "paste", "year", "blank")
 EDITABLE_STYLE = dict(
     style_table={"overflowX": "auto", "minWidth": "100%"},
-    style_header={"backgroundColor": "rgba(255,255,255,0.05)", "color": INK_SECONDARY, "fontWeight": "700", "fontFamily": FONT,
-                  "border": "1px solid rgba(255,255,255,0.08)", "whiteSpace": "normal", "height": "auto"},
-    style_cell={"backgroundColor": "rgba(4,8,20,0.6)", "color": INK, "fontFamily": FONT, "fontSize": "14px", "padding": "8px 10px",
-                "border": "1px solid rgba(255,255,255,0.08)", "minWidth": "90px", "maxWidth": "320px", "whiteSpace": "normal", "height": "auto",
+    style_header={"backgroundColor": "#ece9e2", "color": INK_SECONDARY, "fontWeight": "700", "fontFamily": FONT,
+                  "border": "1px solid #d6d0c4", "whiteSpace": "normal", "height": "auto"},
+    style_cell={"backgroundColor": "#ffffff", "color": INK, "fontFamily": FONT, "fontSize": "14px", "padding": "8px 10px",
+                "border": "1px solid #e1dcd2", "minWidth": "90px", "maxWidth": "320px", "whiteSpace": "normal", "height": "auto",
                 "textAlign": "left"},
     css=[{"selector": ".dash-spreadsheet-menu", "rule": "display: none;"},
-         {"selector": "input", "rule": f"color: {INK} !important; background: rgba(34,211,238,0.10) !important;"}],
+         {"selector": "input", "rule": f"color: {INK} !important; background: #fbf5e6 !important;"}],
 )
 
 

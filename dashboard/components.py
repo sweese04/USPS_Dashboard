@@ -1,6 +1,7 @@
 """Reusable layout primitives. Styling lives in assets/styles.css, not inline."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Optional
 
 from dash import dash_table, dcc, html
@@ -11,6 +12,26 @@ from dashboard.theme import CHART_TYPES, FONT, INK, INK_MUTED, INK_SECONDARY, SE
 KPI_ACCENTS = SERIES[:4]
 # Rows per page for tables that can run to hundreds of rows; smaller tables stay on one page.
 LARGE_TABLE_PAGE = 100
+
+
+# Cinzel (engraved Roman capitals) for titles and plaques, Libre Franklin (Franklin Gothic, American
+# public signage) for everything read; the stylesheets fall back to system fonts if these can't load.
+FONT_CSS = "https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Libre+Franklin:wght@400;500;600;700;800&display=swap"
+BRAND_DIR = Path(__file__).resolve().parent / "assets" / "brand"
+OFFICIAL_LOGOS = ("usps-logo.svg", "usps-logo.png", "usps-logo.webp")
+
+
+def brand_logo_src() -> tuple[str, str]:
+    """(src, alt): the official USPS logo if its file is in assets/brand/, else the dashboard's own postal seal."""
+    official = next((name for name in OFFICIAL_LOGOS if (BRAND_DIR / name).exists()), None)
+    if official:
+        return f"/assets/brand/{official}", "United States Postal Service"
+    return "/assets/brand/emblem.svg", "Household Diary Study seal"
+
+
+def brand_logo(class_name: str = "brand-logo") -> html.Img:
+    src, alt = brand_logo_src()
+    return html.Img(src=src, className=class_name, alt=alt)
 
 
 def page_header(title: str, subtitle: str, eyebrow: str = "Household Diary Study") -> html.Div:
@@ -101,14 +122,12 @@ def data_table(table_id: str, page_size: Optional[int] = None) -> dash_table.Dat
         fill_width=True,
         style_table={"overflowX": "auto", "width": "100%", "minWidth": "100%"},
         style_header={
-            "backgroundColor": "rgba(255,255,255,0.04)",
+            "backgroundColor": "transparent",
             "fontWeight": "700",
             "color": INK_SECONDARY,
             "border": "none",
-            "borderBottom": "1px solid rgba(255,255,255,0.10)",
-            "fontSize": "12px",
-            "textTransform": "uppercase",
-            "letterSpacing": "0.06em",
+            "borderBottom": "3px double #9a7a43",  # a ledger's double rule, in bronze
+            "fontSize": "13px",
             "fontFamily": FONT,
             "whiteSpace": "normal",
             "height": "auto",
@@ -122,7 +141,7 @@ def data_table(table_id: str, page_size: Optional[int] = None) -> dash_table.Dat
             "color": INK,
             "backgroundColor": "transparent",
             "border": "none",
-            "borderBottom": "1px solid rgba(255,255,255,0.06)",
+            "borderBottom": "1px solid #e4e0d7",
             "fontVariantNumeric": "tabular-nums",
             "whiteSpace": "normal",
             "height": "auto",
@@ -131,7 +150,7 @@ def data_table(table_id: str, page_size: Optional[int] = None) -> dash_table.Dat
             "overflow": "hidden",
             "textOverflow": "ellipsis",
         },
-        style_data_conditional=[{"if": {"row_index": "odd"}, "backgroundColor": "rgba(255,255,255,0.025)"}],
+        style_data_conditional=[{"if": {"row_index": "odd"}, "backgroundColor": "rgba(176, 138, 62, 0.045)"}],
         style_cell_conditional=[{"if": {"column_type": "numeric"}, "textAlign": "right"}],
         css=[
             {"selector": ".dash-spreadsheet-menu", "rule": "display: none;"},

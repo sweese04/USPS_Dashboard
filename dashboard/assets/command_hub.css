@@ -1,8 +1,8 @@
-/* Command hub: the HUD picker built by assets/command_hub.js (Python side: dashboard/command_hub.py).
+/* Command hub: the picker built by assets/command_hub.js (Python side: dashboard/command_hub.py).
  *
- * Uses the theme tokens from styles.css. The overlay frosts and dims the whole app;
- * the panel is a cyan-edged glass console with a category rail on the left and a
- * card grid on the right.
+ * The archive's card catalogue: a marble panel under a bronze header, a rail of
+ * category tabs on the left, and the choices as index cards (white card stock
+ * with the red rule near the top) on the right. Uses the tokens from styles.css.
  */
 
 /* ---- Trigger -------------------------------------------------------------- */
@@ -11,45 +11,33 @@
 
 .hub-trigger {
   position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px;
-  padding: 9px 12px 9px 10px; border-radius: var(--radius-sm); cursor: pointer; text-align: left;
+  padding: 9px 12px 9px 10px; border-radius: 3px; cursor: pointer; text-align: left;
   font: inherit; color: var(--ink);
-  background:
-    linear-gradient(135deg, rgba(34, 211, 238, 0.10), rgba(59, 130, 246, 0.06) 45%, transparent),
-    rgba(4, 8, 20, 0.72);
-  border: 1px solid rgba(120, 190, 255, 0.28);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.02);
-  transition: border-color 0.2s var(--ease), box-shadow 0.25s var(--ease), transform 0.2s var(--ease);
+  background: #fff; border: 1px solid var(--line-strong);
+  box-shadow: inset 0 1px 2px rgba(40, 30, 20, 0.06);
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.hub-trigger:hover {
-  border-color: rgba(34, 211, 238, 0.7);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 0 3px rgba(34, 211, 238, 0.10), 0 0 24px -6px var(--glow-cyan);
-}
+.hub-trigger:hover { border-color: var(--brass); }
 .hub-trigger:active { transform: translateY(1px); }
-.hub-trigger:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.22), 0 0 24px -6px var(--glow-cyan); }
+.hub-trigger:focus-visible { outline: none; border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(42, 93, 176, 0.16); }
 
 .hub-trigger-icon {
-  flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px;
-  font-size: 18px; color: #c9f6ff;
-  background: radial-gradient(circle at 35% 30%, rgba(34, 211, 238, 0.45), rgba(59, 130, 246, 0.18) 60%, transparent), rgba(8, 16, 36, 0.9);
-  border: 1px solid rgba(34, 211, 238, 0.45);
-  box-shadow: 0 0 16px -4px var(--glow-cyan), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  text-shadow: 0 0 10px var(--cyan);
+  flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 3px;
+  font-size: 17px; color: var(--engraved);
+  background: var(--bronze-tex) 0 0 / 300px, var(--bronze);
+  box-shadow: inset 0 0 0 1px rgba(226, 196, 126, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 .hub-trigger-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.hub-trigger-title { font-size: 15px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hub-trigger-meta { font-size: 12.5px; font-weight: 600; color: var(--ink-3); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-trigger-title { font-size: 15px; font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-trigger-meta { font-size: 12.5px; font-weight: 500; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hub-trigger-meta:empty { display: none; }
 .hub-trigger-keys { flex: none; display: flex; gap: 4px; align-items: center; }
-.hub-trigger-cta {
-  font-size: 11.5px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--cyan);
-  padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(34, 211, 238, 0.35); background: rgba(34, 211, 238, 0.08);
-}
+.hub-trigger-cta { font-size: 13px; font-weight: 600; color: var(--navy-2); padding: 4px 10px; border-radius: 3px; border: 1px solid var(--line-strong); background: var(--surface); }
 
 .hub-trigger kbd, .hub-panel kbd {
-  display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 6px; border-radius: 6px;
+  display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 6px; border-radius: 3px;
   font: 700 11.5px var(--font); color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line-strong);
-  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.45);
+  background: #fff; border: 1px solid var(--line-strong); box-shadow: inset 0 -2px 0 #e2ddd2;
 }
 
 /* ---- Overlay -------------------------------------------------------------- */
@@ -59,135 +47,92 @@ body.hub-open { overflow: hidden; }
 .hub-overlay {
   position: fixed; inset: 0; z-index: 1000;
   display: grid; place-items: center; padding: 4vh 24px;
-  background:
-    radial-gradient(900px 600px at 50% 40%, rgba(34, 211, 238, 0.07), transparent 70%),
-    rgba(2, 4, 10, 0.62);
-  -webkit-backdrop-filter: blur(10px) saturate(115%) brightness(0.8);
-  backdrop-filter: blur(10px) saturate(115%) brightness(0.8);
-  animation: hub-fade 0.18s var(--ease) both;
+  background: rgba(30, 24, 16, 0.45);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  animation: hub-fade 0.16s var(--ease) both;
 }
 .hub-overlay[hidden] { display: none; }
 /* Closing needs its own keyframes: a changed direction alone doesn't restart an animation. */
-.hub-overlay.is-closing { animation: hub-fade-out 0.14s ease-in both; }
-.hub-overlay.is-closing .hub-panel { animation: hub-scale-out 0.14s ease-in both; }
+.hub-overlay.is-closing { animation: hub-fade-out 0.12s ease-in both; }
+.hub-overlay.is-closing .hub-panel { animation: hub-scale-out 0.12s ease-in both; }
 
 @keyframes hub-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes hub-fade-out { to { opacity: 0; } }
-@keyframes hub-scale-out { to { opacity: 0; transform: translateY(8px) scale(0.97); } }
-@keyframes hub-scale-in { from { opacity: 0; transform: translateY(14px) scale(0.955); } to { opacity: 1; transform: none; } }
-@keyframes hub-scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-@keyframes hub-card-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes hub-pulse { from { opacity: 0.35; } to { opacity: 0.8; } }
+@keyframes hub-scale-out { to { opacity: 0; transform: translateY(6px); } }
+@keyframes hub-scale-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes hub-pulse { from { opacity: 0.5; } to { opacity: 0.9; } }
 
 /* ---- Panel ---------------------------------------------------------------- */
 
 .hub-panel {
   position: relative; display: flex; flex-direction: column; overflow: hidden;
   width: min(1120px, 100%); height: min(760px, 92vh);
-  border-radius: 22px;
-  background:
-    linear-gradient(160deg, rgba(34, 211, 238, 0.07), transparent 30%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01) 40%),
-    rgba(8, 13, 30, 0.80);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  backdrop-filter: blur(22px) saturate(140%);
-  border: 1px solid rgba(34, 211, 238, 0.45);
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.04) inset,
-    0 1px 0 rgba(255, 255, 255, 0.18) inset,
-    0 0 40px -6px rgba(34, 211, 238, 0.45),
-    0 0 120px -30px rgba(59, 130, 246, 0.6),
-    0 50px 100px -30px rgba(0, 0, 0, 0.9);
-  animation: hub-scale-in 0.26s var(--ease) both;
+  border-radius: var(--radius);
+  background: linear-gradient(rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.9)), var(--marble) 0 0 / 900px, var(--surface);
+  border: 1px solid #a98a52;
+  box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.7), 0 40px 80px -30px rgba(30, 22, 12, 0.6);
+  animation: hub-scale-in 0.2s var(--ease) both;
 }
-/* HUD corner brackets */
-.hub-panel::before, .hub-panel::after {
-  content: ""; position: absolute; width: 26px; height: 26px; pointer-events: none; z-index: 2;
-  border: 2px solid var(--cyan); filter: drop-shadow(0 0 6px var(--cyan));
-}
-.hub-panel::before { top: 8px; left: 8px; border-right: 0; border-bottom: 0; border-top-left-radius: 12px; }
-.hub-panel::after { bottom: 8px; right: 8px; border-left: 0; border-top: 0; border-bottom-right-radius: 12px; }
 
+/* The header is a strip of the same bronze as the directory plaque. */
 .hub-head {
   position: relative; display: flex; align-items: center; gap: 12px; flex: none;
-  padding: 16px 20px 14px 26px; border-bottom: 1px solid rgba(34, 211, 238, 0.18);
-  overflow: hidden;
+  padding: 14px 18px 13px 22px;
+  background: radial-gradient(120% 80% at 20% 0%, rgba(255, 214, 150, 0.12), transparent 60%), var(--bronze-tex) 0 0 / 520px, var(--bronze);
+  border-bottom: 3px double rgba(226, 196, 126, 0.55);
 }
-/* One sweep of light across the header as the panel opens. */
-.hub-head::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(90deg, transparent, rgba(34, 211, 238, 0.18), transparent);
-  transform: translateX(100%); animation: hub-scan 0.8s 0.1s var(--ease) both;
+.hub-head-mark { color: var(--brass-light); font-size: 18px; }
+.hub-title {
+  margin: 0; font-family: var(--font-display); font-size: 16px; font-weight: 700; letter-spacing: 0.1em;
+  color: var(--engraved); text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.6);
 }
-.hub-head-mark { color: var(--cyan); font-size: 20px; text-shadow: 0 0 12px var(--cyan); }
-.hub-title { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #fff; }
-.hub-head-keys { display: flex; gap: 4px; opacity: 0.8; }
+.hub-head-keys { display: flex; gap: 4px; opacity: 0.85; }
 .hub-head-spacer { flex: 1; }
 .hub-icon-btn {
-  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; cursor: pointer;
-  font: 700 15px var(--font); color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line-strong);
-  transition: color 0.15s, border-color 0.15s, box-shadow 0.2s, background 0.15s;
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 3px; cursor: pointer;
+  font: 700 15px var(--font); color: var(--engraved);
+  background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(226, 196, 126, 0.45);
 }
-.hub-icon-btn:hover { color: #fff; border-color: rgba(34, 211, 238, 0.6); box-shadow: 0 0 16px -4px var(--glow-cyan); }
-.hub-sound { width: auto; padding: 0 10px; white-space: nowrap; font-size: 11px; letter-spacing: 0.12em; }
-.hub-sound::after { content: "OFF"; margin-left: 5px; color: var(--ink-3); }
-.hub-sound.is-on::after { content: "ON"; color: var(--cyan); }
-.hub-sound.is-on { color: var(--cyan); border-color: rgba(34, 211, 238, 0.6); background: rgba(34, 211, 238, 0.12); text-shadow: 0 0 8px var(--cyan); }
+.hub-icon-btn:hover { background: rgba(226, 196, 126, 0.12); color: #fff2cf; }
+.hub-sound { width: auto; padding: 0 10px; white-space: nowrap; font-size: 12px; }
+.hub-sound::after { content: "off"; margin-left: 5px; opacity: 0.7; }
+.hub-sound.is-on::after { content: "on"; opacity: 1; }
+.hub-sound.is-on { color: #2a2017; background: var(--brass-plate); border-color: #6b4f22; }
 
 .hub-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 230px minmax(0, 1fr); }
 
 /* ---- Left rail: categories -------------------------------------------------- */
 
-.hub-nav {
-  display: flex; flex-direction: column; min-height: 0;
-  padding: 16px 10px 16px 16px; border-right: 1px solid rgba(34, 211, 238, 0.14);
-  background: linear-gradient(90deg, rgba(0, 0, 0, 0.18), transparent);
-}
-.hub-pane-label { padding: 0 10px 10px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); }
-.hub-nav-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 2px 6px 2px 2px; }
+.hub-nav { display: flex; flex-direction: column; min-height: 0; padding: 16px 10px 16px 14px; border-right: 1px solid var(--line-strong); background: rgba(239, 237, 232, 0.6); }
+.hub-pane-label { padding: 0 10px 8px; font-size: 13px; font-weight: 700; color: var(--bronze-ink); }
+.hub-nav-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 2px 6px 2px 2px; }
 .hub-cat {
   position: relative; display: flex; align-items: center; gap: 10px; width: 100%;
-  padding: 9px 12px; border-radius: 10px; cursor: pointer; text-align: left;
-  font: 600 14px var(--font); color: var(--ink-2);
-  background: transparent; border: 1px solid transparent;
-  transition: background 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.2s, opacity 0.15s;
+  padding: 8px 11px; border-radius: 3px; cursor: pointer; text-align: left;
+  font: 500 14px var(--font); color: var(--ink-2); background: transparent; border: 1px solid transparent;
 }
-.hub-cat:hover { background: rgba(255, 255, 255, 0.05); color: #fff; }
+.hub-cat:hover { background: rgba(255, 255, 255, 0.8); color: var(--ink); }
 .hub-cat-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hub-cat-count { flex: none; font-size: 12px; font-weight: 700; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.hub-cat.is-active {
-  color: #fff; background: linear-gradient(90deg, rgba(34, 211, 238, 0.20), rgba(59, 130, 246, 0.08));
-  border-color: rgba(34, 211, 238, 0.45); box-shadow: 0 0 18px -6px var(--glow-cyan);
-}
-.hub-cat.is-active::before {
-  content: ""; position: absolute; left: -2px; top: 8px; bottom: 8px; width: 3px; border-radius: 3px;
-  background: var(--cyan); box-shadow: 0 0 10px var(--cyan);
-}
-.hub-cat.is-active .hub-cat-count { color: var(--cyan); }
-.hub-cat.is-empty { opacity: 0.4; }
-.hub-cat:focus-visible { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.25); }
+.hub-cat-count { flex: none; font-size: 12px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.hub-cat.is-active { color: var(--navy); font-weight: 700; background: #fff; border-color: var(--line-strong); box-shadow: inset 3px 0 0 var(--brass); }
+.hub-cat.is-active .hub-cat-count { color: var(--bronze-ink); }
+.hub-cat.is-empty { opacity: 0.45; }
+.hub-cat:focus-visible { outline: none; border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(42, 93, 176, 0.18); }
 
-/* ---- Right: search and cards ------------------------------------------------- */
+/* ---- Right: search and index cards -------------------------------------------- */
 
 .hub-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .hub-search {
   position: relative; display: flex; align-items: center; gap: 10px; flex: none;
-  margin: 16px 20px 12px; padding: 0 14px; height: 48px; border-radius: 12px;
-  background: rgba(2, 6, 16, 0.75); border: 1px solid rgba(120, 190, 255, 0.28);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
-  transition: border-color 0.2s, box-shadow 0.2s;
+  margin: 16px 20px 12px; padding: 0 14px; height: 46px; border-radius: 3px;
+  background: #fff; border: 1px solid var(--line-strong); box-shadow: inset 0 1px 2px rgba(40, 30, 20, 0.06);
 }
-.hub-search:focus-within { border-color: var(--cyan); box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.16), 0 0 22px -6px var(--glow-cyan); }
-.hub-search-icon { font-size: 20px; color: var(--cyan); text-shadow: 0 0 8px var(--cyan); }
-.hub-search-input {
-  flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent;
-  font: 600 15px var(--font); color: #fff;
-}
-.hub-search-input:focus-visible { outline: none; } /* the search bar's own edge lights up instead */
-.hub-search-input::placeholder { color: var(--ink-3); font-weight: 500; }
-.hub-search-input::-webkit-search-cancel-button { filter: invert(1) brightness(0.7); }
-.hub-count { flex: none; font-size: 12px; font-weight: 700; color: var(--ink-3); letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.hub-search:focus-within { border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(42, 93, 176, 0.16); }
+.hub-search-icon { font-size: 18px; color: var(--brass); }
+.hub-search-input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font: 500 15px var(--font); color: var(--ink); }
+.hub-search-input:focus-visible { outline: none; } /* the search bar's own border shows focus */
+.hub-search-input::placeholder { color: var(--ink-3); }
+.hub-count { flex: none; font-size: 12.5px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 .hub-grid {
   flex: 1; min-height: 0; overflow-y: auto; align-content: start;
@@ -196,70 +141,54 @@ body.hub-open { overflow: hidden; }
 }
 .hub-card {
   position: relative; display: flex; flex-direction: column; gap: 8px; min-height: 118px;
-  padding: 12px 14px 13px; border-radius: 14px; cursor: pointer; outline: none;
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015) 55%), rgba(10, 16, 34, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 10px 22px -16px rgba(0, 0, 0, 0.9);
-  transition: transform 0.18s var(--ease), border-color 0.18s, box-shadow 0.22s var(--ease), background 0.18s;
-  animation: hub-card-in 0.28s var(--ease) both;
-  animation-delay: calc(var(--i, 0) * 14ms);
+  padding: 16px 14px 13px; border-radius: 2px; cursor: pointer; outline: none;
+  /* index card stock: the red rule under the heading line */
+  background: linear-gradient(transparent 32px, rgba(183, 38, 46, 0.45) 32px, rgba(183, 38, 46, 0.45) 33px, transparent 33px), #fffefa;
+  border: 1px solid #ddd6c8;
+  box-shadow: 0 1px 0 #d4ccbd, 0 8px 14px -12px rgba(40, 30, 20, 0.45);
+  transition: border-color 0.12s, box-shadow 0.12s;
+  animation: hub-scale-in 0.2s var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 10ms);
 }
-.hub-card:hover {
-  transform: translateY(-3px); border-color: rgba(120, 190, 255, 0.45);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 16px 28px -16px rgba(0, 0, 0, 0.9), 0 0 22px -10px var(--glow-blue);
-}
-.hub-card.is-focused { border-color: rgba(34, 211, 238, 0.7); box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.25), 0 0 26px -8px var(--glow-cyan); }
-.hub-card.is-selected {
-  transform: translateY(-3px);
-  background: linear-gradient(160deg, rgba(34, 211, 238, 0.20), rgba(59, 130, 246, 0.10) 60%), rgba(10, 18, 40, 0.85);
-  border-color: var(--cyan);
-  box-shadow: 0 0 0 1px var(--cyan), 0 0 30px -4px var(--glow-cyan), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-}
+.hub-card:hover { border-color: var(--brass); }
+.hub-card.is-focused { border-color: var(--navy-2); box-shadow: 0 0 0 2px rgba(42, 93, 176, 0.2); }
+.hub-card.is-selected { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy), 0 8px 14px -12px rgba(40, 30, 20, 0.45); }
 .hub-card.is-selected::after {
   content: "✓"; position: absolute; right: 10px; bottom: 9px; display: grid; place-items: center;
-  width: 22px; height: 22px; border-radius: 50%; font-size: 13px; font-weight: 900; color: #001018;
-  background: var(--cyan); box-shadow: 0 0 12px var(--cyan);
+  width: 22px; height: 22px; border-radius: 50%; font-size: 13px; font-weight: 900; color: #f8efd8; background: var(--navy);
 }
-/* Multi-select: every card shows a checkbox ring; picked ones fill it with the check above. */
+/* Multi-select: every card shows an empty ring; picked ones fill it with the check above. */
 .hub-panel.is-multi .hub-card:not(.is-selected):not(.hub-skeleton)::after {
   content: ""; position: absolute; right: 10px; bottom: 9px; width: 22px; height: 22px; border-radius: 50%;
-  border: 1.5px solid rgba(160, 200, 255, 0.4); background: rgba(0, 0, 0, 0.25);
+  border: 1.5px solid var(--line-strong); background: #fff;
 }
-.hub-panel.is-multi .hub-card:not(.is-selected):hover::after { border-color: var(--cyan); box-shadow: 0 0 10px -2px var(--glow-cyan); }
+.hub-panel.is-multi .hub-card:not(.is-selected):hover::after { border-color: var(--brass); }
 
 /* A flat list with no categories: no rail, the cards take the full width. */
 .hub-panel.hub-no-nav .hub-body { grid-template-columns: minmax(0, 1fr); }
 .hub-panel.hub-no-nav .hub-nav { display: none; }
 
-.hub-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.hub-card-number {
-  padding: 2px 8px; border-radius: 6px; font: 800 12px var(--font); letter-spacing: 0.04em; color: #c9f6ff;
-  background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35);
-}
-.hub-card-cat { font-size: 11.5px; font-weight: 700; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: -6px; }
+.hub-card-number { padding: 1px 7px; border-radius: 2px; font: 700 12px var(--font); color: #2a2017; background: var(--brass-plate); }
+.hub-card-cat { font-size: 12px; font-weight: 600; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hub-card-spacer { flex: 1; }
-.hub-card-page { font-size: 12px; font-weight: 700; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.hub-card-current {
-  padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
-  color: #e6d4ff; background: rgba(168, 85, 247, 0.22); border: 1px solid rgba(168, 85, 247, 0.5);
-}
+.hub-card-page { font-size: 12px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hub-card-current { padding: 1px 7px; border-radius: 2px; font-size: 11.5px; font-weight: 700; color: var(--navy); background: #e8eef8; border: 1px solid #bccbe4; }
 .hub-card-title {
   flex: none; /* the card grows to fit up to three lines, rather than squashing them */
-  font-size: 14px; font-weight: 650; line-height: 1.4; color: var(--ink);
+  font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--ink);
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
-.hub-card-title mark { background: rgba(34, 211, 238, 0.28); color: #fff; border-radius: 3px; padding: 0 1px; box-shadow: 0 0 8px -2px var(--glow-cyan); }
+.hub-card-title mark, .hub-card-desc mark { background: #f6e3b4; color: var(--ink); border-radius: 2px; padding: 0 1px; }
 .hub-card-desc { flex: none; font-size: 13px; line-height: 1.45; color: var(--ink-3); }
-.hub-card-desc mark { background: rgba(34, 211, 238, 0.22); color: #fff; border-radius: 3px; }
 .hub-card-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; padding-right: 26px; }
 .hub-badge {
-  max-width: 100%; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 650; color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 100%; padding: 1px 7px; border-radius: 2px; font-size: 12px; font-weight: 600; color: var(--ink-2);
+  background: var(--surface-2); border: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.hub-badge-warn { color: #f6dca6; background: rgba(224, 164, 42, 0.12); border-color: rgba(224, 164, 42, 0.4); }
+.hub-badge-warn { color: #5a4211; background: #fbf4e3; border-color: #e3c788; }
 
-.hub-skeleton { cursor: default; background: rgba(255, 255, 255, 0.04); animation: hub-pulse 0.8s ease-in-out infinite alternate; }
+.hub-skeleton { cursor: default; background: var(--surface-2); animation: hub-pulse 0.8s ease-in-out infinite alternate; }
 .hub-empty { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 60px 20px; color: var(--ink-3); text-align: center; }
 .hub-empty strong { color: var(--ink); font-size: 16px; }
 
@@ -267,15 +196,14 @@ body.hub-open { overflow: hidden; }
 
 .hub-foot {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-  padding: 12px 20px 14px 26px; border-top: 1px solid rgba(34, 211, 238, 0.18);
-  background: rgba(0, 0, 0, 0.2);
+  padding: 12px 20px 14px 22px; border-top: 1px solid var(--line-strong); background: rgba(239, 237, 232, 0.7);
 }
 .hub-hints { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-3); }
 .hub-hints span { display: inline-flex; align-items: center; gap: 4px; }
 .hub-actions { display: flex; gap: 10px; margin-left: auto; }
 .hub-panel:not(.is-multi) .hub-multi-only { display: none; }
-.hub-picked { align-self: center; margin-right: 4px; font-size: 13px; font-weight: 700; color: var(--cyan); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.hub-confirm:disabled { opacity: 0.45; cursor: not-allowed; transform: none; animation: none; }
+.hub-picked { align-self: center; margin-right: 4px; font-size: 13px; font-weight: 700; color: var(--navy); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hub-confirm:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 
 /* ---- Small screens and reduced motion ------------------------------------------- */
 
@@ -283,11 +211,10 @@ body.hub-open { overflow: hidden; }
   .hub-overlay { padding: 0; }
   .hub-panel { width: 100%; height: 100%; border-radius: 0; }
   .hub-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .hub-nav { padding: 10px 12px 6px; border-right: 0; border-bottom: 1px solid rgba(34, 211, 238, 0.14); }
+  .hub-nav { padding: 10px 12px 6px; border-right: 0; border-bottom: 1px solid var(--line-strong); }
   .hub-pane-label { display: none; }
   .hub-nav-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding-bottom: 6px; }
   .hub-cat { width: auto; flex: none; }
-  .hub-cat.is-active::before { display: none; }
   .hub-hints, .hub-head-keys { display: none; }
   .hub-actions { flex-wrap: wrap; justify-content: flex-end; }
   .hub-search { margin: 12px 12px 10px; }
@@ -295,6 +222,5 @@ body.hub-open { overflow: hidden; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hub-overlay, .hub-panel, .hub-card, .hub-head::after, .hub-skeleton { animation: none !important; }
-  .hub-card, .hub-card:hover, .hub-card.is-selected { transform: none; }
+  .hub-overlay, .hub-panel, .hub-card, .hub-skeleton { animation: none !important; }
 }

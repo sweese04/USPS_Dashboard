@@ -1,10 +1,12 @@
 """Chart theme: one palette and one Plotly template shared by every page.
 
-The dashboard is dark ("midnight"). Series colors are the validated categorical
-palette's dark steps, checked against the card surface below with the dataviz
-validator (all checks pass: lightness band, chroma, adjacent CVD separation,
-normal-vision floor, >= 3:1 contrast). Keep the order: it is what keeps
-neighbouring series distinguishable for color-blind readers.
+The dashboard is a historic post office lobby: charts sit on white marble
+panels. Series colors are postal-first (postal blue, letterbox red, verdigris,
+brass, then four more), checked against the marble surface below with the
+dataviz validator: all checks pass on the adjacent pairs (lightness band,
+chroma, CVD separation >= 9.9, normal-vision floor >= 16.1, every slot >= 3:1
+contrast), and the first three also pass all-pairs. Keep the order: it is what
+keeps neighbouring series distinguishable for color-blind readers.
 """
 from __future__ import annotations
 
@@ -14,24 +16,24 @@ from typing import Iterable, Optional
 import plotly.graph_objects as go
 import plotly.io as pio
 
-# Categorical order (dark steps). Assigned in fixed order, never cycled.
-SERIES = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"]
-OTHER = "#5b6787"
+# Categorical order. Assigned in fixed order, never cycled.
+SERIES = ["#2a5db0", "#c8432f", "#1b9b7d", "#b07800", "#d0607f", "#4e8a00", "#7a5ccc", "#e05a4e"]
+OTHER = "#8c8a84"
 
 # Status colors: reserved for up/down/no-data, always shown with an arrow or label too.
 GOOD = "#0ca30c"
-CRITICAL = "#e05252"
-NEUTRAL = "#3a4562"
+CRITICAL = "#d03b3b"
+NEUTRAL = "#c9c4b8"
 
-# Surfaces and ink (mirrors the CSS custom properties in assets/styles.css).
-SURFACE = "#121a2f"
-INK = "#eef1f8"
-INK_SECONDARY = "#b8c0d6"
-INK_MUTED = "#8a94b0"
-GRID = "#222c47"
-BASELINE = "#35405f"
+# Surfaces and ink (mirror the CSS custom properties in assets/styles.css).
+SURFACE = "#f7f6f3"
+INK = "#1d2433"
+INK_SECONDARY = "#4a5263"
+INK_MUTED = "#626a79"
+GRID = "#e4e1da"
+BASELINE = "#b9b3a6"
 
-FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif'
+FONT = '"Libre Franklin", "Franklin Gothic Medium", "Segoe UI", system-ui, sans-serif'
 TRANSITION = dict(duration=180, easing="cubic-in-out")  # short: updates should feel immediate
 
 
@@ -50,8 +52,8 @@ pio.templates["challengex"] = go.layout.Template(
         margin=dict(l=8, r=8, t=8, b=8),
         hovermode="x unified",
         hoverlabel=dict(
-            bgcolor="#0d1428",
-            bordercolor="#2f3b5e",
+            bgcolor="#ffffff",
+            bordercolor="#cfc8b8",
             font=dict(family=FONT, color=INK, size=13),
             align="left",
         ),
@@ -68,10 +70,10 @@ pio.templates["challengex"] = go.layout.Template(
         transition=TRANSITION,
     )
 )
-# Merged once here: a "plotly_dark+challengex" default is re-merged and re-validated on
+# Merged once here: a "plotly_white+challengex" default is re-merged and re-validated on
 # every go.Figure() (~12 ms each); a single pre-merged template costs ~0.2 ms.
-pio.templates["challengex_dark"] = pio.templates.merge_templates("plotly_dark", "challengex")
-pio.templates.default = "challengex_dark"
+pio.templates["challengex_marble"] = pio.templates.merge_templates("plotly_white", "challengex")
+pio.templates.default = "challengex_marble"
 
 
 def value_axis_title(units: Optional[str], unit: Optional[str] = None) -> str:
