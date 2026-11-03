@@ -4,6 +4,8 @@ from __future__ import annotations
 import math
 import unittest
 
+import numpy as np
+
 from models import forecast as fc
 
 YEARS = list(range(2014, 2025))
@@ -97,7 +99,26 @@ class FormulaTest(unittest.TestCase):
         self.assertEqual({s.key for s in scores}, set(fc.FORMULAS))
         linear = next(s for s in scores if s.key == "linear")
         self.assertAlmostEqual(linear.mae, 0, places=6)
-        self.assertEqual(linear.holdout_years, fc.MAX_HOLDOUT)
+        self.assertEqual(linear.holdout_years, fc.holdout_years(len(YEARS)))
+
+    def test_forecasts_follow_the_data(self):
+        """Nothing is fixed in the code: a new year moves the forecast, refits its numbers and can change the formula."""
+        years, values = list(range(2005, 2021)), [100 - 3 * i for i in range(16)]  # a steady fall
+        before = fc.forecast(years, values)
+        after = fc.forecast(years + [2021], values + [40.0])             # one more, much lower, year
+        self.assertEqual((before.years[0], after.years[0]), (2021, 2022))
+        self.assertNotEqual(before.equation, after.equation)
+        self.assertLess(after.values[0], before.values[0])
+        self.assertGreater(after.step_error, before.step_error)          # the surprise widens the likely range
+        flat = fc.forecast(years + list(range(2021, 2027)), values + [55.0] * 6)   # the fall stops for six years
+        self.assertNotEqual(flat.key, before.key)                        # auto now picks a different formula
+        self.assertGreater(flat.scores[0].holdout_years, before.scores[0].holdout_years)  # longer history, longer back-test
+
+    def test_damped_trend_parameters_are_fitted(self):
+        steady = fc.FORMULAS["damped"].fit(*map(np.array, (YEARS, [50 + 4 * i for i in range(len(YEARS))])))
+        fading = fc.FORMULAS["damped"].fit(*map(np.array, (YEARS, [50 + 20 * (1 - 0.6 ** i) for i in range(len(YEARS))])))
+        phi = lambda fit: dict((n, v) for n, v, _ in fit.params)["Damping φ"]  # noqa: E731
+        self.assertGreater(phi(steady), phi(fading))  # a trend that keeps going is damped less than one already fading
 
     def test_trend_summary(self):
         trend = fc.summarize_trend([2014, 2024], [100, 100 * 1.05 ** 10])

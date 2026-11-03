@@ -5,7 +5,12 @@ so the formulas are deliberately simple and each one is scored on the series'
 own recent past before it is trusted:
 
 - every formula is fitted on the series minus its last few known years and
-  asked to forecast them (`evaluate`); "auto" picks the lowest error;
+  asked to forecast them (`evaluate`); "auto" picks the lowest error. How many
+  years are hidden grows with the series (`holdout_years`), so a long series is
+  judged on more of its recent past than a short one;
+- every fitted number (slopes, growth rates, the damped trend's smoothing and
+  damping) is estimated from the series itself each time it is forecast, so
+  publishing new data changes the forecasts with nothing to update in the code;
 - the likely-range band comes from that formula's one-step-ahead errors over
   the history, widened with the square root of the horizon;
 - percentages stay inside 0-100 and volumes never go negative.
@@ -23,7 +28,8 @@ import numpy as np
 
 MIN_POINTS = 4          # fewer known years than this: show history only
 MIN_FIT_POINTS = 3      # smallest training set used while back-testing
-MAX_HOLDOUT = 3         # known years hidden from each formula when scoring it
+HOLDOUT_SHARE = 0.25    # share of a series' known years hidden from each formula when scoring it (see `holdout_years`)
+MAX_HOLDOUT = 6         # ...but never more than this many years
 BAND_Z = 1.2816         # 80% likely range (normal quantile)
 RECENT_WINDOW = 3       # points averaged by "recent average"
 MAX_HORIZON = 20        # years ahead; the pages offer 1-10. The horizon arrives from the browser, so it's capped
@@ -138,29 +144,34 @@ def _compound(x: np.ndarray, y: np.ndarray) -> Optional[Predictor]:
     )
 
 
+_ALPHAS = np.round(np.arange(0.05, 0.96, 0.05), 2)  # level smoothing candidates
+_BETAS = np.round(np.arange(0.05, 0.96, 0.05), 2)   # trend smoothing candidates
+_PHIS = np.round(np.arange(0.80, 0.991, 0.02), 2)   # damping candidates (below 1, so the trend always levels off)
+
+
 def _damped(x: np.ndarray, y: np.ndarray) -> Optional[Predictor]:
     """Holt's linear trend with damping, fitted on a yearly grid.
 
-    Internal gaps are filled by linear interpolation for fitting only. Smoothing
-    and damping parameters are picked by one-step-ahead squared error.
+    Internal gaps are filled by linear interpolation for fitting only. The smoothing
+    and damping parameters are estimated from the series: every combination on a fine
+    grid (_ALPHAS x _BETAS x _PHIS, about 3,600) is run through the history at once,
+    and the one with the smallest one-step-ahead squared error is used.
     """
     grid_x = np.arange(x[0], x[-1] + 1)
     grid_y = np.interp(grid_x, x, y)
-    best, best_sse = None, math.inf
-    for alpha in (0.2, 0.4, 0.6, 0.8):
-        for beta in (0.1, 0.3, 0.5):
-            for phi in (0.8, 0.9, 0.98):
-                level, trend, sse = grid_y[0], grid_y[1] - grid_y[0], 0.0
-                for obs in grid_y[1:]:
-                    predicted = level + phi * trend
-                    sse += (obs - predicted) ** 2
-                    new_level = alpha * obs + (1 - alpha) * predicted
-                    trend = beta * (new_level - level) + (1 - beta) * phi * trend
-                    level = new_level
-                if sse < best_sse:
-                    best, best_sse = (level, trend, phi, alpha, beta), sse
-    level, trend, phi = best[:3]
-    alpha, beta = best[3:]
+    # Every (alpha, beta, phi) combination at once: one column per combination, stepped through the years together.
+    alpha, beta, phi = (a.ravel() for a in np.meshgrid(_ALPHAS, _BETAS, _PHIS, indexing="ij"))
+    level = np.full(alpha.shape, grid_y[0])
+    trend = np.full(alpha.shape, grid_y[1] - grid_y[0])
+    sse = np.zeros(alpha.shape)
+    for obs in grid_y[1:]:
+        predicted = level + phi * trend
+        sse += (obs - predicted) ** 2
+        new_level = alpha * obs + (1 - alpha) * predicted
+        trend = beta * (new_level - level) + (1 - beta) * phi * trend
+        level = new_level
+    best = int(np.argmin(sse))
+    level, trend, phi, alpha, beta = (float(v[best]) for v in (level, trend, phi, alpha, beta))
     last = grid_x[-1]
 
     def predict(t: np.ndarray) -> np.ndarray:
@@ -231,10 +242,16 @@ def classify_bounds(values: Sequence[float], unit: Optional[str] = None) -> str:
     return UNBOUNDED
 
 
+def holdout_years(points: int) -> int:
+    """How many of a series' last known years to hide when back-testing: about a quarter of them (at least 1, at most
+    MAX_HOLDOUT), always leaving MIN_FIT_POINTS to fit on. 0 means the series is too short to back-test."""
+    return max(0, min(max(1, round(points * HOLDOUT_SHARE)), MAX_HOLDOUT, points - MIN_FIT_POINTS))
+
+
 def evaluate(years: Sequence[int], values: Sequence[float], *, bounds: str = UNBOUNDED) -> list[Score]:
-    """Score every formula by hiding the last known years and forecasting them."""
+    """Score every formula by hiding the last known years (`holdout_years` of them) and forecasting them."""
     x, y = _clean(years, values)
-    holdout = min(MAX_HOLDOUT, len(x) - MIN_FIT_POINTS)
+    holdout = holdout_years(len(x))
     scores = []
     for f in FORMULAS.values():
         mae = error_pct = None

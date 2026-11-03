@@ -19,9 +19,12 @@ INTRO = (
     "publishes only one value per year, so there are rarely more than twenty or so points to learn from, and complicated "
     "models fitted to so few points tend to chase noise rather than the real trend. "
     "Before a formula is trusted, it is back-tested. That means it is fitted to the line with its last few reported years "
-    f"hidden (up to {fc.MAX_HOLDOUT}), and then asked to predict those hidden years, so its accuracy can be measured against "
-    "values we already know. When the formula is set to Auto, the one with the smallest average miss is picked, and a tie "
-    "goes to the simpler formula. The chosen formula is then fitted again to every reported year to make the forecast itself."
+    f"hidden (about a quarter of them, up to {fc.MAX_HOLDOUT}, so a longer history is tested on more years), and then asked to "
+    "predict those hidden years, so its accuracy can be measured against values we already know. When the formula is set to "
+    "Auto, the one with the smallest average miss is picked, and a tie goes to the simpler formula. The chosen formula is then "
+    "fitted again to every reported year to make the forecast itself. Nothing is fixed in advance: every number in the "
+    "equations below is worked out from the line's own data each time, so when new years are published, the formulas are "
+    "refitted, re-tested and, if another one now does better, replaced automatically."
 )
 FORMULA_GUIDE = [
     ("Linear trend", "A straight line drawn through every reported year by least squares, the standard method for finding the line "
@@ -29,7 +32,8 @@ FORMULA_GUIDE = [
     ("Compound growth", "A straight line drawn through the logarithm of the values. It assumes the value changes by the same "
                         "percentage each year, which suits things that grow or shrink in proportion to their size."),
     ("Damped trend", "Holt's method, which tracks a smoothed level and a smoothed trend. The trend shrinks by a factor φ (phi) each "
-                     "year, so the forecast gradually levels off instead of rising or falling forever."),
+                     "year, so the forecast gradually levels off instead of rising or falling forever. How much weight recent "
+                     "years get, and how quickly the trend fades, are chosen to fit each line best out of about 3,600 combinations."),
     ("Recent average", f"The average of the last {fc.RECENT_WINDOW} reported values, held flat. It suits lines that bounce around "
                        "without a clear direction."),
     ("Last value", "The most recent reported value, held flat. This is the simplest possible forecast, and it is the baseline that "

@@ -289,16 +289,23 @@ def _apply_cell(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> Non
 def _apply_indicator(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> None:
     data = op["indicator"]
     ind.Indicator.from_dict(data)  # refuse a definition the app can't read
-    position = con.execute("SELECT position FROM hds_indicators WHERE indicator_id = ?", [data["id"]]).fetchone()
+    position = con.execute("SELECT position FROM hds_indicators WHERE indicator_id = ? AND position >= 0", [data["id"]]).fetchone()  # not a tombstone's
     if position is None:
         position = con.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM hds_indicators").fetchone()
     con.execute("DELETE FROM hds_indicators WHERE indicator_id = ?", [data["id"]])
     con.execute("INSERT INTO hds_indicators VALUES (?, ?, ?, ?, ?)", [data["id"], position[0], json.dumps(data), change_id, datetime.now()])
 
 
-def _apply_removal(con: duckdb.DuckDBPyConnection, op: dict, _change_id: str) -> None:
-    if not con.execute("DELETE FROM hds_indicators WHERE indicator_id = ? RETURNING 1", [op["indicator_id"]]).fetchall():
-        raise ChangeConflict(f"The graph “{op['indicator_id']}” has already been removed.")
+def _apply_removal(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> None:
+    """Take a graph off. A built-in graph leaves a tombstone row, so `indicators.catalog` doesn't add it back from the code."""
+    graph_id = op["indicator_id"]
+    row = con.execute("SELECT definition FROM hds_indicators WHERE indicator_id = ?", [graph_id]).fetchone()
+    gone = json.loads(row[0]).get(ind.REMOVED) if row else graph_id not in ind.BY_ID
+    if gone:
+        raise ChangeConflict(f"The graph “{graph_id}” has already been removed.")
+    con.execute("DELETE FROM hds_indicators WHERE indicator_id = ?", [graph_id])
+    if graph_id in ind.BY_ID:
+        con.execute("INSERT INTO hds_indicators VALUES (?, ?, ?, ?, ?)", [graph_id, -1, json.dumps(ind.tombstone(graph_id)), change_id, datetime.now()])
 
 
 def _same(a: Optional[float], b: Optional[float]) -> bool:

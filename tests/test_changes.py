@@ -13,9 +13,10 @@ import duckdb
 
 from ai import providers, sheet_scan
 from models import changes, matching, tabular
+from models import forecast as fc
 from models import indicators as ind
 from models.publishing import DataService, PublishError, start_history
-from models.repository import AnalyticsRepository
+from models.repository import AnalyticsRepository, HdsFilters
 from models.requests import RequestError, RequestStore
 from dashboard.factory import create_app
 from tests.support import MOCK, PASSWORD, account, signed_in_client
@@ -120,6 +121,31 @@ class VersionStoreTest(unittest.TestCase):
         self.assertEqual(self.s.db.scalar("SELECT COUNT(*) FROM hds_tables WHERE report_id = 'FY2025'", cache=False), 0)
         with self.assertRaises(VersionError):
             self.s.versions.rollback(9)
+
+    def test_published_data_moves_the_forecasts(self):
+        """A new year, once approved, is in the next forecast: its history, its start year and its fitted numbers."""
+        def periodicals():
+            df = self.s.repo.get_compare_series("total mail volume to", ["Periodicals"], "Value", HdsFilters())
+            start = self.s.repo.get_latest_data_year() + 1
+            return fc.forecast(df["data_year"].to_list(), df["value"].to_list(), start_year=start)
+
+        before = periodicals()
+        self.assertNotIn(2025, before.history_years)
+        self.s.data.approve(self.s.request([_new_table_op()]).id, self.s.reviewer)
+        after = periodicals()
+        self.assertEqual(after.history_years[-1], 2025)
+        self.assertEqual(after.history_values[-1], 4.1)
+        self.assertEqual(after.years[0], 2026)
+        self.assertEqual(after.years[0], before.years[0] + 1)
+        self.assertNotEqual(after.equation, before.equation)
+
+    def test_a_removed_built_in_graph_stays_removed(self):
+        self.s.data.approve(self.s.request([changes.remove_indicator("mail-by-market")]).id, self.s.reviewer)
+        ids = [i.id for i in ind.catalog(self.s.repo)]
+        self.assertNotIn("mail-by-market", ids)        # the tombstone keeps the code from adding it back
+        self.assertIn("household-share-of-mail", ids)  # graphs added to the code later still appear
+        problems = changes.check(self.s.repo, [changes.remove_indicator("mail-by-market")])
+        self.assertTrue(any(p.blocking for p in problems), "removing it twice is refused")
 
     def test_keep_prunes_old_versions_but_never_the_live_one(self):
         self.s.versions.keep = 2

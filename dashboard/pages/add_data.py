@@ -74,6 +74,7 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
     `?file=<id>` opens a spreadsheet kept in My files (the signed-in user's own) as if it had just been uploaded.
     """
     titles = _title_options()
+    latest = current_repo().get_latest_data_year() or datetime.now().year - 1  # defaults follow the data, not the calendar
     opened = _open_from_library(file) if file else {}
     return html.Div(
         [
@@ -135,7 +136,7 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                                    "and ready for you to type in the new values. Because the rows match exactly, the new year joins straight "
                                    "onto the existing series.", className="guide-text"),
                             _field("Table", dcc.Dropdown(id="ad-year-table", options=titles, placeholder="Search the table titles")),
-                            _field("Year of the new values", dcc.Input(id="ad-year-year", type="number", value=datetime.now().year - 1, className="text-input")),
+                            _field("Year of the new values", dcc.Input(id="ad-year-year", type="number", value=latest + 1, className="text-input")),
                             html.Button("Set up the grid", id="ad-year-start", className="btn btn-primary", n_clicks=0),
                         ],
                         id="ad-src-year", className="form-stack", hidden=True,
@@ -145,7 +146,7 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                             html.P("Use this for a table that isn't published yet. Type the column headings and how many rows you need, "
                                    "and an empty grid is set up for you to fill in.", className="guide-text"),
                             _field("Column headings, separated by commas (end a heading with a year if its values belong to that year)",
-                                   dcc.Input(id="ad-blank-columns", value="2024, 2025", className="text-input")),
+                                   dcc.Input(id="ad-blank-columns", value=f"{latest}, {latest + 1}", className="text-input")),
                             _field("Rows", dcc.Input(id="ad-blank-rows", type="number", value=5, min=1, max=200, className="text-input")),
                             html.Button("Set up the grid", id="ad-blank-start", className="btn btn-primary", n_clicks=0),
                         ],

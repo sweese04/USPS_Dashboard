@@ -44,6 +44,23 @@ class DefinitionTest(unittest.TestCase):
         self.assertEqual(published[0].question, seed.question)
         self.assertEqual(published[1].question, "A reviewer's wording.")
 
+    def test_built_in_graphs_added_later_appear_and_removed_ones_stay_removed(self):
+        first, removed = ind.INDICATORS[0], ind.INDICATORS[1]
+
+        class FakeRepo:
+            def get_indicator_definitions(self):
+                return [(json.dumps(first.to_dict()), ind.SEED_CHANGE), (json.dumps(ind.tombstone(removed.id)), "c7")]
+
+        ids = [i.id for i in ind.catalog(FakeRepo())]
+        self.assertNotIn(removed.id, ids)
+        self.assertEqual(set(ids), set(ind.BY_ID) - {removed.id})
+        topics = [ind.BY_ID[i].topic for i in ids]
+        self.assertEqual(topics, sorted(topics, key=list(ind.TOPICS).index), "each added graph sits with its own topic")
+
+    def test_every_topic_has_three_graphs(self):
+        for topic in ind.TOPICS:
+            self.assertEqual(sum(i.topic == topic for i in ind.INDICATORS), 3, topic)
+
     def test_aliases(self):
         self.assertEqual(ind.aliases("Mail", ("Method › ", "")), ("Method › Mail", "Mail"))
         self.assertEqual(ind.aliases("None", ("",), ("", " N/A")), ("None", "None N/A"))

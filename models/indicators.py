@@ -110,6 +110,12 @@ _BILL_PREFIXES = ("Method › ", "", "Account › ", "Years 2000 - 2016 (Recruit
 _NET_PREFIXES = ("", "Type of Access › ")
 _NET_SUFFIXES = ("", " N/A N/A N/A N/A")
 _E1 = ("mail received and sent by households", "mail received and sent by households in fy2025", "mail sent and received by households")
+_FLOW_MEASURES = ("Received / Sent", "Received (Billions) / Sent (Billions)")
+# The all-mail total is printed on a row named after its year ("FY 2019 RPW Total", "PFY 2002 RPW Total*"). Within a report the
+# plain label is listed first, so it wins over the footnoted ones (FY2012 printed 159.9 and, footnoted, 159.6).
+_RPW_TOTALS = tuple(f"{p}FY {y} RPW Total{s}" for y in range(2026, 1999, -1) for p in ("", "P") for s in ("", "*", " *", "**", "***"))
+_SECTOR_MEASURES = ("Volume (Millions of Pieces)",)
+_CORR_NET = ("correspondence mail received and sent by type of internet access",)
 _ADVERT_MEASURES = ("Pieces per HH per Week", "Pieces | per HH per Week", "Pieces | per Household | per Week")
 
 INDICATORS: tuple[Indicator, ...] = (
@@ -146,6 +152,20 @@ INDICATORS: tuple[Indicator, ...] = (
         note="The Postal Service renamed Standard Mail to Marketing Mail in 2017. The rows printed under each name are joined "
              "into a single line, so the series runs unbroken across the change.",
     ),
+    Indicator(
+        "household-share-of-mail", "Mail volume", "How much mail involves households",
+        "All the mail the Postal Service handles in a year, next to the part of it that households send or receive, in billions of pieces.",
+        "Billions of pieces", _E1,
+        (
+            Line("All mail (Postal Service total)", _RPW_TOTALS, _FLOW_MEASURES),
+            Line("Mail received or sent by households", ("Total Mail Received and Sent by Households",
+                                                         "Total Mail Received and Sent by Households *"), _FLOW_MEASURES),
+            Line("Household to household", ("Household to Household", "Household-to-Household"), _FLOW_MEASURES),
+        ),
+        note="The all-mail total is the Postal Service's own count of every piece it handled (its Revenue, Pieces and Weight "
+             "report), printed in the Household Diary Study for comparison. The household total starts in 2007, the first year "
+             "the reports printed it in this form. The study skipped 2011 and 2021, so those years are missing from every line.",
+    ),
     # -- Correspondence ----------------------------------------------------------------
     Indicator(
         "personal-correspondence", "Correspondence", "Personal letters and cards",
@@ -161,6 +181,36 @@ INDICATORS: tuple[Indicator, ...] = (
         )
         + (Line("Invitations & announcements", ("Correspondence Type › Invitations / Announcements",
                                                 "Correspondence Type › Invitations/Announcements"), ("Volume (Millions of Pieces)",)),),
+    ),
+    Indicator(
+        "correspondence-by-sector", "Correspondence", "Who writes to whom",
+        "First-Class correspondence by who sends it and who receives it: households writing to each other, households writing "
+        "to organizations, and organizations writing to households, in millions of pieces a year.",
+        "Millions of pieces", ("first class correspondence mail sent and received by sector",),
+        (
+            Line("Organizations to households", ("Sector › Non-household to household", "Sector › NHH to HH"), _SECTOR_MEASURES),
+            Line("Household to household", ("Sector › Household to household", "Sector › HH to HH"), _SECTOR_MEASURES),
+            Line("Households to organizations", ("Sector › Household to non-household", "Sector › HH to NHH"), _SECTOR_MEASURES),
+        ),
+        note="\"Organizations\" covers businesses, government and other groups (the reports call them non-households). The "
+             "organizations-to-households line jumps in 2013 and again in 2015. The reports don't explain the jumps, which look more "
+             "like a change in how this mail was counted than a real surge, so compare the years on either side of them with care. "
+             "The table was last printed in the FY2020 report.",
+    ),
+    Indicator(
+        "correspondence-by-internet", "Correspondence", "Correspondence in online and offline homes",
+        "Personal and business correspondence a household sends and receives in an average week, comparing households with "
+        "broadband internet and households with no internet access.",
+        "Pieces per household per week", _CORR_NET,
+        (
+            Line("Broadband homes: received", ("Broadband",), ("Received",)),
+            Line("Broadband homes: sent", ("Broadband",), ("Sent",)),
+            Line("No internet: received", ("None",), ("Received",)),
+            Line("No internet: sent", ("None",), ("Sent",)),
+        ),
+        note="Households with dial-up access are left out to keep the graph readable; the reports stopped printing them after 2020. "
+             "Very few households have no internet access at all in recent years (about 3 million in 2023), so that group's "
+             "numbers rest on a small sample and move around more from year to year.",
     ),
     # -- Bills & payments --------------------------------------------------------------
     Indicator(
@@ -257,6 +307,32 @@ INDICATORS: tuple[Indicator, ...] = (
         "Pieces per household per year", _E1,
         (Line("Periodicals", ("Periodicals",), ("Received",)),),
     ),
+    Indicator(
+        "periodicals-by-type", "Periodicals", "Magazines and newspapers by mail",
+        "The number of periodicals households receive by mail in a year, in billions of pieces, in total and for magazines and "
+        "newspapers separately.",
+        "Billions of pieces", ("periodical type received",),
+        (
+            Line("All periodicals", ("Unclassified › Total Periodicals",), ("Volume (Billions)", "Volume (Billions) Volume")),
+            Line("Magazines", ("Magazines",), ("Volume (Billions)", "Volume (Billions) Volume")),
+            Line("Newspapers", ("Newspapers", "Newspaper"), ("Volume (Billions)", "Volume (Billions) Volume")),
+        ),
+        note="Newsletters and unclassified periodicals make up the rest of the total. The table was first printed in the FY2007 "
+             "report, and the study skipped 2011, 2016 and 2021 for this table.",
+    ),
+    Indicator(
+        "periodicals-by-internet", "Periodicals", "Periodicals in online and offline homes",
+        "The number of periodicals a household receives by mail in an average week, comparing households with broadband, with "
+        "dial-up and with no internet access.",
+        "Pieces per household per week", ("periodicals by type of internet access",),
+        (
+            Line("Broadband homes", ("Internet Access › Broadband",)),
+            Line("Dial-up homes", ("Internet Access › Dial-up",)),
+            Line("No internet", ("Internet Access › None",)),
+        ),
+        note="The dial-up line stops in 2019, when too few dial-up households remained to report on. Households with no internet "
+             "are now a small group, so their figures rest on a small sample.",
+    ),
     # -- Packages ----------------------------------------------------------------------
     Indicator(
         "packages-received", "Packages", "Packages each household receives",
@@ -310,6 +386,18 @@ INDICATORS: tuple[Indicator, ...] = (
         percent=True,
     ),
     Indicator(
+        "internet-connection-type", "Households & technology", "How households connect",
+        "The number of American households with broadband, with dial-up and with no internet access at home, in millions.",
+        "Millions of households", ("households by type of internet access",),
+        (
+            Line("Broadband", ("Type of Internet Access › Broadband", "Internet Access › Broadband")),
+            Line("Dial-up", ("Type of Internet Access › Dial-up", "Internet Access › Dial-up")),
+            Line("No internet", ("Type of Internet Access › None", "Internet Access › None")),
+        ),
+        note="These are counts of households, not shares, so the broadband line rises partly because the number of households "
+             "grew. The study skipped 2011 and 2021, and the dial-up line ends in 2022, the last year it was printed.",
+    ),
+    Indicator(
         "online-shopping", "Households & technology", "Households shopping online",
         "The percentage of households that bought at least one thing online during the month before they were surveyed.",
         "Percent of households",
@@ -347,6 +435,16 @@ ABOUT: dict[str, dict[str, str]] = {
         "read": "Each line is one class of mail, in pieces per household per year. A line near the top is the class households see "
                 "most often. Where lines cross, one class has overtaken another as a larger part of the typical household's mail.",
     },
+    "household-share-of-mail": {
+        "what": "Three totals for each year, in billions of pieces: every piece of mail the Postal Service handled, the part of that "
+                "mail that a household either sent or received, and the much smaller part that went from one household to another.",
+        "why": "The rest of this page looks at mail from the household's side. This graph puts that in context by showing how much "
+               "of the whole postal system households account for, and whether household mail is shrinking faster or slower than "
+               "mail as a whole. The household-to-household line shows how little mail is now sent between private individuals.",
+        "read": "Compare the gap between the top two lines: the difference is mail that never touches a household, such as "
+                "business-to-business mail. If the household line falls faster than the total, households are moving away from "
+                "mail faster than businesses are.",
+    },
     "personal-correspondence": {
         "what": "Personal mail between people rather than businesses: holiday greeting cards, other greeting cards such as birthday "
                 "and sympathy cards, personal letters, and invitations and announcements. The numbers are totals for all households, "
@@ -356,6 +454,26 @@ ABOUT: dict[str, dict[str, str]] = {
                "cards, that tend to hold up better than everyday letters.",
         "read": "Each line is one kind of personal mail. Compare how quickly each line falls: kinds tied to occasions, such as holiday "
                 "cards and invitations, often decline more slowly than everyday personal letters.",
+    },
+    "correspondence-by-sector": {
+        "what": "First-Class correspondence, meaning letters, cards and notes rather than bills or advertising, split by direction: "
+                "mail organizations send to households, mail households send to each other, and mail households send to "
+                "organizations. The numbers are national totals in millions of pieces.",
+        "why": "Correspondence is not only personal. Much of it is businesses, governments and charities writing to people, such as "
+               "account notices, letters from a doctor or thank-you letters. Splitting it by direction shows which kinds of "
+               "letter-writing are holding up and which are disappearing.",
+        "read": "Each line is one direction of travel. Compare the slopes: a line falling steeply is a kind of correspondence being "
+                "replaced quickly, often by email or online accounts. Read the caveat below before comparing the "
+                "organizations-to-households line across 2013 and 2015.",
+    },
+    "correspondence-by-internet": {
+        "what": "The average number of correspondence pieces a household sends and receives each week, shown separately for "
+                "households with broadband internet and households with no internet access at all.",
+        "why": "If the internet replaces letters, households that are online should send fewer of them. Comparing online and "
+               "offline homes is a direct way to test that idea with the study's own diary data.",
+        "read": "Compare the \"sent\" lines with each other, and then the \"received\" lines. A gap between broadband and offline "
+                "homes suggests the internet changes how much a household writes. Received mail depends more on who writes to "
+                "the household, so it usually differs less between the two groups.",
     },
     "bills-paid-by-method": {
         "what": "Of all the bill payments households make, the percentage made each way: by mail, by automatic deduction from a bank "
@@ -426,6 +544,23 @@ ABOUT: dict[str, dict[str, str]] = {
         "read": "A single line in pieces per household per year. Follow its slope to see how fast mailed reading material is "
                 "declining, and compare it with the other classes on the \"Mail each household receives\" graph.",
     },
+    "periodicals-by-type": {
+        "what": "The total number of periodicals households receive by mail each year, in billions of pieces, along with the two "
+                "largest kinds, magazines and newspapers.",
+        "why": "Magazines and newspapers have followed different paths as reading moved online. Most newspapers reach homes "
+               "through their own carriers rather than the mail, while magazines have long been a mainstay of mail delivery. This "
+               "graph shows how each has fared by mail, and how much of the total each one makes up.",
+        "read": "The top line is the total, and the other two are parts of it. Watch how fast the magazine line falls compared with "
+                "the total: magazines are most of the periodicals households receive, so they drive the overall trend.",
+    },
+    "periodicals-by-internet": {
+        "what": "The average number of periodicals a household receives each week, shown separately for households with broadband, "
+                "with dial-up and with no internet access.",
+        "why": "Online news and digital subscriptions are the main competition for printed periodicals. Comparing households by "
+               "their internet access shows whether being online goes with receiving fewer magazines and newspapers by mail.",
+        "read": "Each line is one kind of household. Where the broadband line sits below the others, online households receive "
+                "fewer periodicals by mail. Bear in mind that internet access also tracks age and income, which affect reading habits too.",
+    },
     "packages-received": {
         "what": "The average number of packages a household receives through the Postal Service in a year.",
         "why": "Packages are the part of household mail that has grown rather than shrunk, mainly because of online shopping. This "
@@ -459,6 +594,14 @@ ABOUT: dict[str, dict[str, str]] = {
         "read": "The two lines are opposites and add up to about 100%. The year when the \"With internet access\" line crosses 50% "
                 "marks when most households had gone online, which is a useful reference point for the other graphs.",
     },
+    "internet-connection-type": {
+        "what": "The number of households, in millions, with each kind of home internet connection: broadband, dial-up, or none.",
+        "why": "Not all internet access is equal. Dial-up was too slow for most of the online services that replace mail, such as "
+               "online banking, streaming and video calls, so the switch to broadband marks when households could really move "
+               "their everyday business online.",
+        "read": "Follow the broadband line rising as the dial-up and no-internet lines fall. The point where dial-up all but "
+                "disappears is a useful reference when reading the bill-payment and correspondence graphs.",
+    },
     "online-shopping": {
         "what": "The percentage of households that bought at least one thing online during the month before they took part in the "
                 "survey.",
@@ -470,6 +613,7 @@ ABOUT: dict[str, dict[str, str]] = {
 }
 
 BY_ID = {ind.id: ind for ind in INDICATORS}
+REMOVED = "removed"  # key marking a tombstone row in hds_indicators (see `tombstone`)
 SEED_CHANGE = "v1"  # the change id version 1 stores the built-in graphs under (models/publishing.start_history)
 EMPTY_SCHEMA = {"data_year": pl.Int32, "line": pl.Utf8, "value": pl.Float64, "report_id": pl.Utf8, "table_number": pl.Utf8}
 
@@ -489,16 +633,32 @@ def catalog(repo: AnalyticsRepository) -> tuple[Indicator, ...]:
     rows = repo.get_indicator_definitions()
     if not rows:
         return INDICATORS
-    out = []
+    out, seen = [], set()
     for definition, change_id in rows:
         try:
-            published = Indicator.from_dict(json.loads(definition))
-        except (TypeError, ValueError):  # a definition this version of the code can't read; skip it
+            data = json.loads(definition)
+            if data.get(REMOVED):  # a built-in graph a reviewer removed: remembered so it isn't added back below
+                seen.add(data.get("id"))
+                continue
+            published = Indicator.from_dict(data)
+        except (TypeError, ValueError, AttributeError):  # a definition this version of the code can't read; skip it
             continue
+        seen.add(published.id)
         # A built-in graph nobody has edited since version 1 follows the code, so rewording a seed
         # definition (its question or note) reaches existing installs without a change request.
         out.append(BY_ID[published.id] if change_id == SEED_CHANGE and published.id in BY_ID else published)
+    # Built-in graphs added to the code after the data's history started (version 1 never stored them) appear too,
+    # each after the last graph of its topic, until a reviewer edits or removes them through a change request.
+    for indicator in INDICATORS:
+        if indicator.id not in seen:
+            at = max((n for n, i in enumerate(out) if i.topic == indicator.topic), default=len(out) - 1) + 1
+            out.insert(at, indicator)
     return tuple(out)
+
+
+def tombstone(indicator_id: str) -> dict:
+    """What hds_indicators keeps for a removed built-in graph, so `catalog` doesn't add it back from the code."""
+    return {"id": indicator_id, REMOVED: True}
 
 
 def find(repo: AnalyticsRepository, indicator_id: Optional[str]) -> Optional[Indicator]:
