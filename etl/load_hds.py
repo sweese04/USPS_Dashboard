@@ -179,6 +179,7 @@ def load(conn: duckdb.DuckDBPyConnection, result: dict[str, Any]) -> None:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    """The loader's command line (see the module docstring). Returns the exit code."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pdfs", nargs="*", type=Path, help="report PDFs to load")
     parser.add_argument("--all", action="store_true", help=f"load every PDF in {PDF_DIR.relative_to(ROOT)}/")

@@ -44,6 +44,7 @@ MODES = [
     {"label": html.Span("Correct cells"), "value": "correct"},
 ]
 GRID_MODES = ("upload", "paste", "year", "blank")
+MAX_UPLOAD = 20 * 1024 * 1024  # bytes; checked again on the server, since dcc.Upload's max_size is browser-side only
 EDITABLE_STYLE = dict(
     style_table={"overflowX": "auto", "minWidth": "100%"},
     style_header={"backgroundColor": "#ece9e2", "color": INK_SECONDARY, "fontWeight": "700", "fontFamily": FONT,
@@ -66,6 +67,7 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
 
 
 def layout(**_kwargs) -> html.Div:
+    """Mode tabs, each mode's inputs, the editable grid with details and matches, checks, and the commit panel."""
     titles = _title_options()
     return html.Div(
         [
@@ -84,7 +86,7 @@ def layout(**_kwargs) -> html.Div:
                     html.Div(
                         [
                             dcc.Upload(id="ad-upload", children=html.Div(["Drop a CSV or Excel file here, or ", html.Span("choose one", className="text-link")]),
-                                       className="upload-zone", multiple=False, max_size=20 * 1024 * 1024),
+                                       className="upload-zone", multiple=False, max_size=MAX_UPLOAD),
                             _field("Sheet", dcc.Dropdown(id="ad-sheet", placeholder="Upload a file first", clearable=False)),
                             html.Div([html.Button("Read the sheet", id="ad-read-upload", className="btn btn-primary", n_clicks=0),
                                       html.Button("Scan with AI", id="ad-ai-upload", className="btn btn-ghost", n_clicks=0)], className="filter-actions"),
@@ -195,16 +197,19 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo) -> None:
+    """Callbacks for reading data into the grid, the AI scan, matching, checks and saving the request."""
     @app.callback(
         *[Output(f"ad-src-{m['value']}", "hidden") for m in MODES],
         Output("ad-editor", "hidden"),
         Input("ad-mode", "value"),
     )
     def show_mode(mode):
+        """Mode tab -> show that mode's inputs (and the grid editor for the grid modes)."""
         return (*[m["value"] != mode for m in MODES], mode not in GRID_MODES)
 
     @app.callback(Output("ad-correct-table", "options"), Input("ad-mode", "value"))
     def correct_options(mode):
+        """Opening Correct cells -> the list of every published table."""
         if mode != "correct":
             return no_update
         return [{"label": f"{t} · {title or ''}"[:140], "value": t} for t, _r, _n, title in repo.get_all_tables().iter_rows()]
@@ -220,9 +225,13 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def uploaded(contents, filename):
+        """File dropped -> read its sheets (size-checked on the server), keep a copy, offer the sheet picker."""
         if not contents:
             return no_update, no_update, no_update, no_update, no_update
-        data = base64.b64decode(contents.split(",", 1)[1])
+        data = _decode_upload(contents)
+        if data is None or len(data) > MAX_UPLOAD:  # the widget's max_size only runs in the browser
+            audit("upload file", category="data", target=filename, outcome="denied", detail={"bytes": len(data or b"")})
+            return None, None, [], None, callout(f"Upload a CSV or Excel file of at most {MAX_UPLOAD // 2**20} MB.", tone="warn")
         upload = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         try:
             sheets = tabular.read_upload(filename, data)
@@ -272,6 +281,7 @@ def register_callbacks(app: Dash, repo) -> None:
     )
     def fill(_u, _p, _y, _b, found_pick, _use, _rename, _row, _col, sheets, sheet, filename, paste, year_key, year, blank_cols,
              blank_rows, found, records, columns, match_key):
+        """Every way of filling or editing the grid (read, paste, AI pick, add a year, blank, match, rename, add row/col)."""
         trigger = ctx.triggered_id
         keep = [no_update] * 10
         if trigger == "ad-read-upload":
@@ -297,7 +307,11 @@ def register_callbacks(app: Dash, repo) -> None:
             out = _grid_out(grid, "manual", "Fill in the rows, then the details.")
             return (*out[:2], "", "", "", "", no_update, no_update, *out[8:])
         if trigger == "ad-match-use" and match_key:
-            t = repo.get_title_catalog().filter(repo.get_title_catalog()["title_key"] == match_key).row(0, named=True)
+            catalog = repo.get_title_catalog()
+            matches = catalog.filter(catalog["title_key"] == match_key)
+            if matches.is_empty():  # the pick is from the browser; the title may have been unpublished since
+                return *keep[:9], callout("That table is no longer published.", tone="warn")
+            t = matches.row(0, named=True)
             return (no_update, no_update, t["title"], t["units"] or "", no_update, t["table_number"], no_update, no_update, no_update,
                     callout("Title, number and units copied. Change the edition so the table id is new.", tone="good"))
         if trigger == "ad-rename" and match_key and records:
@@ -333,6 +347,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def start_scan(n_upload, n_paste, sheets, sheet, filename, paste):
+        """Scan with AI -> start a background job reading the sheet or paste with the model."""
         if not (n_upload or n_paste):
             return no_update, no_update, no_update
         provider = providers.get_provider()
@@ -363,6 +378,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def poll_scan(_n, job):
+        """While a scan runs -> its progress; when done, the tables it found (first one into the grid)."""
         if not job:
             return no_update, no_update, no_update, no_update, True, no_update
         state = jobs.status(job["id"], owner=current_user().id)
@@ -389,6 +405,7 @@ def register_callbacks(app: Dash, repo) -> None:
         State("ad-grid", "data"),
     )
     def suggest(title, columns, records):
+        """Title or columns change -> published tables this data looks like."""
         if not columns:
             return [], None
         grid = tabular.Grid.from_datatable(records or [], columns)
@@ -399,6 +416,7 @@ def register_callbacks(app: Dash, repo) -> None:
 
     @app.callback(Output("ad-renames", "children"), Input("ad-match-pick", "value"), State("ad-grid", "data"), State("ad-grid", "columns"))
     def show_renames(key, records, columns):
+        """Picked match -> the row renames that would line the grid up with it."""
         if not key or not columns:
             return None
         grid = tabular.Grid.from_datatable(records or [], columns)
@@ -414,6 +432,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def run_checks(_n, *state):
+        """Run the checks -> problems with the request as it stands (blocking ones first)."""
         ops = _ops(*state)
         return cv.problems_view(changes.check(repo, ops))
 
@@ -427,6 +446,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def commit(save_n, submit_n, title, message, *state):
+        """Save draft / Submit for review -> store the request (checks are saved with it)."""
         if not (save_n or submit_n):
             return no_update
         ops = _ops(*state)
@@ -438,6 +458,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("ad-correct-table", "value"),
     )
     def load_cells(table_id):
+        """Table picked in Correct cells -> its cells, with an editable Value column."""
         if not table_id:
             return [], []
         df = repo.get_table_cells(table_id)
@@ -500,6 +521,14 @@ def _default_title(ops: list[dict]) -> str:
     if ops[0]["op"] == "set_cell":
         return f"Correct {len(ops)} cell(s) in {ops[0]['table_id']}"
     return f"Add {ops[0]['table']['title'] or 'a table'} ({ops[0]['report']['report_id']})"
+
+
+def _decode_upload(contents: str) -> bytes | None:
+    """The file bytes from a dcc.Upload data URL ("data:<type>;base64,<data>"), or None if it's malformed."""
+    try:
+        return base64.b64decode(contents.split(",", 1)[1], validate=True)
+    except (IndexError, ValueError):
+        return None
 
 
 def _keep_upload(filename: str, data: bytes) -> None:

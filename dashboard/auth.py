@@ -23,6 +23,7 @@ import functools
 import hmac
 import json
 import logging
+import os
 import secrets
 import threading
 import time
@@ -46,9 +47,10 @@ PUBLIC_PATHS = {"/login", "/logout", "/setup", "/healthz", "/_favicon.ico"}
 PUBLIC_PREFIXES = ("/assets/",)  # the login page's stylesheets; nothing private is kept there
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
 PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded", "X-Forwarded-Host")
-# Controls a person uses; changes to other props come from callbacks and aren't logged as actions.
+# Callbacks within this many seconds of a page opening are the page filling itself in, not the person.
 LOAD_SECONDS = 2.5
 _page_opened: dict = {}  # session reference -> when its last page opened
+# Controls a person uses; changes to other props come from callbacks and aren't logged as actions.
 USER_PROPS = {"n_clicks", "submit_n_clicks", "value", "contents", "active_cell", "selected_rows", "clickData", "n_submit",
               "start_date", "end_date", "date"}
 
@@ -57,14 +59,17 @@ USER_PROPS = {"n_clicks", "submit_n_clicks", "value", "contents", "active_cell",
 
 
 def current_user() -> Optional[User]:
+    """The signed-in `User` for this request (set by `require_login`), or None outside a request."""
     return g.get("user") if has_request_context() else None
 
 
 def user_store() -> UserStore:
+    """The app's `UserStore`."""
     return current_app.extensions["cx_users"]
 
 
 def audit_log() -> AuditLog:
+    """The app's `AuditLog`."""
     return current_app.extensions["cx_audit"]
 
 
@@ -76,15 +81,18 @@ def audit(action: str, *, category: str, target="", detail: dict | None = None, 
 
 
 def current_origin() -> Origin:
+    """Address, browser and session of this request, to hand to background work for the activity log."""
     return request_origin()
 
 
 def can(permission: str) -> bool:
+    """Whether the signed-in user has `permission` (see PERMISSIONS in auth/users.py). False when signed out."""
     user = current_user()
     return bool(user and user.can(permission))
 
 
 def access_denied(permission: str) -> html.Div:
+    """The "No access" page body, naming what the page needs and what the account is."""
     user = current_user()
     yours = f"Your account is {user.role_label}." if user else "You're not signed in."
     needs = PERMISSION_LABELS.get(permission, permission)
@@ -99,6 +107,7 @@ def guard_layout(layout: Callable, permission: str) -> Callable:
 
     @functools.wraps(layout)
     def guarded(**kwargs):
+        """Render the page if the user may open it (logging the visit), else the No access page (logging the refusal)."""
         path = request.get_json(silent=True) if has_request_context() and request.is_json else None
         where = _page_path(path) or layout.__module__.rsplit(".", 1)[-1]
         if not can(permission):
@@ -122,12 +131,15 @@ class PermissionGatedApp:
         self._app, self._permission = app, permission
 
     def callback(self, *args, **kwargs):
+        """Like `Dash.callback`, but the registered function refuses (PreventUpdate) without the page's permission."""
         register = self._app.callback(*args, **kwargs)
         permission = self._permission
 
         def decorator(func):
+            """Wrap `func` in the permission check and register it with Dash."""
             @functools.wraps(func)
             def gated(*a, **kw):
+                """The permission check run before every call of the page's callback."""
                 if not can(permission):
                     audit("run callback", category="security", target=func.__name__, outcome="denied", detail={"needs": permission})
                     raise PreventUpdate
@@ -150,6 +162,7 @@ def app_secret(cfg: Settings) -> str:
 
 
 def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) -> None:
+    """Install sign-in on `app`: stores, cookie settings, the per-request user check and the /login, /setup, /logout routes."""
     server = app.server
     server.extensions["cx_users"] = store
     server.extensions["cx_audit"] = audit_store
@@ -169,12 +182,18 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
 
     @server.before_request
     def require_login():
+        """Load the signed-in user into `g.user` for every request; turn away private requests without one."""
+        if request.path.startswith(PUBLIC_PREFIXES):
+            # Stylesheets, images and scripts under /assets/ are public: skip the session lookup
+            # (two SQLite reads) that would otherwise run for each of the ~30 files a page load fetches.
+            g.user = None
+            return None
         triggers = dash_triggers()
         g.user = _session_user(store, cfg, background=triggers is not None and _background(triggers))
         path = request.path
         if g.user and triggers:
             _audit_controls(triggers, ui_seen)
-        if g.user or path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
+        if g.user or path in PUBLIC_PATHS:
             return None
         if path.startswith("/_"):  # Dash's layout, callback and script requests: answer, don't redirect
             return Response("Signed out", status=401, mimetype="text/plain")
@@ -182,6 +201,7 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
 
     @server.route("/login", methods=["GET", "POST"])
     def login():
+        """Sign-in form. Throttled three ways (name+address, name, address) against guessing and spraying."""
         if store.count() == 0:
             return redirect("/setup")
         target = _safe_next(request.values.get("next"))
@@ -219,6 +239,7 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
 
     @server.route("/setup", methods=["GET", "POST"])
     def setup():
+        """First run: create the root account. Only answers requests from this machine, never via a proxy."""
         if store.count() > 0:
             return redirect("/login")
         # Behind a proxy every request arrives from the proxy's (often local) address, so "local" proves nothing.
@@ -248,6 +269,7 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
 
     @server.route("/logout")
     def logout():
+        """End this browser's session on the server and clear its cookie."""
         if g.get("session_ref"):
             store.end_session(g.session_ref, "signed out")
             audit("sign out", category="auth")
@@ -349,17 +371,24 @@ def _safe_next(target: Optional[str]) -> str:
 
 
 def _stored_secret(path: Path) -> str:
+    """The key in `path`, creating it (owner-readable only) on first run.
+
+    The file is created with O_EXCL and mode 0600 in one step, so there's no moment when another
+    local user could read it, and two processes starting at once agree on a single key.
+    """
     try:
         return path.read_text().strip()
     except FileNotFoundError:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        key = secrets.token_hex(32)
-        path.write_text(key)
-        try:
-            path.chmod(0o600)
-        except OSError:
-            pass
-        return key
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_hex(32)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:  # another process won the race; use its key
+        return path.read_text().strip()
+    with os.fdopen(fd, "w") as fh:
+        fh.write(key)
+    return key
 
 
 class _Throttle:
@@ -380,14 +409,17 @@ class _Throttle:
         return fails
 
     def locked(self, key) -> bool:
+        """Whether `key` has reached the failure limit within the window."""
         with self._lock:
             return len(self._recent(key)) >= self.limit
 
     def fail(self, key) -> None:
+        """Count one failure for `key`."""
         with self._lock:
             self._fails[key] = self._recent(key) + [time.monotonic()]
 
     def clear(self, key) -> None:
+        """Forget `key`'s failures (after a successful sign-in)."""
         with self._lock:
             self._fails.pop(key, None)
 
@@ -401,6 +433,7 @@ class _Recent:
         self._lock = threading.Lock()
 
     def first(self, key) -> bool:
+        """True the first time `key` is seen within the window (one click often fires several callbacks)."""
         now = time.monotonic()
         with self._lock:
             if len(self._seen) > 5000:

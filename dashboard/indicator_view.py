@@ -25,6 +25,7 @@ FORECAST_CAVEAT = "Forecasts extend each line's past trend (dashed, with an 80% 
 
 @dataclass
 class View:
+    """An indicator computed for one set of choices (lines, forecast on/off, filters)."""
     indicator: ind.Indicator
     df: pl.DataFrame                      # every line of the indicator, for the current filters
     chosen: list[str]                     # lines shown, in the indicator's order, that have data
@@ -34,6 +35,7 @@ class View:
 
     @property
     def caveats(self) -> list[str]:
+        """The indicator's own note, plus the forecast caveat when forecasts are shown."""
         out = [self.indicator.note] if self.indicator.note else []
         return out + ([FORECAST_CAVEAT] if self.forecast else [])
 
@@ -43,13 +45,20 @@ class View:
 
 
 def compute(repo: AnalyticsRepository, indicator: ind.Indicator, lines: Optional[list[str]], forecast: bool, filters: HdsFilters) -> View:
+    """Everything the page, PDF and write-up need for `indicator`.
+
+    `lines` are the line names picked in the page's hub (None: every shown line);
+    names that aren't lines of the indicator, or have no data under `filters`, are dropped.
+    With `forecast` off, each result holds only the history (`ok` is False).
+    """
     df = ind.load(repo, indicator, filters)
+    by_line = {key[0]: part.sort("data_year") for key, part in df.partition_by("line", as_dict=True).items()} if not df.is_empty() else {}
     wanted = lines if lines is not None else [line.name for line in indicator.shown_lines]
-    chosen = [n for n in wanted if not df.filter(df["line"] == n).is_empty()]
+    chosen = [n for n in wanted if n in by_line]
     view = View(indicator, df, chosen, forecast=forecast)
     latest = repo.get_latest_data_year() if forecast else None
     for name in chosen:
-        part = df.filter(df["line"] == name).sort("data_year")
+        part = by_line[name]
         years, values = part["data_year"].to_list(), part["value"].to_list()
         if forecast:
             bounds = fc.PERCENT if indicator.percent else fc.classify_bounds(values)
@@ -63,6 +72,7 @@ def compute(repo: AnalyticsRepository, indicator: ind.Indicator, lines: Optional
 
 
 def figure(view: View, chart_type: Optional[str] = None, empty_message: str = "No data for the current filters"):
+    """The indicator's chart (history, plus dashed forecasts and bands when on) in `chart_type`."""
     if view.indicator is None or not view.chosen:
         return empty_figure(empty_message)
     ind_ = view.indicator

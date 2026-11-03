@@ -21,6 +21,7 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 def main() -> None:
+    """Serve the app: waitress in production, Dash's dev server (with the debugger) only for DEBUG on loopback."""
     debug = settings.debug
     if debug and settings.host not in LOOPBACK:
         # The debugger runs any Python typed into an error page: never offer it to the network.

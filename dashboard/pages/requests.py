@@ -34,6 +34,7 @@ COLUMNS = [
 
 
 def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id= in the URL)
+    """The request list (waiting / mine / all) and the selected request with its actions."""
     user = current_user()
     reviewer = bool(user and user.can("review"))
     try:
@@ -89,6 +90,7 @@ def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id
 
 
 def register_callbacks(app: Dash, repo) -> None:
+    """Callbacks for the list, selection, the detail view and the review actions."""
     @app.callback(
         Output("req-table", "data"),
         Output("req-table", "columns"),
@@ -96,6 +98,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("req-changed", "data"),
     )
     def load_table(view, _changed):
+        """View tab or a change -> the requests in that view."""
         store, user = data_service().requests, current_user()
         if view == "review":
             rows = [r for r in store.list(status="submitted") if cv.review_note(r) is None]
@@ -113,6 +116,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def select(active, rows):
+        """Row clicked -> select that request."""
         if not active or not rows or active["row"] >= len(rows):
             return no_update
         return rows[active["row"]]["id"]
@@ -130,6 +134,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("req-changed", "data"),
     )
     def show(selected, _changed):
+        """Selected request -> its details, and which action buttons this user gets."""
         request, user = data_service().requests.get(selected), current_user()
         if request is None:
             return callout("Pick a request from the list.", tone="info"), True, True, True, True, True, True, ""
@@ -169,6 +174,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def act(approve_n, reject_n, submit_n, withdraw_n, delete_n, selected, comment, changed):
+        """Approve / Reject / Submit / Withdraw / Delete -> do it (the stores re-check every permission)."""
         clicks = {"req-approve": approve_n, "req-reject": reject_n, "req-submit": submit_n, "req-withdraw": withdraw_n, "req-delete": delete_n}
         action = ctx.triggered_id if clicks.get(ctx.triggered_id) else None
         if not action or not selected:

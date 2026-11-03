@@ -59,6 +59,7 @@ FLAGGED = [
 
 
 def layout(**_kwargs) -> html.Div:
+    """KPI tiles, filters and actions, the event table, and who is signed in now."""
     events = data_table("audit-table", page_size=50)
     events.style_data_conditional = FLAGGED
     events.style_cell_conditional = [{"if": {"column_id": "detail"}, "maxWidth": "420px", "fontSize": "12px"}]
@@ -137,6 +138,7 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo) -> None:
+    """Callbacks for the event list, export, the integrity check and ending sessions."""
     filters = [State("audit-period", "value"), State("audit-user", "value"), State("audit-category", "value"),
                State("audit-outcome", "value"), State("audit-search", "value")]
 
@@ -159,6 +161,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("audit-search", "value"),
     )
     def load(_n, _poll, _changed, period, user, category, outcome, text):
+        """Filters, refresh or the 30 s poll -> matching events and the period's KPIs."""
         log = audit_log()
         rows = log.query(_filters(period, user, category, outcome, text, SHOWN))
         stats = log.stats(_since(period) or "")
@@ -175,6 +178,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def export(n, period, user, category, outcome, text):
+        """Export CSV -> the matching events (up to 50,000) as a download, formula-safe."""
         if not n:
             return no_update, no_update
         rows = audit_log().query(_filters(period, user, category, outcome, text, 50_000))
@@ -194,6 +198,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def verify(n):
+        """Check button -> walk the HMAC chain and say whether any entry was changed, added or removed."""
         if not n:
             return no_update
         intact, checked, bad = audit_log().verify()
@@ -211,6 +216,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("audit-poll", "n_intervals"),
     )
     def sessions(_changed, _poll):
+        """Open sessions, and the ones this administrator may end."""
         live = user_store().sessions()
         me, mine = current_user(), _session_ref()
         allowed = set(assignable_roles(me))
@@ -230,6 +236,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def end_session(n, ref, changed):
+        """End session -> end the picked session, if this administrator manages that account's role."""
         if not n or not ref:
             return callout("Pick a session first.", tone="warn") if n else no_update, no_update
         store, me = user_store(), current_user()

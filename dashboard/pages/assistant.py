@@ -35,6 +35,7 @@ MAX_UPLOAD = 20 * 1024 * 1024
 
 
 def layout(**_kwargs) -> html.Div:
+    """The chat: header with the model's status, the message log, and the compose box with attachments."""
     status = providers.get_provider().status()
     return html.Div(
         [
@@ -82,6 +83,7 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo) -> None:
+    """Callbacks for attaching files, sending a task, polling the run, rendering the log and starting a new chat."""
     @app.callback(
         Output("ai-chat", "data", allow_duplicate=True),
         Output("ai-pending", "data", allow_duplicate=True),
@@ -93,15 +95,16 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def attach(contents, names, chat_id, pending):
+        """Files attached -> saved into this user's chat folder (type- and size-checked on the server)."""
         if not contents:
             return no_update, no_update, no_update
         chat_id = chat_id or uuid.uuid4().hex
         folder = tools.chat_folder(uploads_dir(), current_user(), chat_id)
         folder.mkdir(parents=True, exist_ok=True)
         saved, refused = list(pending or []), []
-        for content, name in zip(contents, names):
+        for content, name in zip(contents, names or []):
             name = tools.safe_name(name)
-            data = base64.b64decode(content.split(",", 1)[1]) if name.lower().endswith(tools.ALLOWED_SUFFIXES) else b""
+            data = _decode(content) if name.lower().endswith(tools.ALLOWED_SUFFIXES) else b""
             if not data or len(data) > MAX_UPLOAD:  # the widget's limit only runs in the browser
                 refused.append(name)
                 audit("attach file", category="ai", target=name, outcome="denied", detail={"chat": chat_id, "bytes": len(data)})
@@ -115,6 +118,7 @@ def register_callbacks(app: Dash, repo) -> None:
 
     @app.callback(Output("ai-chips", "children"), Input("ai-pending", "data"))
     def chips(pending):
+        """Pending attachments -> chips above the input."""
         return [html.Span(["📄 ", name], className="ai-chip") for name in pending or []]
 
     @app.callback(
@@ -134,6 +138,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def send(n, text, messages, chat_id, pending, running):
+        """Send -> start an agent run in the background as this user, and start polling it."""
         text = (text or "").strip()
         if not n or not text or (running and agent.get(running) and not agent.get(running).done):
             return (no_update,) * 7
@@ -166,6 +171,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def poll(_n, run_id, messages):
+        """Every second while a run is going -> its steps so far; when done, the reply joins the conversation."""
         run = agent.get(run_id)
         if run is None or run.owner != current_user().id:
             return no_update, None, True, None
@@ -184,6 +190,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("ai-live", "data"),
     )
     def render(messages, live):
+        """Messages (and the live run) -> the chat log."""
         items = [_render(m) for m in messages or []]
         if live and live.get("running"):
             items.append(_render({"role": "assistant", "steps": live.get("steps", []), "text": ""}, working=True))
@@ -202,9 +209,18 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def new_chat(n):
+        """New chat -> clear the conversation and attachments."""
         if not n:
             return (no_update,) * 6
         return [], None, [], None, True, None
+
+
+def _decode(content: str) -> bytes:
+    """A dcc.Upload data URL's bytes; empty (refused by the caller) if it's malformed."""
+    try:
+        return base64.b64decode(content.split(",", 1)[1], validate=True)
+    except (IndexError, ValueError):
+        return b""
 
 
 def _step(event: agent.Event) -> dict:

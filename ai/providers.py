@@ -38,11 +38,13 @@ class AIError(RuntimeError):
 
 @dataclass(frozen=True)
 class Status:
+    """Whether the provider can answer now, and a message for the user either way."""
     ready: bool
     message: str
 
 
 class Provider:
+    """Base class and the "none" provider (AI turned off). Subclasses implement status() and complete_json()."""
     name = "none"
     label = "No AI"
 
@@ -52,12 +54,15 @@ class Provider:
 
     @property
     def description(self) -> str:
+        """"<label> · <model>" for status lines and the activity log."""
         return f"{self.label} · {self.model}" if self.model else self.label
 
     def status(self) -> Status:
+        """Whether AI is usable (always not, for the "none" provider)."""
         return Status(False, "AI is turned off (AI_PROVIDER=none).")
 
     def complete_json(self, system: str, user: str, schema: dict) -> dict:
+        """Ask the model; return its answer as a dict matching `schema`. Raises AIError."""
         raise AIError("AI is turned off.")
 
     # -- shared helpers ------------------------------------------------------------
@@ -83,6 +88,7 @@ class Provider:
 
 
 class OllamaProvider(Provider):
+    """A model served by Ollama (local or remote), via its HTTP API."""
     name, label = "ollama", "Ollama"
 
     def _installed(self) -> list[str]:
@@ -98,6 +104,7 @@ class OllamaProvider(Provider):
         return None
 
     def status(self) -> Status:
+        """Ready when Ollama answers and the configured model (or, with no AI_MODEL, any model) is installed."""
         try:
             names = self._installed()
         except Exception:
@@ -110,6 +117,7 @@ class OllamaProvider(Provider):
         return Status(True, f"Ready: {self.model} on Ollama")
 
     def complete_json(self, system: str, user: str, schema: dict) -> dict:
+        """One chat request with the answer constrained to `schema` (Ollama's structured output)."""
         if self.auto_model:
             try:
                 self.model = self._pick(self._installed()) or self.model
@@ -126,12 +134,14 @@ class OllamaProvider(Provider):
 
 
 class OpenAICompatibleProvider(Provider):
+    """Any server speaking the OpenAI chat-completions API (vLLM, LM Studio, llama.cpp server, ...)."""
     name, label = "openai", "OpenAI-compatible server"
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
 
     def status(self) -> Status:
+        """Ready when AI_MODEL is set and the server lists its models."""
         if not self.model:
             return Status(False, "Set AI_MODEL to the model your server serves.")
         try:
@@ -141,6 +151,7 @@ class OpenAICompatibleProvider(Provider):
         return Status(True, f"Ready: {self.model} at {self.base_url}")
 
     def complete_json(self, system: str, user: str, schema: dict) -> dict:
+        """One chat request in JSON mode (retried without it for servers that don't support it)."""
         payload = {
             "model": self.model,
             "messages": [
@@ -162,6 +173,7 @@ class OpenAICompatibleProvider(Provider):
 
 
 class AnthropicProvider(Provider):
+    """Claude through the Anthropic API (the `anthropic` package; key from AI_API_KEY or ANTHROPIC_API_KEY)."""
     name, label = "anthropic", "Claude"
 
     def _client(self):
@@ -172,6 +184,7 @@ class AnthropicProvider(Provider):
         return anthropic.Anthropic(timeout=self.timeout, **({"api_key": self.api_key} if self.api_key else {}))
 
     def status(self) -> Status:
+        """Ready when the package is installed and a key is set (no network call)."""
         try:
             import anthropic  # noqa: F401
         except ImportError:
@@ -181,6 +194,7 @@ class AnthropicProvider(Provider):
         return Status(True, f"Ready: {self.model} (Claude)")
 
     def complete_json(self, system: str, user: str, schema: dict) -> dict:
+        """One message with structured JSON output."""
         import anthropic
 
         try:
@@ -245,6 +259,7 @@ _current: Optional[Provider] = None
 
 
 def get_provider() -> Provider:
+    """The provider for this process, made from the environment on first use."""
     global _current
     if _current is None:
         _current = from_env()

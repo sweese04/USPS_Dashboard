@@ -1,3 +1,9 @@
+"""Settings, read once from the environment (and a .env file next to app.py) at import time.
+
+Every knob the app has is a field on `Settings`; `.env.example` documents them for operators.
+Tests build their own copy with `dataclasses.replace(Settings(), ...)` (see tests/support.py)
+rather than changing the environment.
+"""
 from __future__ import annotations
 
 import os
@@ -19,16 +25,19 @@ AUDIT_DB_PATH = DATA_DIR / "audit.db"
 
 
 def _env_bool(name: str, default: str = "false") -> bool:
+    """An environment flag: 1 / true / yes / on (any case) is True."""
     return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _env_int(name: str, default: int) -> int:
+    """An integer environment variable, or `default` when it's unset or empty."""
     value = os.getenv(name)
     return int(value) if value else default
 
 
 @dataclass(frozen=True)
 class Settings:
+    """Every setting, with its environment variable and default. Frozen: build a new one with `replace` to change it."""
     app_name: str = "ChallengeX Analytics"
     host: str = field(default_factory=lambda: os.getenv("HOST", "0.0.0.0"))
     port: int = field(default_factory=lambda: _env_int("PORT", 8050))
@@ -80,6 +89,7 @@ class Settings:
 
     @property
     def data_mode(self) -> str:
+        """"mock" or "live", for the top-bar badge and the logs."""
         return "mock" if self.use_mock_db else "live"
 
 

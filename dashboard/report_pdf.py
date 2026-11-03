@@ -34,6 +34,7 @@ CHART_W, CHART_H = 680, 330
 
 @dataclass
 class Section:
+    """One indicator's part of a report: its view, chart type, optional write-up and check, and whether to print the table."""
     view: iv.View
     chart_type: Optional[str] = None
     ai_text: Optional[str] = None
@@ -42,6 +43,7 @@ class Section:
 
 
 def build_pdf(title: str, sections: list[Section], filters: HdsFilters, **kwargs) -> bytes:
+    """The report as PDF bytes (HTML built here, printed by headless Chrome; raises PdfError)."""
     return html_to_pdf(build_html(title, sections, filters, **kwargs))
 
 
@@ -56,6 +58,7 @@ def build_html(
     include_working: bool = True,
     generated: Optional[datetime] = None,
 ) -> str:
+    """The report as one self-contained HTML document. Every piece of text is escaped; charts are drawn by plotly.js."""
     generated = generated or datetime.now()
     charts: list[tuple[str, go.Figure]] = []
     body = [_cover(title, sections, filters, generated, ai_label), _contents(sections, overview, include_working)]

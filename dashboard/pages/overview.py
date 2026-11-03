@@ -1,3 +1,4 @@
+"""Overview: what has been extracted (KPIs, a stone column chart of values per year, and the reports table)."""
 from __future__ import annotations
 
 import base64
@@ -23,6 +24,7 @@ ICON = "▦"
 
 
 def layout(**_kwargs) -> html.Div:
+    """KPI tiles, the values-by-year chart, the reports table and how the numbers are counted."""
     return html.Div(
         [
             page_header(NAME, "What has been extracted from the Household Diary Study reports."),
@@ -74,6 +76,7 @@ def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """The one callback that fills the page from the filters."""
     @app.callback(
         Output("kpi-reports-value", "children"),
         Output("kpi-tables-value", "children"),
@@ -86,6 +89,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         *STATE_INPUTS,
     )
     def update_overview(filter_state, _refresh):
+        """Filters or refresh -> KPIs, the chart (an SVG data URI, memoised on the data) and the reports table."""
         filters = HdsFilters.from_state(filter_state)
         totals = repo.get_totals(filters)
         reports = repo.get_report_summary(filters)

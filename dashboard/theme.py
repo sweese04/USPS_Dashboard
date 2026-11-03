@@ -222,6 +222,7 @@ def alpha(hex_color: str, opacity: float) -> str:
 
 
 def empty_figure(message: str = "No data for the current filters") -> go.Figure:
+    """A blank figure with `message` in the middle, for "nothing to show" states."""
     fig = go.Figure()
     fig.update_layout(
         xaxis=dict(visible=False),

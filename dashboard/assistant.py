@@ -40,6 +40,7 @@ ALLOWED_SUFFIXES = (".csv", ".txt", ".tsv", ".xlsx", ".xlsm")
 
 @dataclass
 class Context:
+    """What the assistant's tools act on: who is asking, the data, and this chat's folder (plus where the task came from, for the log)."""
     user: User
     repo: AnalyticsRepository
     data: object  # models.publishing.DataService
@@ -49,16 +50,19 @@ class Context:
 
 
 def chat_folder(uploads: Path, user: User, chat_id: str) -> Path:
+    """This user's folder for one chat. The chat id comes from the browser, so it must be 32 hex characters."""
     if not CHAT_ID_RE.match(chat_id or ""):
         raise ValueError("Bad chat id.")
     return Path(uploads) / "assistant" / str(user.id) / chat_id
 
 
 def safe_name(name: str) -> str:
+    """A file name safe to join onto the chat folder: no directories, no odd characters, at most 100 characters."""
     return re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(name or "file").name).strip(" .")[:100] or "file"
 
 
 def system_prompt(ctx: Context, tools: list[Tool]) -> str:
+    """The model's instructions for this user (their name and role, whether they can save drafts, attached files, the tools)."""
     can = "can" if ctx.user.can("contribute") else "can't"
     files = ", ".join(sorted(p.name for p in ctx.folder.glob("*"))) if ctx.folder.exists() else ""
     return f"""You are the assistant inside ChallengeX Analytics, a dashboard over the USPS Household Diary Study: \
@@ -87,6 +91,7 @@ Tools:
 
 
 def build_tools(ctx: Context) -> list[Tool]:
+    """The assistant's tools for `ctx`, each logged to the activity log as the user when it runs."""
     return [_logged(ctx, tool) for tool in _tools(ctx)]
 
 
@@ -95,6 +100,7 @@ def _logged(ctx: Context, tool: Tool) -> Tool:
         return tool
 
     def run(args: dict) -> ToolResult:
+        """Run the tool, then record the call (arguments clipped) in the activity log."""
         shown = {k: (v if len(str(v)) <= 300 else str(v)[:300] + "…") for k, v in (args or {}).items()}
         try:
             result = tool.run(args)
@@ -178,6 +184,7 @@ class _Tools:
         return tables[index][1]
 
     def list_files(self, _args: dict) -> ToolResult:
+        """Tool: the attached files and the tables found in each."""
         files = sorted(self.ctx.folder.glob("*")) if self.ctx.folder.exists() else []
         if not files:
             return ToolResult("No files are attached. Ask the user to attach a CSV or Excel file.", "No files attached")
@@ -191,6 +198,7 @@ class _Tools:
         return ToolResult("\n".join(lines), f"{len(files)} file(s) attached")
 
     def read_file(self, args: dict) -> ToolResult:
+        """Tool: an attached file's tables (title, units, columns, the first rows)."""
         tables = self._tables(args.get("file", ""), args.get("sheet", ""))
         out = []
         for i, (sheet, g) in enumerate(tables):
@@ -201,6 +209,7 @@ class _Tools:
         return ToolResult("\n\n".join(out), f"Read {args.get('file')}: {len(tables)} table(s), {sum(len(g.rows) for _, g in tables)} rows")
 
     def chart_file(self, args: dict) -> ToolResult:
+        """Tool: chart rows of a table from an attached file."""
         g = self._table(args)
         wanted = [str(r) for r in args.get("rows") or []]
         rows = [r for r in g.rows if not wanted or r["row"] in wanted or _series(r) in wanted][:MAX_SERIES]
@@ -218,6 +227,7 @@ class _Tools:
         return ToolResult(f"Drew a {kind} chart “{title}” with {len(series)} series.{SHOWN}", f"Chart: {title}", charts=[fig])
 
     def suggest_matches(self, args: dict) -> ToolResult:
+        """Tool: published tables a file's table looks like, and row renames to match the best one."""
         g = self._table(args)
         found = matching.suggest_tables(self.ctx.repo, g.title, [r["row"] for r in g.rows] + [_series(r) for r in g.rows])
         if not found:
@@ -231,6 +241,7 @@ class _Tools:
     # --- published data ----------------------------------------------------------------
 
     def search_tables(self, args: dict) -> ToolResult:
+        """Tool: published table titles matching some words, best first."""
         query = str(args.get("query") or "").strip().lower()
         if not query:
             raise ToolError("Give some words to search for.")
@@ -249,6 +260,7 @@ class _Tools:
         return ToolResult("Pass title_key (not the title) to the other tools.\n" + "\n".join(lines), f"Searched “{query}”: {len(scored)} table(s)")
 
     def table_details(self, args: dict) -> ToolResult:
+        """Tool: a published table's measures, rows and years."""
         key = self._title_key(args)
         opts = self.ctx.repo.get_compare_options(key)
         rows = opts["rows"]
@@ -259,6 +271,7 @@ class _Tools:
         return ToolResult(text, f"Details of {key}: {len(rows)} rows, {len(opts['measures'])} measures")
 
     def get_values(self, args: dict) -> ToolResult:
+        """Tool: values by year for rows of a published table."""
         key = self._title_key(args)
         opts = self.ctx.repo.get_compare_options(key)
         measure = self._measure(opts, args.get("measure"))
@@ -273,6 +286,7 @@ class _Tools:
         return ToolResult(f"{key}, measure {measure} (newest edition per year):\n" + "\n".join(lines), f"Values for {len(rows)} row(s) of {key}")
 
     def chart_data(self, args: dict) -> ToolResult:
+        """Tool: chart rows of published tables."""
         specs = args.get("series") or []
         if not isinstance(specs, list) or not specs:
             raise ToolError("series must be a list of {title_key, row, measure, name}.")
@@ -294,6 +308,7 @@ class _Tools:
         return ToolResult(f"Drew “{title}” with {len(series)} series.{note}{SHOWN}", f"Chart: {title}", charts=[fig])
 
     def list_graphs(self, _args: dict) -> ToolResult:
+        """Tool: the Topics graphs currently published."""
         graphs = ind.catalog(self.ctx.repo)
         return ToolResult("\n".join(f"{g.id} | {g.topic} | {g.title}: {g.question}" for g in graphs), f"{len(graphs)} Topics graphs")
 
@@ -349,6 +364,7 @@ class _Tools:
                           f"Saved draft #{request.id}", links=[link])
 
     def draft_graph(self, args: dict) -> ToolResult:
+        """Tool: save a new Topics graph as a draft request (needs "contribute"), and show its preview."""
         specs = args.get("lines") or []
         if not isinstance(specs, list) or not specs:
             raise ToolError("lines must be a non-empty list.")
@@ -379,6 +395,7 @@ class _Tools:
         return result
 
     def draft_table(self, args: dict) -> ToolResult:
+        """Tool: save a table from an attached file as a draft add-table request (needs "contribute")."""
         g = self._table(args)
         match = str(args.get("match_title_key") or "").strip()
         title = str(args.get("title") or "").strip()
@@ -424,6 +441,7 @@ def _figure(series: dict[str, list[tuple]], title: str, unit: str, percent: bool
 
 
 def welcome_tips(user: Optional[User]) -> list[str]:
+    """Starter prompts for the empty chat; the drafting ones only for accounts that can save requests."""
     tips = ["Which tables show how households pay their bills?", "Chart First-Class Mail and Marketing Mail volume over time."]
     if user and user.can("contribute"):
         tips += ["I attached a spreadsheet: read it, chart it, and draft it as a new table.",

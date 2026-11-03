@@ -42,12 +42,14 @@ CSP = (
 
 
 def init_app(server: Flask, cfg: Settings) -> None:
+    """Install the size limit, proxy handling, cross-site refusal, 413 handler and security headers on `server`."""
     server.config["MAX_CONTENT_LENGTH"] = cfg.max_request_mb * 1024 * 1024
     if cfg.behind_proxy:
         server.wsgi_app = ProxyFix(server.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     @server.before_request
     def refuse_cross_site():
+        """Refuse state-changing requests that another site started (CSRF), and log them."""
         if request.method in SAFE_METHODS:
             return None
         origin = request.headers.get("Origin")
@@ -59,12 +61,14 @@ def init_app(server: Flask, cfg: Settings) -> None:
 
     @server.errorhandler(413)
     def too_large(_exc):
+        """Answer requests over MAX_REQUEST_MB with a plain message, and log them."""
         audit("oversized request", category="security", target=request.path, outcome="denied",
               detail={"bytes": request.content_length, "limit_mb": cfg.max_request_mb})
         return Response(f"That's more than {cfg.max_request_mb} MB; send a smaller file.", status=413, mimetype="text/plain")
 
     @server.after_request
     def headers(resp: Response) -> Response:
+        """Add the security headers to every response, and a CSP with this page's inline-script hashes to HTML."""
         h = resp.headers
         h.setdefault("X-Content-Type-Options", "nosniff")
         h.setdefault("X-Frame-Options", "DENY")

@@ -28,6 +28,7 @@ COLUMNS = [
 
 
 def layout(**_kwargs) -> html.Div:
+    """Version history, plus the roll-back panel for root."""
     user = current_user()
     parts = [
         page_header(NAME, "Each approved change request publishes a new version of the data. Every version is kept.", eyebrow="Data changes"),
@@ -52,18 +53,21 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo) -> None:
+    """Callbacks for the history and rolling back."""
     @app.callback(
         Output("ver-table", "data"),
         Output("ver-table", "columns"),
         Input("ver-changed", "data"),
     )
     def load(_changed):
+        """The version history, newest first."""
         rows = data_service().history()
         return [{**r, "live": "● live" if r["live"] else "", "at": r["at"].replace("T", " ")[:16],
                  "request": f"#{r['request_id']}" if r["request_id"] else "", "summary": r["summary"][:300]} for r in rows], COLUMNS
 
     @app.callback(Output("ver-pick", "options"), Input("ver-changed", "data"))
     def options(_changed):
+        """Versions to roll back to."""
         return [{"label": f"Version {r['version']}: {r['title']}" + (" (live)" if r["live"] else ""), "value": r["version"]}
                 for r in data_service().history()]
 
@@ -76,6 +80,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def rollback(n, number, changed):
+        """Make this version live -> switch everyone to it (DataService re-checks the rollback permission)."""
         if not n:
             return no_update, no_update
         if number is None:

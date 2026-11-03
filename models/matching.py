@@ -31,6 +31,7 @@ def _rows_by_title(repo: AnalyticsRepository) -> dict[str, set[str]]:
 
 
 def suggest_tables(repo: AnalyticsRepository, title: str, row_names: Iterable[str], limit: int = 5) -> list[dict]:
+    """Published titles ranked by title similarity and shared row names (best `limit`, score >= 0.3)."""
     key = title_key(title or "")
     wanted = {r.lower() for r in row_names if r}
     rows = _rows_by_title(repo)

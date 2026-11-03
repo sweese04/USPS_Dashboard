@@ -26,6 +26,7 @@ REVIEW_KINDS = ["cell", "caption_without_table", "text_fallback", "no_values", "
 
 
 def layout(**_kwargs) -> html.Div:
+    """Counts by issue type, and the issues themselves filtered by type."""
     return html.Div(
         [
             page_header(NAME, "Problems the PDF extraction flagged, for checking against the source reports."),
@@ -58,12 +59,14 @@ def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """Callbacks for the summary and the issue list."""
     @app.callback(
         Output("quality-summary", "data"),
         Output("quality-summary", "columns"),
         *STATE_INPUTS,
     )
     def update_summary(filter_state, _refresh):
+        """Filters -> issue counts by type, with what each type means."""
         summary = repo.get_issue_summary(HdsFilters.from_state(filter_state))
         rows = [{**row, "meaning": KINDS.get(row["kind"], "")} for row in summary.to_dicts()]
         return rows, table_columns(summary) + [{"name": "Meaning", "id": "meaning"}]
@@ -75,5 +78,6 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         *STATE_INPUTS,
     )
     def update_issues(kinds, filter_state, _refresh):
+        """Types picked and filters -> the matching issues."""
         issues = repo.get_issues(HdsFilters.from_state(filter_state), tuple(kinds or ()))
         return issues.to_dicts(), table_columns(issues)

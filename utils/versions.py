@@ -40,6 +40,7 @@ Apply = Callable[[duckdb.DuckDBPyConnection, int], Optional[str]]  # (connection
 
 @dataclass(frozen=True)
 class Version:
+    """A saved version: its number and its database file."""
     number: int
     path: Path
 
@@ -49,6 +50,7 @@ class VersionError(RuntimeError):
 
 
 class DataVersions:
+    """The saved versions on disk, the pointer to the live one, and the log of publishes and rollbacks."""
     def __init__(self, base: str | Path, directory: str | Path, keep: int = 0):
         self.base = Path(base)
         self.dir = Path(directory)
@@ -59,12 +61,15 @@ class DataVersions:
     # --- reading -----------------------------------------------------------------
 
     def path_of(self, number: int) -> Path:
+        """The file of version `number` (0 is the base extraction file)."""
         return self.base if number == 0 else self.dir / f"v{number:04d}.duckdb"
 
     def numbers(self) -> list[int]:
+        """Saved version numbers, oldest first (the base file, version 0, isn't listed)."""
         return sorted(int(m.group(1)) for f in self.dir.iterdir() if (m := FILE_RE.match(f.name)))
 
     def current(self) -> Version:
+        """The live version, from the CURRENT pointer (version 0 before history starts)."""
         try:
             name = (self.dir / "CURRENT").read_text().strip()
         except FileNotFoundError:

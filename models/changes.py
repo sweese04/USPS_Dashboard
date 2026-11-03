@@ -18,6 +18,7 @@ problems for the author and reviewer to look at; `blocking` ones stop a submit.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Iterable, Optional
@@ -38,6 +39,7 @@ class ChangeConflict(RuntimeError):
 
 @dataclass(frozen=True)
 class Problem:
+    """Something the author or reviewer should look at; `blocking` ones stop a submit."""
     message: str
     blocking: bool = False
 
@@ -47,6 +49,7 @@ class Problem:
 
 def add_table(*, report_id: str, fiscal_year: int, table_number: str, title: str, cells: list[dict],
               units: str = "", notes: str = "", source: str = "manual", report_title: str = "") -> dict:
+    """An add_table operation (see the module docstring)."""
     return {
         "op": "add_table",
         "report": {"report_id": report_id.strip(), "fiscal_year": int(fiscal_year), "title": report_title or f"{report_id.strip()} (added data)"},
@@ -58,6 +61,7 @@ def add_table(*, report_id: str, fiscal_year: int, table_number: str, title: str
 
 def cell(row_idx: int, col_idx: int, row_label: str, column_label: str, raw: str, *,
          row_group: Optional[str] = None, column_group: Optional[str] = None, period_year: Optional[int] = None) -> dict:
+    """One cell of a new table, with its value parsed from the text as printed."""
     value, unit = parse_value(raw)
     return {
         "row_idx": row_idx, "col_idx": col_idx, "row_group": row_group or None, "row_label": row_label,
@@ -67,20 +71,24 @@ def cell(row_idx: int, col_idx: int, row_label: str, column_label: str, raw: str
 
 
 def set_cell(table_id: str, row_idx: int, col_idx: int, old_value: Optional[float], new_raw: str, label: str = "") -> dict:
+    """A set_cell operation: a corrected value, with the value the cell had when the correction was written."""
     value, _unit = parse_value(new_raw)
     return {"op": "set_cell", "table_id": table_id, "row_idx": row_idx, "col_idx": col_idx,
             "old_value": old_value, "new_value": value, "new_raw": (new_raw or "").strip(), "label": label}
 
 
 def put_indicator(indicator: ind.Indicator) -> dict:
+    """A put_indicator operation: publish (or replace) a Topics graph."""
     return {"op": "put_indicator", "indicator": indicator.to_dict()}
 
 
 def remove_indicator(indicator_id: str) -> dict:
+    """A remove_indicator operation: take a Topics graph off."""
     return {"op": "remove_indicator", "indicator_id": indicator_id}
 
 
 def table_id_of(op: dict) -> str:
+    """The table id an add_table operation will create ("<report>:<number>")."""
     return f"{op['report']['report_id']}:{op['table']['table_number']}"
 
 
@@ -88,11 +96,13 @@ def table_id_of(op: dict) -> str:
 
 
 def kind_of(ops: Iterable[dict]) -> str:
+    """"data", "graph" or "data + graph", for the request list."""
     kinds = {"graph" if op["op"].endswith("indicator") else "data" for op in ops}
     return kinds.pop() if len(kinds) == 1 else "data + graph"
 
 
 def describe(op: dict) -> str:
+    """One line describing an operation, for the request page and the version log."""
     if op["op"] == "add_table":
         t, cells = op["table"], op["cells"]
         rows = len({(c["row_group"], c["row_label"]) for c in cells})
@@ -116,13 +126,14 @@ def _num(value: Optional[float]) -> str:
 
 
 def check(repo: AnalyticsRepository, ops: list[dict]) -> list[Problem]:
+    """Problems with a request's operations, checked against the published data."""
     if not ops:
         return [Problem("There's nothing to submit.", blocking=True)]
     problems: list[Problem] = []
     existing_tables = set(repo.get_all_tables()["table_id"].to_list())
     published = {i.id for i in ind.catalog(repo)}
-    new_ids = [table_id_of(op) for op in ops if op["op"] == "add_table"]
-    for dup in {t for t in new_ids if new_ids.count(t) > 1}:
+    new_ids = Counter(table_id_of(op) for op in ops if op["op"] == "add_table")
+    for dup in (t for t, n in new_ids.items() if n > 1):
         problems.append(Problem(f"Two new tables are both {dup}; give one another table number.", blocking=True))
     for op in ops:
         if op["op"] == "add_table":
@@ -304,6 +315,7 @@ def seed_indicators(con: duckdb.DuckDBPyConnection, change_id: str) -> None:
 
 def record(con: duckdb.DuckDBPyConnection, *, change_id: str, version: int, request_id: Optional[int], title: str,
            message: str, author: str, reviewer: str, submitted_at: Optional[str], summary: str) -> None:
+    """Note a published change in hds_changes (one row per published request)."""
     con.execute(
         "INSERT INTO hds_changes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [change_id, version, request_id, title, message, author, reviewer, submitted_at, datetime.now(), summary],

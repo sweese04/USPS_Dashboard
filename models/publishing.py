@@ -31,6 +31,7 @@ class PublishError(RuntimeError):
 
 
 class DataService:
+    """The app's view of the data: the live version, the request store, publishing and rolling back."""
     def __init__(self, db: DuckDBManager, versions: DataVersions, requests: RequestStore, repo: AnalyticsRepository, audit=None):
         self.db, self.versions, self.requests, self.repo = db, versions, requests, repo
         self.audit = audit  # auth.audit.AuditLog, or None
@@ -39,9 +40,11 @@ class DataService:
 
     @property
     def version(self) -> int:
+        """The live version number (read from the version pointer, so it sees other processes' changes)."""
         return self.versions.current().number
 
     def sync(self, force: bool = False) -> None:
+        """Switch the database to the live version if another process changed it (checked at most every SYNC_EVERY s)."""
         now = time.monotonic()
         if not force and now - self._checked < SYNC_EVERY:
             return
@@ -51,11 +54,13 @@ class DataService:
             self.db.switch(current.path)
 
     def approve(self, request_id: int, reviewer: User, comment: str = "") -> Request:
+        """Approve and publish a request as a new data version. Raises RequestError or PublishError; the data is untouched on failure."""
         with self._lock:
             request = self.requests.reviewable(request_id, reviewer)
             change_id = f"r{request.id}"
 
             def write(con, number: int) -> str:
+                """Applied to the copy of the live data: the request's operations, then its record in hds_changes."""
                 summary = changes.apply(con, request.ops, change_id)
                 changes.record(
                     con, change_id=change_id, version=number, request_id=request.id, title=request.title, message=request.message,
@@ -77,9 +82,11 @@ class DataService:
             return self.requests.mark_published(request.id, reviewer, comment, version.number)
 
     def reject(self, request_id: int, reviewer: User, comment: str) -> Request:
+        """Reject a request with the reviewer's comment."""
         return self.requests.reject(request_id, reviewer, comment)
 
     def rollback(self, number: int, user: User) -> Version:
+        """Make an earlier saved version live (root only). Nothing is deleted."""
         before = self.version
         if not user.can("rollback"):
             self._log("roll back data", user, f"version {number}", outcome="denied")
@@ -112,6 +119,7 @@ def start_history(versions: DataVersions) -> Version:
     """Version 1: the extracted data plus the version-history tables and the built-in Topics graphs."""
 
     def first(con, number: int) -> str:
+        """Applied to the copy that becomes version 1: the built-in Topics graphs and the history's first record."""
         changes.seed_indicators(con, "v1")
         summary = f"Start of version history: the PDF extraction, plus {len(changes.ind.INDICATORS)} built-in Topics graphs"
         changes.record(con, change_id="v1", version=number, request_id=None, title="Start of version history", message="",

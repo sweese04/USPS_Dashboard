@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import sqlite3
 import threading
 from contextlib import closing
@@ -80,6 +81,7 @@ class Origin:
 
 @dataclass
 class Filters:
+    """What the Activity log page asks for; empty fields don't filter."""
     since: Optional[str] = None      # ISO timestamps, inclusive
     until: Optional[str] = None
     username: Optional[str] = None
@@ -101,6 +103,7 @@ def request_origin() -> Origin:
 
 
 def request_user():
+    """The signed-in user of the current web request, or None."""
     try:
         from flask import g, has_request_context
     except ImportError:  # pragma: no cover
@@ -112,6 +115,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _one_line(value: Any) -> str:
+    """`value` as text with control characters (newlines, tabs, ANSI escapes) shown as \\xNN, for the text log."""
+    return _CONTROL_CHARS.sub(lambda m: f"\\x{ord(m.group()):02x}", str(value))
+
+
 class AuditLog:
     """Thread- and process-safe: each write takes SQLite's write lock before reading the last hash."""
 
@@ -121,9 +132,12 @@ class AuditLog:
         self._key = key.encode() if isinstance(key, str) else key
         self._lock = threading.Lock()
         with closing(self._connect()) as con, con:
+            # Every page visit and control writes an entry; WAL keeps the admin page's reads from blocking them.
+            con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
+        # isolation_level=None: autocommit, so record() can take the write lock itself with BEGIN IMMEDIATE.
         con = sqlite3.connect(self.path, timeout=15, isolation_level=None)
         con.row_factory = sqlite3.Row
         return con
@@ -167,8 +181,11 @@ class AuditLog:
                 except BaseException:
                     con.execute("ROLLBACK")
                     raise
-            logger.info("%s %s %s/%s %s %s ip=%s", row["outcome"].upper(), row["username"], row["category"], row["action"], row["target"],
-                        row["detail"] if row["detail"] != "{}" else "", row["ip"])
+            # The text log is the out-of-band copy of this table, so a value holding a newline (a username typed at the
+            # login form, a file name) must not be able to forge extra lines in it: control characters are escaped.
+            logger.info("%s %s %s/%s %s %s ip=%s", row["outcome"].upper(), _one_line(row["username"]), row["category"],
+                        _one_line(row["action"]), _one_line(row["target"]), _one_line(row["detail"]) if row["detail"] != "{}" else "",
+                        _one_line(row["ip"]))
         except Exception:
             logging.getLogger(__name__).exception("Couldn't write the activity log")
 
@@ -186,6 +203,7 @@ class AuditLog:
     # --- reading ------------------------------------------------------------------
 
     def query(self, filters: Optional[Filters] = None) -> list[dict]:
+        """Entries matching `filters`, newest first. `text` is matched literally (LIKE wildcards escaped)."""
         f = filters or Filters()
         where, params = ["1 = 1"], []
         if f.since:
@@ -213,19 +231,25 @@ class AuditLog:
         return [dict(r) for r in rows]
 
     def usernames(self) -> list[str]:
+        """Every name that appears in the log, for the person filter."""
         with closing(self._connect()) as con:
             return [r[0] for r in con.execute("SELECT DISTINCT username FROM audit ORDER BY username COLLATE NOCASE")]
 
     def stats(self, since: str) -> dict:
+        """Headline counts for the Activity log's KPI tiles, for entries at or after `since` (ISO timestamp)."""
+        # One pass over the period (it was five separate scans; the page polls this every 30 s).
+        sign_in = "category = 'auth' AND action = 'sign in'"
         with closing(self._connect()) as con:
-            one = lambda sql: con.execute(sql, (since,)).fetchone()[0]  # noqa: E731
-            return {
-                "sign_ins": one("SELECT COUNT(*) FROM audit WHERE at >= ? AND category = 'auth' AND action = 'sign in' AND outcome = 'ok'"),
-                "failed_sign_ins": one("SELECT COUNT(*) FROM audit WHERE at >= ? AND category = 'auth' AND action = 'sign in' AND outcome != 'ok'"),
-                "denied": one("SELECT COUNT(*) FROM audit WHERE at >= ? AND outcome = 'denied'"),
-                "active_users": one("SELECT COUNT(DISTINCT user_id) FROM audit WHERE at >= ? AND user_id IS NOT NULL"),
-                "events": one("SELECT COUNT(*) FROM audit WHERE at >= ?"),
-            }
+            row = con.execute(
+                f"""SELECT COUNT(*) FILTER (WHERE {sign_in} AND outcome = 'ok'),
+                           COUNT(*) FILTER (WHERE {sign_in} AND outcome != 'ok'),
+                           COUNT(*) FILTER (WHERE outcome = 'denied'),
+                           COUNT(DISTINCT user_id),
+                           COUNT(*)
+                    FROM audit WHERE at >= ?""",
+                (since,),
+            ).fetchone()
+        return dict(zip(("sign_ins", "failed_sign_ins", "denied", "active_users", "events"), row))
 
     def verify(self) -> tuple[bool, int, Optional[int]]:
         """(intact, entries checked, id of the first entry that doesn't match)."""

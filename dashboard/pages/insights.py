@@ -50,6 +50,7 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
 
 
 def layout(**_kwargs) -> html.Div:
+    """Section A (forecast any rows) and Section B (rank a category's rows by projected change)."""
     return html.Div(
         [
             page_header(NAME, "Where each series is heading if its past trend continues."),
@@ -151,6 +152,7 @@ def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     # -- shared table lists ---------------------------------------------------
 
+    """Callbacks for both sections' pickers, forecasts and the tracker."""
     for hub_id in ("fi-table", "fi-cat-table", "fi-measure", "fi-rows", "fi-formula", "fi-cat-measure", "fi-cat-formula"):
         hub.register(app, hub_id)
 
@@ -165,6 +167,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State("fi-cat-table", "data"),
     )
     def table_options(filter_state, _refresh, pick, current, current_cat):
+        """Filters -> forecastable tables for both sections; a tracker click only moves Section A."""
         tables = repo.get_forecastable_tables(HdsFilters.from_state(filter_state), min_years=fc.MIN_POINTS)
         keys = tables["title_key"].to_list()
         if _only_triggered("fi-pick"):
@@ -194,6 +197,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State(FILTER_STORE, "data"),
     )
     def series_options(title_key, pick, filter_state):
+        """Section A table (or a tracker click) -> its columns, rows and start years."""
         if not title_key:
             return [], None, [], [], []
         filters = HdsFilters.from_state(filter_state)
@@ -224,6 +228,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         *STATE_INPUTS,
     )
     def update_forecast(title_key, measure, rows, start, formula, horizon, chart_type, filter_state, _refresh):
+        """Section A choices -> forecast chart, notes, values, back-test scores and the working."""
         if not (title_key and measure and rows):
             return empty_figure("Pick a table, a column and at least one row"), None, [], [], [], [], None
         filters = HdsFilters.from_state(filter_state)
@@ -244,7 +249,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                 part["data_year"].to_list(),
                 values,
                 formula=formula or fc.AUTO,
-                horizon=int(horizon or DEFAULT_HORIZON),
+                horizon=horizon or DEFAULT_HORIZON,  # fc.forecast validates and clamps it (it comes from the browser)
                 bounds=fc.classify_bounds(values, common_unit(part)),  # each row's own unit
                 start_year=start_year,
             )
@@ -268,6 +273,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State(FILTER_STORE, "data"),
     )
     def category_measures(title_key, filter_state):
+        """Section B table -> its columns."""
         if not title_key:
             return [], None
         options = repo.get_compare_options(title_key, HdsFilters.from_state(filter_state))
@@ -283,6 +289,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State("fi-cat-group", "value"),
     )
     def category_groups(title_key, measure, filter_state, current):
+        """Section B table and column -> row groups with two or more rows."""
         if not (title_key and measure):
             return [], None
         groups = repo.get_category_groups(title_key, measure, HdsFilters.from_state(filter_state))
@@ -301,13 +308,14 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         *STATE_INPUTS,
     )
     def update_tracker(title_key, measure, group, formula, horizon, filter_state, _refresh):
+        """Section B choices -> projected change per row: chart, tracker table and working."""
         if not (title_key and measure and group):
             return empty_figure("Pick a table, a column and a category"), [], [], None
         df = repo.get_group_series(title_key, measure, group, HdsFilters.from_state(filter_state))
         info = repo.get_title_info(title_key)
         unit = common_unit(df)
         results: dict[str, fc.ForecastResult] = {}
-        rows = _tracker_rows(df, formula or fc.AUTO, int(horizon or DEFAULT_HORIZON), unit, _first_forecast_year(repo), results=results)
+        rows = _tracker_rows(df, formula or fc.AUTO, horizon or DEFAULT_HORIZON, unit, _first_forecast_year(repo), results=results)
         for row in rows:
             row["_key"] = row["row"] if group == ALL_ROWS else f"{group} › {row['row']}"
             row["_title_key"], row["_measure"] = title_key, measure
@@ -336,6 +344,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         prevent_initial_call=True,
     )
     def open_in_forecast(active_cell, viewport, data):
+        """Tracker row clicked -> open that row in Section A."""
         rows = viewport or data or []
         if not active_cell or active_cell.get("row") is None or active_cell["row"] >= len(rows):
             return None

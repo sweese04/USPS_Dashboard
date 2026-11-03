@@ -19,6 +19,7 @@ INCOME_GROUPS = ("Under $35,000", "$35,000-$64,999", "$65,000-$99,999", "$100,00
 
 
 def seed_mock_database(conn: duckdb.DuckDBPyConnection, reports: int = 4, last_year: int = 2024) -> None:
+    """Fill `conn` with the synthetic reports (replacing any HDS tables already there)."""
     conn.execute("DROP VIEW IF EXISTS v_hds_values")
     for table in ("hds_values", "hds_tables", "hds_reports", "hds_issues", "hds_changes", "hds_value_history", "hds_indicators"):
         conn.execute(f"DROP TABLE IF EXISTS {table}")

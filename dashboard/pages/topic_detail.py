@@ -16,9 +16,9 @@ from dash import Dash, Input, Output, State, dcc, html
 
 from ai import providers, writer
 from dashboard import command_hub as hub
-from dashboard.auth import audit
 from dashboard import forecast_explain, report_pdf
 from dashboard import indicator_view as iv
+from dashboard.auth import audit, can
 from dashboard.components import callout, chart_type_picker, data_table, graph, page_header, panel
 from dashboard.state import FILTER_STORE, STATE_INPUTS, current_repo
 from models import indicators as ind
@@ -38,6 +38,7 @@ HORIZON = iv.HORIZON
 
 
 def layout(indicator_id: str = None, **_kwargs) -> html.Div:
+    """Line picker, forecast toggle, PDF export, the chart, AI write-up, numbers, sources and forecast working."""
     indicator = ind.find(current_repo(), indicator_id)
     back = dcc.Link("← All topics", href="/topics", className="topic-back")
     if indicator is None:
@@ -110,9 +111,11 @@ def layout(indicator_id: str = None, **_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """Callbacks for the chart and table, the AI write-up and its check, and the PDF export."""
     hub.register(app, "topic-lines")
 
     def view_for(indicator_id, lines, forecast_on, filter_state):
+        """The indicator computed for the page's current choices (None if the id no longer exists)."""
         indicator = ind.find(repo, indicator_id)
         if indicator is None:
             return None
@@ -132,6 +135,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State("topic-id", "data"),
     )
     def show_indicator(lines, forecast_on, chart_type, filter_state, _refresh, indicator_id):
+        """Lines, forecast, chart type or filters -> chart, notes, table, sources and working."""
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None:
             return iv.figure(iv.View(None, None, [])), None, [], [], None, None  # type: ignore[arg-type]
@@ -154,6 +158,9 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
 
     @app.callback(Output("topic-ai-status", "children"), Output("topic-ai-draft", "disabled"), Input("topic-id", "data"))
     def ai_status(_indicator_id):
+        """The model's status next to the Draft button; the button is off for accounts without the "ai" permission."""
+        if not can("ai"):
+            return html.Span([html.I(className="ai-dot off"), "AI write-ups need an Analyst, Reviewer, Administrator or Root account."]), True
         return status_line()
 
     @app.callback(
@@ -167,6 +174,12 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         prevent_initial_call=True,
     )
     def draft(_n, lines, forecast_on, filter_state, indicator_id):
+        """Draft a write-up with the configured model (Draft with AI button)."""
+        # This page is open to viewers (PERMISSION = "explore"), but AI write-ups are an "ai" permission (they tie up
+        # the model for minutes; see auth/users.py). A disabled button isn't enough: the callback can be called directly.
+        if not can("ai"):
+            audit("draft AI write-up", category="security", target=indicator_id or "", outcome="denied", detail={"needs": "ai"})
+            return "", callout("AI write-ups need an Analyst, Reviewer, Administrator or Root account.", tone="warn")
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None or not view.chosen:
             return "", callout("Pick at least one line with data first.", tone="warn")
@@ -187,6 +200,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State("topic-id", "data"),
     )
     def check_text(text, lines, forecast_on, filter_state, indicator_id):
+        """Write-up edited -> which of its numbers match the data."""
         if not (text or "").strip():
             return None
         view = view_for(indicator_id, lines, forecast_on, filter_state)
@@ -207,6 +221,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         prevent_initial_call=True,
     )
     def export(_n, lines, forecast_on, chart_type, text, filter_state, indicator_id):
+        """Export -> the page as a one-section PDF, with the write-up if there is one."""
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None:
             return None, "Unknown topic."
@@ -232,6 +247,7 @@ def status_line():
 
 
 def check_display(check: writer.Check):
+    """The number check's result as a line under the write-up, with unmatched numbers highlighted."""
     if not check.verified and not check.unverified:
         return html.Span("No numbers to check.", className="ai-ok")
     if check.ok:
@@ -246,4 +262,5 @@ def check_display(check: writer.Check):
 
 
 def page_count(pdf: bytes) -> int:
+    """Pages in a PDF, counted from its page objects (good enough for a status line)."""
     return len(re.findall(rb"/Type\s*/Page[^s]", pdf))

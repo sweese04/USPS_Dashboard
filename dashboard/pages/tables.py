@@ -20,6 +20,7 @@ HUB = "tables-table"
 
 
 def layout(**_kwargs) -> html.Div:
+    """The report/table picker, then the table's facts, background and cells."""
     return html.Div(
         [
             page_header(NAME, "Pick a report and one of its tables to see the extracted values."),
@@ -42,6 +43,7 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """Callbacks for the lazy report/table catalog and showing a table."""
     hub.register(app, HUB)
 
     @app.callback(
@@ -71,6 +73,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         Input(REFRESH_STORE, "data"),
     )
     def show_table(table_id, _refresh):
+        """Table picked -> its facts, the About this table guide and its cells as printed."""
         table = repo.get_table(table_id) if table_id else None
         if table is None:
             return callout("No table selected. Load reports with `python -m etl.load_hds`."), [], []
@@ -124,7 +127,10 @@ def _meta(table: dict) -> html.Section:
 
 def _guide(table: dict, context: dict) -> html.Section:
     """'About this table': what the table is, why USPS tracks it, how to read it, and its history."""
-    year = int(re.search(r"\d{4}", table["report_id"]).group())
+    # Extracted editions are named FY<year>, but tables added through Add data can belong to any edition
+    # name ("Q1-update"), so fall back to the edition's recorded fiscal year rather than assume digits.
+    found = re.search(r"\d{4}", table["report_id"])
+    year = int(found.group()) if found else context.get("fiscal_year") or 0
     guide = table_guide.describe(year, table["table_number"], table["title"], table["units"], table["subtitle"], context["row_groups"])
     body = [
         html.Div(guide.section, className="guide-section"),

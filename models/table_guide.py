@@ -17,6 +17,7 @@ from typing import Iterable, Optional
 
 @dataclass(frozen=True)
 class Topic:
+    """A report section: its label, what it covers and why USPS tracks it."""
     label: str
     about: str
     why: str
@@ -24,6 +25,7 @@ class Topic:
 
 @dataclass(frozen=True)
 class TableGuide:
+    """Everything the "About this table" panel shows."""
     section: str                                   # "Chapter 4 · Transactions"
     about: str                                     # what this part of the report covers
     why: str                                       # why USPS tracks it
@@ -237,6 +239,7 @@ def describe(
     subtitle: Optional[str] = None,
     row_groups: Iterable[str] = (),
 ) -> TableGuide:
+    """The guide for one table, from its number, the report year, title, units and row groups."""
     title = title or ""
     section, topic = _section(fiscal_year, table_number, title)
     labels = " ".join(g for g in row_groups if g)

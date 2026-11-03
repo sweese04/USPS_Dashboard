@@ -23,14 +23,17 @@ SECTIONS = ("Explore", "AI", "Analyst workspace", "Data changes", "Administratio
 
 
 def section(page) -> str:
+    """The sidebar group the page sits in."""
     return getattr(page, "SECTION", "Analyst workspace")
 
 
 def required_permission(page) -> str:
+    """What an account needs to open the page and run its callbacks."""
     return getattr(page, "PERMISSION", "workspace")
 
 
 def in_nav(page) -> bool:
+    """Whether the page has a sidebar link (some are reached from elsewhere, e.g. My account, topic pages)."""
     return getattr(page, "NAV", True)
 
 

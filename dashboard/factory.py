@@ -1,3 +1,15 @@
+"""The app factory: builds the data layer, the stores and the Dash app, and wires them together.
+
+Start-up order matters and is spelled out in `create_app`:
+1. data: the version store and a read-only DuckDB connection on the live version;
+2. stores: users (SQLite), activity log (SQLite), change requests (SQLite);
+3. HTTP hardening first, then sign-in, so refused requests never reach Dash;
+4. pages, each with its layout and callbacks gated by the page's PERMISSION;
+5. a cache warm-up so the first visitor doesn't wait.
+
+Server-side state lives on objects made here and kept in `app.server.extensions`
+(see dashboard/state.py), never in module globals.
+"""
 from __future__ import annotations
 
 import atexit
@@ -34,6 +46,7 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 
 @dataclass(frozen=True)
 class DataPaths:
+    """Where the data files live: real data/ paths, or a throwaway temp folder in mock mode."""
     base: Path        # version 0: the extracted data (a seeded throwaway file in mock mode)
     versions: Path    # published versions
     workspace: Path   # change requests
@@ -41,6 +54,7 @@ class DataPaths:
 
 
 def data_paths(cfg: Settings) -> DataPaths:
+    """The data file locations for `cfg` (the *_DIR / *_PATH settings override the defaults)."""
     if cfg.use_mock_db:
         home = Path(tempfile.mkdtemp(prefix="cx-mock-"))
         base = home / "mock.duckdb"
@@ -74,6 +88,7 @@ def create_data(cfg: Settings) -> tuple[DuckDBManager, DataVersions, DataPaths]:
 
 
 def create_db(cfg: Settings) -> DuckDBManager:
+    """Just the database manager (for scripts and tests that don't need the version store)."""
     return create_data(cfg)[0]
 
 
@@ -98,6 +113,7 @@ def warm_cache(repo: AnalyticsRepository) -> None:
 
 
 def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None) -> Dash:
+    """Build the whole app. `users` lets tests pass their own UserStore; everything else comes from `cfg`."""
     cfg = cfg or default_settings
     db, versions, paths = create_data(cfg)
     atexit.register(db.close)
@@ -141,7 +157,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
 
     @app.server.get("/healthz")
     def healthz():
-        # Public, for uptime checks: details (file paths, table names) only for administrators.
+        """Uptime check. Public, but only administrators see details (file paths, table names, cache stats)."""
         health = db.health()
         return health if auth.can("audit") else {"ok": health["ok"]}
 

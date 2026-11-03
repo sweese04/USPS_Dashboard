@@ -245,6 +245,7 @@ def peak_at(values: Sequence[float]) -> int:
 
 
 def empty(message: str) -> str:
+    """The chart's empty state: an SVG with just `message`."""
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VIEW_W} {VIEW_H}" font-family="{FONT}">'
         f'<text x="{VIEW_W / 2}" y="{VIEW_H / 2}" text-anchor="middle" font-size="16" fill="{INK_3}">{message}</text></svg>'

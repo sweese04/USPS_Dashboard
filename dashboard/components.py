@@ -30,11 +30,13 @@ def brand_logo_src() -> tuple[str, str]:
 
 
 def brand_logo(class_name: str = "brand-logo") -> html.Img:
+    """The logo as an <img> (see `brand_logo_src` for which file)."""
     src, alt = brand_logo_src()
     return html.Img(src=src, className=class_name, alt=alt)
 
 
 def page_header(title: str, subtitle: str, eyebrow: str = "Household Diary Study") -> html.Div:
+    """Eyebrow, title and one-line subtitle at the top of a page."""
     return html.Div(
         [
             html.Div(eyebrow, className="page-eyebrow"),
@@ -183,6 +185,7 @@ PLAIN_INTEGER_COLUMNS = {"data_year", "fiscal_year", "first_year", "last_year", 
 
 
 def table_columns(df, labels: Optional[dict[str, str]] = None, hidden: tuple[str, ...] = ()) -> list[dict]:
+    """DataTable column specs for a Polars frame: friendly headers (COLUMN_LABELS), numeric formatting, `hidden` left out."""
     from dash.dash_table.Format import Format, Group
 
     names = {**COLUMN_LABELS, **(labels or {})}
@@ -199,4 +202,5 @@ def table_columns(df, labels: Optional[dict[str, str]] = None, hidden: tuple[str
 
 
 def callout(text: str, tone: str = "info") -> html.Div:
+    """A tinted message box; `tone` is info, good or warn (styles.css .callout-*)."""
     return html.Div(text, className=f"callout callout-{tone}")

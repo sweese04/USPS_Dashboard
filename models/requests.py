@@ -54,6 +54,7 @@ class RequestError(ValueError):
 
 @dataclass(frozen=True)
 class Request:
+    """A change request as stored, with its operations and saved check results decoded from JSON."""
     id: int
     kind: str
     title: str
@@ -74,6 +75,7 @@ class Request:
 
     @property
     def status_label(self) -> str:
+        """The status as shown to people ("Waiting for review")."""
         return STATUS_LABELS.get(self.status, self.status)
 
 
@@ -93,11 +95,13 @@ def _now() -> str:
 
 
 class RequestStore:
+    """The SQLite store of change requests. Every method checks the user may do what it asks, and logs it."""
     def __init__(self, path: str | Path, audit=None):
         self.path = Path(path)
         self.audit = audit  # auth.audit.AuditLog, or None: every change of state is logged
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con, con:
+            con.execute("PRAGMA journal_mode=WAL")  # readers (the Requests page) don't wait on a draft being saved
             con.execute(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
@@ -112,6 +116,7 @@ class RequestStore:
     # --- reading -----------------------------------------------------------------
 
     def get(self, request_id: Optional[int]) -> Optional[Request]:
+        """The request with this id, or None."""
         if not request_id:
             return None
         with closing(self._connect()) as con:
@@ -119,6 +124,7 @@ class RequestStore:
         return _request(row) if row else None
 
     def list(self, *, status: Optional[str] = None, author_id: Optional[int] = None) -> list[Request]:
+        """Requests, most recently updated first, optionally by status and/or author."""
         where, params = [], []
         if status:
             where.append("status = ?")
@@ -133,6 +139,7 @@ class RequestStore:
     # --- writing -----------------------------------------------------------------
 
     def create(self, author: User, *, kind: str, title: str, message: str, ops: list, problems: list, submit: bool) -> Request:
+        """Save a new request as a draft, or submit it straight away (refused with blocking problems)."""
         if not author.can("contribute"):
             self._log("save draft", author, "new", outcome="denied", detail={"kind": kind})
             raise RequestError("Your account can't propose changes.")
@@ -151,6 +158,7 @@ class RequestStore:
         return self.get(new_id)
 
     def submit(self, request_id: int, user: User) -> Request:
+        """Author: send a draft for review."""
         request = self._own(request_id, user, "draft")
         if any(p.get("blocking") for p in request.problems):
             raise RequestError("This draft has blocking problems; fix them in a new request.")
@@ -160,12 +168,14 @@ class RequestStore:
         return self.get(request.id)
 
     def withdraw(self, request_id: int, user: User) -> Request:
+        """Author: pull a submitted request back to draft."""
         request = self._own(request_id, user, "submitted")
         self._write("UPDATE requests SET status = 'draft', updated_at = ? WHERE id = ?", _now(), request.id)
         self._log("withdraw request", user, request.id, detail={"title": request.title})
         return self.get(request.id)
 
     def delete(self, request_id: int, user: User) -> None:
+        """Author: delete a draft or rejected request."""
         request = self.get(request_id)
         if request is None:
             raise RequestError("That request no longer exists.")
@@ -178,6 +188,7 @@ class RequestStore:
         self._log("delete request", user, request.id, detail={"title": request.title})
 
     def reject(self, request_id: int, reviewer: User, comment: str) -> Request:
+        """Reviewer: reject with a comment (required, so the author knows what to fix)."""
         request = self._reviewable(request_id, reviewer)
         if not (comment or "").strip():
             raise RequestError("Say why it's rejected, so the author knows what to fix.")
@@ -190,6 +201,7 @@ class RequestStore:
         return self.get(request.id)
 
     def mark_published(self, request_id: int, reviewer: User, comment: str, version: int) -> Request:
+        """Record that a request was approved and published as `version` (called by DataService.approve)."""
         now = _now()
         self._write(
             "UPDATE requests SET status = 'published', reviewer_id = ?, reviewer = ?, reviewed_at = ?, review_comment = ?, version = ?, updated_at = ? WHERE id = ?",
@@ -201,6 +213,7 @@ class RequestStore:
         return published
 
     def reviewable(self, request_id: int, reviewer: User) -> Request:
+        """The request, if `reviewer` may approve or reject it now; else RequestError."""
         return self._reviewable(request_id, reviewer)
 
     def _reviewable(self, request_id: int, reviewer: User) -> Request:
@@ -223,7 +236,6 @@ class RequestStore:
         if request.status != status:
             raise RequestError(f"This request is {request.status_label.lower()}.")
         return request
-
 
     def _log(self, action: str, user: User, request_id, outcome: str = "ok", detail: dict | None = None) -> None:
         if self.audit is not None:

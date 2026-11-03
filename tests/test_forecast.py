@@ -112,6 +112,14 @@ class FormulaTest(unittest.TestCase):
         self.assertEqual(result.history_years, [2018, 2020, 2021])
         self.assertFalse(result.ok)
 
+    def test_browser_supplied_horizon_and_formula_are_checked(self):
+        # Both arrive from Dash callbacks: a huge horizon must not size an array, an unknown formula must not crash.
+        years, values = list(range(2010, 2020)), [float(v) for v in range(10)]
+        self.assertEqual(len(fc.forecast(years, values, horizon=10**12).years), fc.MAX_HORIZON)
+        self.assertEqual(len(fc.forecast(years, values, horizon=-3).years), 1)
+        self.assertEqual(len(fc.forecast(years, values, horizon="lots").years), 5)
+        self.assertTrue(fc.forecast(years, values, formula="__nope__").auto)
+
 
 if __name__ == "__main__":
     unittest.main()

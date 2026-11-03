@@ -41,4 +41,5 @@ def current_repo():
 
 
 def uploads_dir() -> Path:
+    """Where uploaded spreadsheets are kept (a copy of each, so a request's source can be checked later)."""
     return current_app.extensions["cx_uploads"]

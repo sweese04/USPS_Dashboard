@@ -26,6 +26,8 @@ MIN_FIT_POINTS = 3      # smallest training set used while back-testing
 MAX_HOLDOUT = 3         # known years hidden from each formula when scoring it
 BAND_Z = 1.2816         # 80% likely range (normal quantile)
 RECENT_WINDOW = 3       # points averaged by "recent average"
+MAX_HORIZON = 20        # years ahead; the pages offer 1-10. The horizon arrives from the browser, so it's capped
+                        # here: an unchecked value would size the np.arange below and could exhaust server memory.
 
 # Bounds of a series, from its unit and values.
 PERCENT, NON_NEGATIVE, UNBOUNDED = "percent", "non_negative", "unbounded"
@@ -62,6 +64,7 @@ def num(value: float) -> str:
 
 @dataclass(frozen=True)
 class Formula:
+    """A forecasting formula: its key, label, a one-line description, and its fitting function."""
     key: str
     label: str
     description: str
@@ -81,6 +84,7 @@ class Score:
 
 @dataclass
 class ForecastResult:
+    """A forecast and everything needed to show and explain it. `ok` is False when there's no forecast (see `note`)."""
     key: str                       # formula actually used
     label: str
     history_years: list[int]
@@ -100,6 +104,7 @@ class ForecastResult:
 
     @property
     def ok(self) -> bool:
+        """Whether there are forecast years (False: history only, `note` says why)."""
         return bool(self.years)
 
 
@@ -159,6 +164,7 @@ def _damped(x: np.ndarray, y: np.ndarray) -> Optional[Predictor]:
     last = grid_x[-1]
 
     def predict(t: np.ndarray) -> np.ndarray:
+        """Damped-trend values for years `t` (flat before the last fitted year)."""
         steps = np.maximum(np.asarray(t, dtype=float) - last, 0)
         # sum of phi^1..phi^h, continuous in h
         damped_steps = phi * (1 - phi ** steps) / (1 - phi)
@@ -257,7 +263,16 @@ def forecast(
     The forecast starts the year after the series' last known year, or at
     `start_year` if that is later: a row whose data stops in 2023 is still
     projected from 2026 when the dataset already reports 2025.
+
+    `formula` and `horizon` may come straight from a browser callback: an unknown
+    formula falls back to auto, and the horizon is clamped to 1..MAX_HORIZON.
     """
+    if formula != AUTO and formula not in FORMULAS:
+        formula = AUTO
+    try:
+        horizon = min(max(int(horizon), 1), MAX_HORIZON)
+    except (TypeError, ValueError):
+        horizon = 5
     x, y = _clean(years, values)
     label = AUTO_LABEL if formula == AUTO else FORMULAS[formula].label
     result = ForecastResult(formula, label, [int(v) for v in x], [float(v) for v in y])
@@ -302,6 +317,7 @@ class Trend:
 
 
 def summarize_trend(years: Sequence[int], values: Sequence[float], *, bounds: str = UNBOUNDED) -> Trend:
+    """First and last points of a series and its average yearly change (compound %, or points for shares)."""
     x, y = _clean(years, values)
     span = float(x[-1] - x[0]) if len(x) > 1 else 0.0
     if span == 0:

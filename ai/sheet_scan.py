@@ -62,6 +62,7 @@ SCHEMA = {
 
 
 def prompt(rows: list[list[str]], name: str) -> str:
+    """The user message for one sheet: its first rows as CSV, and what to return for each table."""
     buf = io.StringIO()
     writer = csv.writer(buf)
     for row in rows[:MAX_ROWS]:
@@ -78,8 +79,9 @@ def prompt(rows: list[list[str]], name: str) -> str:
 
 def scan(provider: Provider, rows: list[list[str]], name: str = "Sheet") -> list[dict]:
     """Tables found on the sheet, as Grid fields plus `ungrounded` (values not on the sheet)."""
-    if not provider.status().ready:
-        raise AIError(provider.status().message)
+    status = provider.status()  # one check: for Ollama each call is an HTTP request
+    if not status.ready:
+        raise AIError(status.message)
     data = provider.complete_json(SYSTEM, prompt(rows, name), SCHEMA)
     on_sheet = {_norm(c) for row in rows for c in row if c}
     tables = []

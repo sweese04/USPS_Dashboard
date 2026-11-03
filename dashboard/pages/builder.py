@@ -42,6 +42,7 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
 
 
 def layout(**_kwargs) -> html.Div:
+    """Start-from picker, the graph's details, add-a-line and combine panels, the lines table, preview and commit."""
     repo = current_repo()
     graphs = [{"label": "A new graph", "value": NEW}] + [{"label": f"{i.topic} · {i.title}", "value": i.id} for i in ind.catalog(repo)]
     titles = [{"label": f"{t['title']} ({t['table_number']}, {t['reports']} editions)", "value": t["title_key"]}
@@ -118,6 +119,7 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo) -> None:
+    """Callbacks for editing the lines, the table pickers, the preview and saving the request."""
     @app.callback(
         Output("gb-lines", "data"),
         Output("gb-id", "data"),
@@ -146,6 +148,7 @@ def register_callbacks(app: Dash, repo) -> None:
         State("gb-comb-hide", "value"),
     )
     def edit_lines(load, _add, _comb, table_rows, lines, key, also, measure, row, name, comb_name, comb_op, comb_of, comb_hide):
+        """Load a graph, add a line, add a combined line, or delete rows in the table -> the graph's lines."""
         trigger = ctx.triggered_id
         lines = list(lines or [])
         keep = [no_update] * 8
@@ -191,6 +194,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("gb-table", "value"),
     )
     def also_titles(key):
+        """Table picked -> other titles of the same table to stitch in (pre-selected)."""
         if not key:
             return [], []
         catalog = {t["title_key"]: t for t in repo.get_title_catalog().iter_rows(named=True)}
@@ -206,6 +210,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("gb-also", "value"),
     )
     def rows_and_measures(key, also):
+        """Table (and its other titles) -> the measures and rows to pick from."""
         if not key:
             return [], None, [], None
         opts = [repo.get_compare_options(k) for k in [key, *(also or [])]]
@@ -215,6 +220,7 @@ def register_callbacks(app: Dash, repo) -> None:
 
     @app.callback(Output("gb-line-name", "value"), Input("gb-row", "value"))
     def default_name(row):
+        """Row picked -> a default line name."""
         return row.split(" › ")[-1] if row else ""
 
     @app.callback(
@@ -225,6 +231,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("gb-lines", "data"),
     )
     def show_lines(lines):
+        """Lines -> the lines table and the choices for combining."""
         titles = {t["title_key"]: t["title"] for t in repo.get_title_catalog().iter_rows(named=True)}
         rows = []
         for line in lines or []:
@@ -254,6 +261,7 @@ def register_callbacks(app: Dash, repo) -> None:
         State("gb-note", "value"),
     )
     def preview(lines, title, topic, unit, percent, filter_state, graph_id, question, display, note):
+        """Any change -> the graph drawn as the Topics page will draw it, and its checks."""
         indicator = _indicator(lines, graph_id, title, topic, question, unit, percent, display, note)
         if indicator is None:
             return iv.figure(iv.View(None, None, [])), [], [], callout("Add a line to see a preview.", tone="info")
@@ -281,6 +289,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def commit(save_n, submit_n, remove_n, req_title, message, lines, graph_id, title, topic, question, unit, percent, display, note):
+        """Save draft / Submit / Request removal -> store the request."""
         if not (save_n or submit_n or remove_n):
             return no_update
         if ctx.triggered_id == "gb-remove":

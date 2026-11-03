@@ -48,6 +48,10 @@ def main() -> None:
         store.create(username, password, role, name)
         lines.append(f"{ROLE_LABELS[role]:<14} username: {username:<10} password: {password}")
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        OUT.chmod(0o600)  # plaintext passwords: owner-only where the OS supports it (no effect on Windows ACLs)
+    except OSError:
+        pass
     print(f"Wrote {OUT}")
 
 

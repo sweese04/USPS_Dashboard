@@ -44,6 +44,7 @@ OPS = {
 
 @dataclass(frozen=True)
 class Line:
+    """One line of a graph: where it's read from (rows, measures, tables), or how it combines other lines."""
     name: str
     rows: tuple[str, ...] = ()
     measures: tuple[str, ...] = (VALUE_MEASURE,)
@@ -56,6 +57,7 @@ class Line:
 
 @dataclass(frozen=True)
 class Indicator:
+    """A Topics graph: what it answers, where its numbers come from, and how it's shown. Stored as JSON (to_dict)."""
     id: str
     topic: str
     title: str
@@ -71,13 +73,16 @@ class Indicator:
 
     @property
     def shown_lines(self) -> tuple[Line, ...]:
+        """Lines that are drawn (hidden ones only feed combined lines)."""
         return tuple(line for line in self.lines if not line.hidden)
 
     def to_dict(self) -> dict[str, Any]:
+        """The definition as plain JSON-able data (what hds_indicators stores)."""
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Indicator":
+        """A definition back from JSON. Raises TypeError for unknown fields."""
         lines = tuple(Line(**{k: tuple(v) if isinstance(v, list) else v for k, v in line.items()}) for line in data.get("lines", ()))
         fields = {k: tuple(v) if isinstance(v, list) else v for k, v in data.items() if k != "lines"}
         return cls(**fields, lines=lines)
@@ -326,6 +331,7 @@ def catalog(repo: AnalyticsRepository) -> tuple[Indicator, ...]:
 
 
 def find(repo: AnalyticsRepository, indicator_id: Optional[str]) -> Optional[Indicator]:
+    """A published graph by id, or None."""
     return next((i for i in catalog(repo) if i.id == indicator_id), None)
 
 

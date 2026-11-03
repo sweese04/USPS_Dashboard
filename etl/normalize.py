@@ -41,6 +41,7 @@ def parse_value(text: Optional[str]) -> tuple[Optional[float], Optional[str]]:
 
 
 def is_number(text: Optional[str]) -> bool:
+    """Whether the text parses as a value."""
     return parse_value(text)[0] is not None
 
 

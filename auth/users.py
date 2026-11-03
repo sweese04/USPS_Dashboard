@@ -115,6 +115,7 @@ class UserError(ValueError):
 
 @dataclass(frozen=True)
 class User:
+    """An account as stored (never with its password hash). `can()` is how code asks about permissions."""
     id: int
     username: str
     display_name: str
@@ -126,17 +127,21 @@ class User:
 
     @property
     def name(self) -> str:
+        """Display name, or the username when there's none."""
         return self.display_name or self.username
 
     @property
     def role_label(self) -> str:
+        """The role as shown to people ("Administrator")."""
         return ROLE_LABELS.get(self.role, self.role)
 
     def can(self, permission: str) -> bool:
+        """Whether this account may do `permission` (disabled accounts may do nothing)."""
         return self.active and role_can(self.role, permission)
 
 
 def role_can(role: str, permission: str) -> bool:
+    """Whether `role` grants `permission` (see PERMISSIONS)."""
     return role in PERMISSIONS.get(permission, ())
 
 
@@ -150,6 +155,7 @@ def assignable_roles(manager: Optional[User]) -> tuple[str, ...]:
 
 
 def check_password_rules(password: Optional[str], username: str = "") -> None:
+    """Raise UserError unless `password` is long enough, not common or repetitive, and doesn't contain the username."""
     if not password or len(password) < MIN_PASSWORD:
         raise UserError(f"Passwords need at least {MIN_PASSWORD} characters.")
     if len(password) > 256:
@@ -163,6 +169,7 @@ def check_password_rules(password: Optional[str], username: str = "") -> None:
 
 @dataclass(frozen=True)
 class Session:
+    """A sign-in as stored: who, when, from where. `ref` is the short form shown in the activity log."""
     id: str          # SHA-256 of the cookie token
     user_id: int
     username: str
@@ -190,6 +197,9 @@ class UserStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con, con:
+            # WAL lets the per-request session reads run alongside writes (sign-ins, last_seen
+            # touches) instead of queueing behind them. The setting is stored in the file.
+            con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
@@ -209,16 +219,20 @@ class UserStore:
     # --- reads ---------------------------------------------------------------
 
     def count(self) -> int:
+        """How many accounts exist (0 means first run: /login sends people to /setup)."""
         with closing(self._connect()) as con:
             return con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
     def get(self, user_id: int) -> Optional[User]:
+        """The account with this id, or None."""
         return self._one("SELECT * FROM users WHERE id = ?", user_id)
 
     def find(self, username: str) -> Optional[User]:
+        """The account with this username (case-insensitive), or None."""
         return self._one("SELECT * FROM users WHERE username = ?", (username or "").strip())
 
     def all(self) -> list[User]:
+        """Every account, by username."""
         with closing(self._connect()) as con:
             rows = con.execute("SELECT * FROM users ORDER BY username COLLATE NOCASE").fetchall()
         return [_user(r) for r in rows]
@@ -244,6 +258,7 @@ class UserStore:
     # --- writes --------------------------------------------------------------
 
     def create(self, username: str, password: str, role: str = "viewer", display_name: str = "") -> User:
+        """A new account. Raises UserError for a bad username, role or password, or a taken name."""
         username = (username or "").strip()
         if not USERNAME_RE.match(username):
             raise UserError("Usernames are 3-32 letters, digits, dots, dashes or underscores.")
@@ -252,13 +267,14 @@ class UserStore:
         try:
             self._write(
                 "INSERT INTO users (username, display_name, role, password_hash, session_key, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                username, (display_name or "").strip(), role, generate_password_hash(password), secrets.token_hex(16), _now(),
+                username, _clean_display_name(display_name), role, generate_password_hash(password), secrets.token_hex(16), _now(),
             )
         except sqlite3.IntegrityError:
             raise UserError(f"The username “{username}” is taken.") from None
         return self.find(username)
 
     def set_password(self, user_id: int, password: str) -> User:
+        """Set a new password; rotates the session key and ends every session of the account."""
         check_password_rules(password, self._require(user_id).username)
         self._write(
             "UPDATE users SET password_hash = ?, session_key = ? WHERE id = ?",
@@ -268,6 +284,7 @@ class UserStore:
         return self._require(user_id)
 
     def update(self, user_id: int, *, role: Optional[str] = None, active: Optional[bool] = None, display_name: Optional[str] = None) -> User:
+        """Change role, status or display name. Refuses to demote or disable the last active root."""
         user = self._require(user_id)
         if role is not None:
             _check_role(role)
@@ -278,7 +295,7 @@ class UserStore:
             "UPDATE users SET role = ?, active = ?, display_name = ?, session_key = ? WHERE id = ?",
             role or user.role,
             int(user.active if active is None else active),
-            user.display_name if display_name is None else display_name.strip(),
+            user.display_name if display_name is None else _clean_display_name(display_name),
             secrets.token_hex(16) if active is False else user.session_key,
             user_id,
         )
@@ -289,6 +306,7 @@ class UserStore:
         return self._require(user_id)
 
     def delete(self, user_id: int) -> None:
+        """Delete the account and end its sessions. Refuses the last active root."""
         user = self._require(user_id)
         if user.role == "root" and user.active and self._active_roots() <= 1:
             raise UserError("This is the last active root account; make another one first.")
@@ -328,12 +346,15 @@ class UserStore:
 
     def end_session(self, session_id: str, reason: str) -> int:
         """End one session, by its id or a prefix of at least 12 characters (the reference in the activity log)."""
-        if not session_id or len(session_id) < 12:
+        # Ids are SHA-256 hex digests. Insisting on hex keeps LIKE-style wildcards ('%', '_') out, and an
+        # exact prefix comparison (rather than LIKE) means a crafted reference can never match many sessions.
+        if not session_id or len(session_id) < 12 or not _HEX_RE.fullmatch(session_id):
             return 0
-        return self._write("UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id LIKE ? AND ended_at IS NULL",
-                                 _now(), reason, session_id + "%")
+        return self._write("UPDATE sessions SET ended_at = ?, end_reason = ? WHERE substr(id, 1, ?) = ? AND ended_at IS NULL",
+                           _now(), reason, len(session_id), session_id)
 
     def end_sessions(self, user_id: int, reason: str) -> int:
+        """End every open session of one account; returns how many."""
         return self._write("UPDATE sessions SET ended_at = ?, end_reason = ? WHERE user_id = ? AND ended_at IS NULL", _now(), reason, user_id)
 
     def sessions(self) -> list[Session]:
@@ -367,11 +388,20 @@ class UserStore:
             return con.execute("SELECT COUNT(*) FROM users WHERE role = 'root' AND active = 1").fetchone()[0]
 
 
+# Hashed once at import: authenticate() checks unknown usernames against it so a miss costs as much as a hit.
 _DUMMY_HASH = generate_password_hash("not-a-real-password")
+_HEX_RE = re.compile(r"[0-9a-f]+")
+MAX_DISPLAY_NAME = 64
 
 
 def _digest(token: str) -> str:
+    """SHA-256 of a cookie token: what the sessions table stores, so a leaked database can't sign anyone in."""
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _clean_display_name(name: Optional[str]) -> str:
+    """Trimmed and capped: display names come from admin forms and show up in page headers and the log."""
+    return (name or "").strip()[:MAX_DISPLAY_NAME]
 
 
 def _session_row(row: sqlite3.Row) -> Session:
@@ -402,6 +432,7 @@ def _ask_password() -> str:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    """The `python -m auth.users` command line (see the module docstring). Changes are written to the activity log."""
     from dashboard.config import settings
 
     parser = argparse.ArgumentParser(prog="python -m auth.users", description="Manage dashboard accounts.")

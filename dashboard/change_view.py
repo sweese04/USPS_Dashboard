@@ -76,6 +76,7 @@ def save(repo: AnalyticsRepository, ops: list[dict], title: str, message: str, s
 
 
 def op_view(repo: AnalyticsRepository, op: dict) -> html.Div:
+    """One operation of a request, described, with a preview (the new table's cells, or the graph drawn on current data)."""
     body = [html.Div([html.Span(changes.OP_LABELS.get(op["op"], op["op"]), className="op-tag"), changes.describe(op)], className="op-line")]
     if op["op"] == "add_table":
         body.append(_table_preview(op))
@@ -107,6 +108,7 @@ def _table_preview(op: dict) -> html.Div:
 
 
 def request_summary(request: Request) -> list:
+    """Title, status, author, reviewer and messages of a request, for the Requests page."""
     facts = [
         ("Status", request.status_label + (f" as data version {request.version}" if request.version else "")),
         ("Author", request.author),

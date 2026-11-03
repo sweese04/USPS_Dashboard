@@ -15,6 +15,7 @@ from models.repository import AnalyticsRepository
 
 
 def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
+    """The page frame every page sits in: sidebar (nav + filters), top bar, version banner and the page container."""
     options = repo.get_filter_options()
     version = data_service().version
     return html.Div(
@@ -181,6 +182,7 @@ def _account_menu() -> html.Details:
 
 
 def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None:
+    """Callbacks for the shell itself: nav highlighting, filters, Refresh data and the new-version banner."""
     @app.callback(
         Output({"type": "nav-link", "index": ALL}, "className"),
         Output("topbar-title", "children"),
@@ -188,6 +190,7 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
         State({"type": "nav-link", "index": ALL}, "id"),
     )
     def highlight_nav(pathname, link_ids):
+        """URL change -> highlight the current page's sidebar link and set the top-bar title."""
         page = page_for(pathname)
         active = getattr(page, "PARENT", page.PATH) if page else None
         classes = ["nav-link active" if link["index"] == active else "nav-link" for link in link_ids]
@@ -199,6 +202,7 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
         Input("filter-years", "value"),
     )
     def sync_filters(reports, years):
+        """Sidebar filter controls -> the shared filter-state store every page reads."""
         year_min, year_max = years or (None, None)
         return {"reports": reports or [], "year_min": year_min, "year_max": year_max}
 
@@ -209,6 +213,7 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
         prevent_initial_call=True,
     )
     def reset_filters(_n):
+        """Reset button -> all reports and the full year range."""
         return [], list(_year_bounds(repo.get_filter_options()))
 
     @app.callback(
@@ -233,6 +238,7 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
         Input(VERSION_STORE, "data"),
     )
     def check_version(_n, seen):
+        """Every 30 s: show the banner when a newer data version was published (or rolled back) elsewhere."""
         data.sync()
         version = data.version
         if seen is None or version == seen:

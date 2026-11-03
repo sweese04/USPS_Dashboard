@@ -71,6 +71,13 @@ class AuditLogTest(unittest.TestCase):
             con.execute("DELETE FROM audit WHERE id = 2")
         self.assertFalse(self.log.verify()[0])
 
+    def test_newlines_cant_forge_lines_in_the_text_log(self):
+        with self.assertLogs("cx.audit", level="INFO") as captured:
+            self.log.record("sign in", category="auth", username="eve\n2026-01-01 INFO cx.audit: OK root auth/sign in", outcome="failed")
+        self.assertEqual(len(captured.output), 1)
+        self.assertNotIn("\n", captured.output[0])
+        self.assertIn("\\x0a", captured.output[0])
+
     def test_another_key_cant_vouch_for_the_log(self):
         self.log.record("sign in", category="auth", username="ada")
         self.assertFalse(AuditLog(self.path, "other-key").verify()[0])
@@ -101,6 +108,12 @@ class SessionStoreTest(unittest.TestCase):
         self.assertNotIn(token, live.id)  # only the digest is stored
         self.store.end_session(live.ref, "test")
         self.assertIsNone(self.store.check_session(token, 60))
+
+    def test_a_wildcard_reference_ends_nothing(self):
+        tokens = [self.store.start_session(self.user, 1)[0] for _ in range(3)]
+        for ref in ("____________", "%%%%%%%%%%%%", "abc%"):
+            self.assertEqual(self.store.end_session(ref, "test"), 0)
+        self.assertTrue(all(self.store.check_session(t, 60) for t in tokens))
 
     def test_idle_and_expiry(self):
         token, live = self.store.start_session(self.user, 1)

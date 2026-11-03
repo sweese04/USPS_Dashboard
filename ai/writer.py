@@ -72,6 +72,7 @@ class Facts:
 
     @property
     def years(self) -> set[int]:
+        """Every year with a value or forecast."""
         return {y for s in self.series.values() for y in s} | {y for f in self.forecasts.values() for y in f}
 
     def merge(self, other: "Facts") -> "Facts":
@@ -137,6 +138,7 @@ def draft_overview(provider: Provider, sections: dict[str, str], combined: Facts
 
 
 def compose(data: dict) -> str:
+    """The model's JSON answer as editable text: headline, summary, "- " bullet points and a Note line."""
     summary = str(data.get("summary", "")).strip()
     inline = [p.strip() for p in re.split(r"(?:^|\s)[*•]\s+", summary) if p.strip()]
     if len(inline) > 1:  # a model that put bullets inside the summary: keep the lead-in, list the rest
@@ -166,11 +168,13 @@ VALUE_SUFFIX = re.compile(r"\s?(%|percent|per ?cent|points?|pts|million|billion)
 
 @dataclass
 class Check:
+    """The numbers in a text, sorted into those that match the facts and those that don't."""
     verified: list[str]
     unverified: list[str]
 
     @property
     def ok(self) -> bool:
+        """True when every number matched."""
         return not self.unverified
 
 
@@ -250,7 +254,7 @@ def _pair_numbers(a: float, b: float) -> set[float]:
     """Difference, percent change both ways, and ratio between two values of one line."""
     out = {abs(b - a)}
     if a:
-        out |= {abs(100 * (b - a) / a), b / a if a else math.nan}
+        out |= {abs(100 * (b - a) / a), b / a}
     if b:
         out |= {abs(100 * (a - b) / b), a / b}
     return {v for v in out if math.isfinite(v)}

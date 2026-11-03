@@ -16,6 +16,7 @@ NAV = False  # opened from the account menu in the top bar
 
 
 def layout(**_kwargs) -> html.Div:
+    """Profile facts and the change-password form."""
     user = current_user()
     if user is None:
         return access_denied(PERMISSION)
@@ -53,6 +54,7 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo) -> None:
+    """The change-password callback."""
     @app.callback(
         Output("account-msg", "children"),
         Output("account-current", "value"),
@@ -65,6 +67,7 @@ def register_callbacks(app: Dash, repo) -> None:
         prevent_initial_call=True,
     )
     def change_password(n_clicks, current, new, confirm):
+        """Change password: check the current one (repeated misses sign the account out everywhere), then set the new one."""
         if not n_clicks:
             return no_update, no_update, no_update, no_update
         store, user = user_store(), current_user()

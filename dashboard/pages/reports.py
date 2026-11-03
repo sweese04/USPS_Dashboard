@@ -41,12 +41,14 @@ OPTIONS = [
 
 
 def include_options() -> list[dict]:
+    """The Include checklist; AI write-ups are shown disabled for accounts without the "ai" permission."""
     if auth.can("ai"):  # write-ups tie up the AI model for minutes, so viewers build reports without them
         return OPTIONS
     return [{**o, "label": o["label"] + " (Analyst accounts)", "disabled": True} if o["value"] == "ai" else o for o in OPTIONS]
 
 
 def catalog() -> dict:
+    """Every published Topics graph, grouped by topic, for the report-contents hub."""
     graphs = ind.catalog(current_repo())
     counts = {t: sum(1 for i in graphs if i.topic == t) for t in ind.TOPICS}
     return hub.catalog(
@@ -57,6 +59,7 @@ def catalog() -> dict:
 
 
 def layout(**_kwargs) -> html.Div:
+    """Report contents, title, what to include, chart type, and the Build PDF button."""
     return html.Div(
         [
             page_header(NAME, "Build a PDF report from any of the Topics indicators, with charts, numbers, sources and optional AI write-ups.", eyebrow="Explore"),
@@ -95,10 +98,12 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """Callbacks for the AI status line and building the PDF."""
     hub.register(app, HUB)
 
     @app.callback(Output("report-ai-status", "children"), Input("report-options", "value"))
     def ai_status(_options):
+        """The configured model's status, next to the Build button."""
         return status_line()[0]
 
     @app.callback(
@@ -113,6 +118,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         prevent_initial_call=True,
     )
     def build(_n, chosen, title, options, chart_type, filter_state):
+        """Build PDF -> compute every picked indicator, draft and check write-ups if asked, print and download."""
         options = set(options or [])
         picked = [i for i in ind.catalog(repo) if i.id in set(chosen or [])]
         if not picked:
@@ -124,8 +130,10 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         if use_ai and not auth.can("ai"):
             auth.audit("download report", category="security", target="AI write-ups", outcome="denied", detail={"needs": "ai"})
             return None, callout("AI write-ups need an Analyst or Administrator account.", tone="warn")
-        if use_ai and not provider.status().ready:
-            return None, callout(f"AI write-ups are on, but the model isn't available: {provider.status().message}", tone="warn")
+        if use_ai:
+            status = provider.status()  # one check: for Ollama each call is an HTTP request
+            if not status.ready:
+                return None, callout(f"AI write-ups are on, but the model isn't available: {status.message}", tone="warn")
 
         sections, problems, drafted = [], [], {}
         overview_facts = None

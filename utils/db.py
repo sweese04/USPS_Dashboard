@@ -37,6 +37,7 @@ except ImportError:
 
 @dataclass
 class CacheStats:
+    """Hit, miss and eviction counts (shown by /healthz to administrators)."""
     hits: int = 0
     misses: int = 0
     evictions: int = 0
@@ -54,6 +55,7 @@ class QueryCache:
         self._stats = CacheStats()
 
     def get(self, key: str) -> Optional[pl.DataFrame]:
+        """The cached frame for `key`, or None if missing or expired."""
         with self._lock:
             item = self._data.get(key)
             if item is None or item[0] < time.monotonic():
@@ -66,6 +68,7 @@ class QueryCache:
             return item[1]
 
     def set(self, key: str, value: pl.DataFrame, ttl: Optional[float] = None) -> None:
+        """Cache `value` under `key` for `ttl` seconds (default: the cache's TTL), evicting the least recently used."""
         if self.max_entries <= 0:
             return
         expires_at = time.monotonic() + (self.ttl_seconds if ttl is None else ttl)
@@ -77,10 +80,12 @@ class QueryCache:
                 self._stats.evictions += 1
 
     def clear(self) -> None:
+        """Forget everything (on a version switch or refresh)."""
         with self._lock:
             self._data.clear()
 
     def stats(self) -> CacheStats:
+        """A snapshot of the counters."""
         with self._lock:
             return CacheStats(
                 hits=self._stats.hits,
@@ -123,6 +128,7 @@ class DuckDBManager:
 
     @property
     def is_memory(self) -> bool:
+        """Whether this is an in-memory database (no file)."""
         return self.database_path == MEMORY_DB
 
     # -- connection lifecycle -------------------------------------------------
@@ -176,6 +182,7 @@ class DuckDBManager:
         logger.info("Now serving %s", database_path)
 
     def close(self) -> None:
+        """Close every connection, including ones kept for queries started before a switch."""
         self.cache.clear()
         for old in self._retired:
             old.close()
@@ -204,6 +211,7 @@ class DuckDBManager:
         return df
 
     def scalar(self, sql: str, params: Params = None, *, cache: bool = True) -> Any:
+        """The first column of the first row, or None."""
         df = self.query(sql, params, cache=cache)
         return df.item(0, 0) if df.height else None
 
@@ -217,6 +225,7 @@ class DuckDBManager:
     # -- introspection --------------------------------------------------------
 
     def list_tables(self) -> list[str]:
+        """Table names in the main schema (never cached)."""
         df = self.query(
             "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main' ORDER BY 1",
             cache=False,
@@ -224,9 +233,11 @@ class DuckDBManager:
         return df["table_name"].to_list() if df.height else []
 
     def table_exists(self, name: str) -> bool:
+        """Whether a table of that name exists."""
         return name in self.list_tables()
 
     def health(self) -> dict[str, Any]:
+        """Connection status, file, tables and cache stats, for /healthz."""
         try:
             self.cursor().execute("SELECT 1").fetchone()
             ok = True

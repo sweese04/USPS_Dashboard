@@ -21,6 +21,7 @@ SECTION = "Administration"
 PERMISSION = "manage_users"
 
 def role_options() -> list[dict]:
+    """The roles the signed-in administrator may hand out (root: all; admin: the data roles)."""
     return [{"label": ROLE_LABELS[r], "value": r} for r in reversed(assignable_roles(current_user()))]
 
 STATUS_OPTIONS = [{"label": " Enabled", "value": "on"}, {"label": " Disabled", "value": "off"}]
@@ -35,6 +36,7 @@ COLUMNS = [
 
 
 def layout(**_kwargs) -> html.Div:
+    """Role descriptions, the account list, and the add / change account forms."""
     return html.Div(
         [
             page_header(NAME, "Who can sign in, and what each account can open. Changes apply on the account's next click.", eyebrow="Administration"),
@@ -92,6 +94,7 @@ def layout(**_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo) -> None:
+    """Callbacks for managing accounts and loading the picked account into the form."""
     @app.callback(
         Output("users-table", "data"),
         Output("users-table", "columns"),
@@ -114,6 +117,7 @@ def register_callbacks(app: Dash, repo) -> None:
         State("users-reset-password", "value"),
     )
     def manage(create_n, save_n, reset_n, delete_n, new_username, new_name, new_password, new_role, pick, edit_role, edit_active, reset_password):
+        """Add / Save / Reset / Delete -> do it if this administrator manages that role; then refresh the list."""
         store, me = user_store(), current_user()
         clicks = {"users-create": create_n, "users-save": save_n, "users-reset": reset_n, "users-delete": delete_n}
         action = ctx.triggered_id if clicks.get(ctx.triggered_id) else None
@@ -169,6 +173,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Input("users-pick", "value"),
     )
     def load_account(pick):
+        """Account picked -> its role and status in the form."""
         user = user_store().get(pick) if pick else None
         return (user.role, "on" if user.active else "off") if user else (None, "on")
 

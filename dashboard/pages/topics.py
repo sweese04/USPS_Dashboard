@@ -27,6 +27,7 @@ SPARK_LINES = 3  # lines drawn on a card; the indicator's page shows them all
 
 
 def layout(**_kwargs) -> html.Div:
+    """The page header and the container the topic sections are drawn into."""
     return html.Div(
         [
             page_header(NAME, "The big trends in America's household mail, at a glance. Pick any chart to explore it.", eyebrow="Explore"),
@@ -43,8 +44,10 @@ def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """The one callback that draws every card."""
     @app.callback(Output("topics-sections", "children"), *STATE_INPUTS)
     def show_topics(filter_state, _refresh):
+        """Filters or refresh -> one section per topic, one card per published graph."""
         filters = HdsFilters.from_state(filter_state)
         sections = []
         graphs = ind.catalog(repo)
@@ -65,13 +68,12 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
 
 
 def _card(indicator: ind.Indicator, df) -> dcc.Link:
+    """One Topics card: title, question, sparkline (or mini table), headline number and a key; links to the indicator page."""
     names = [line.name for line in indicator.shown_lines]
     colors = color_map(names)
-    shown = [n for n in names if not df.filter(df["line"] == n).is_empty()][:SPARK_LINES]
-    series = []
-    for name in shown:
-        part = df.filter(df["line"] == name).sort("data_year")
-        series.append((name, part["data_year"].to_list(), part["value"].to_list()))
+    by_line = {key[0]: part.sort("data_year") for key, part in df.partition_by("line", as_dict=True).items()} if not df.is_empty() else {}
+    shown = [n for n in names if n in by_line][:SPARK_LINES]
+    series = [(name, by_line[name]["data_year"].to_list(), by_line[name]["value"].to_list()) for name in shown]
 
     body = [
         html.Div(indicator.title, className="topic-card-title"),

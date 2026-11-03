@@ -85,6 +85,7 @@ INSETS = {"02": ALASKA, "15": HAWAII}
 
 
 def projection_for(state_id: str) -> Albers:
+    """The map projection for a state (Alaska and Hawaii are insets with their own)."""
     return INSETS.get(state_id, CONUS)
 
 

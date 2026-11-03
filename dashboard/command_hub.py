@@ -91,6 +91,7 @@ def catalog(
 
 
 def category(category_id: str, label: str, count: Optional[int] = None) -> dict:
+    """One entry in the hub's left-hand category list."""
     return {"id": category_id, "label": label, "count": count}
 
 

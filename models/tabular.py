@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -36,6 +37,7 @@ NOTE_PREFIXES = ("source", "note", "base", "*", "†", "‡")
 
 @dataclass
 class Grid:
+    """A table being edited on the Add data page: title, units, notes, column headers and rows."""
     columns: list[str]
     rows: list[dict] = field(default_factory=list)  # {"group": str, "row": str, "values": [str, ...]} aligned with columns
     title: str = ""
@@ -45,10 +47,12 @@ class Grid:
     # The Add data page's DataTable: one record per row, columns "group", "row", "c0", "c1", ...
 
     def records(self) -> list[dict]:
+        """Rows as DataTable records (columns group, row, c0, c1, ...)."""
         return [{"group": r["group"], "row": r["row"], **{f"c{j}": v for j, v in enumerate(r["values"])}} for r in self.rows]
 
     @classmethod
     def from_records(cls, records: list[dict], columns: list[str], **meta) -> "Grid":
+        """A grid from DataTable records and column labels; empty rows are dropped."""
         rows = [
             {"group": str(r.get("group") or "").strip(), "row": str(r.get("row") or "").strip(),
              "values": [str(r.get(f"c{j}") if r.get(f"c{j}") is not None else "").strip() for j in range(len(columns))]}
@@ -64,11 +68,13 @@ class Grid:
         return cls.from_records(renamed, [str(c["name"]).strip() or f"Column {j + 1}" for j, c in enumerate(data_cols)], **meta)
 
     def datatable_columns(self) -> list[dict]:
+        """DataTable column specs (data columns can be renamed and deleted)."""
         return [{"name": "Group", "id": "group"}, {"name": "Row", "id": "row"}] + [
             {"name": label, "id": f"c{j}", "renamable": True, "deletable": True} for j, label in enumerate(self.columns)
         ]
 
     def cells(self) -> list[dict]:
+        """The grid as add_table cells (models/changes.py), blanks left out; header years become period years."""
         out = []
         for i, r in enumerate(self.rows, start=1):
             for j, label in enumerate(self.columns, start=1):
@@ -93,12 +99,17 @@ def split_column(label: str) -> tuple[Optional[str], Optional[int]]:
 
 
 def read_csv(data: bytes) -> list[list[str]]:
+    """Rows of a CSV / TSV / semicolon file as text (delimiter sniffed), capped at MAX_ROWS x MAX_COLS."""
     text = _decode(data)
     try:
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel
-    return _clip([row for row in csv.reader(io.StringIO(text), dialect)])
+    try:
+        # islice stops parsing at the cap, instead of reading a huge upload in full and then clipping it.
+        return _clip(list(itertools.islice(csv.reader(io.StringIO(text), dialect), MAX_ROWS)))
+    except csv.Error as exc:  # e.g. a field longer than csv's limit: report it as an unreadable file
+        raise ValueError(f"That file couldn't be read as CSV ({exc}).") from None
 
 
 def read_excel(data: bytes) -> dict[str, list[list[str]]]:
@@ -183,6 +194,7 @@ def _valuey(text: str) -> bool:
 
 
 def detect(raw: list[list[str]]) -> Grid:
+    """Work out a table's shape from raw cells (see the module docstring for the rules)."""
     rows = [list(r) for r in raw if any(c.strip() for c in r)]
     if not rows:
         return Grid(columns=[])

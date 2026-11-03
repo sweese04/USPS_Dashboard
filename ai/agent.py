@@ -32,6 +32,7 @@ class ToolError(ValueError):
 
 @dataclass
 class ToolResult:
+    """What a tool hands back: text for the model, and a summary, charts and links for the chat."""
     text: str                                  # what the model reads
     summary: str = ""                          # one line for the chat ("Found 3 tables")
     charts: list[dict] = field(default_factory=list)   # Plotly figures (JSON) to show in the chat
@@ -40,6 +41,7 @@ class ToolResult:
 
 @dataclass(frozen=True)
 class Tool:
+    """A function the model may call, with the argument descriptions it's shown."""
     name: str
     description: str
     params: dict[str, str]                     # argument name -> what it is (shown to the model)
@@ -48,6 +50,7 @@ class Tool:
 
 @dataclass
 class Event:
+    """One thing that happened in a run (a tool step, the reply, or an error), for the chat to show."""
     kind: str                                  # "step" | "reply" | "error"
     text: str = ""
     tool: str = ""
@@ -58,6 +61,7 @@ class Event:
 
 
 def step_schema(tool_names: list[str]) -> dict:
+    """The JSON schema the model's every answer must match: one tool call, or the reply."""
     return {
         "type": "object",
         "properties": {
@@ -72,6 +76,7 @@ def step_schema(tool_names: list[str]) -> dict:
 
 
 def describe_tools(tools: list[Tool]) -> str:
+    """The tool list as text for the system prompt."""
     lines = []
     for t in tools:
         params = "; ".join(f"{k}: {v}" for k, v in t.params.items()) or "no arguments"
@@ -96,6 +101,7 @@ def transcript(history: list[dict]) -> str:
 
 
 class Run:
+    """One request to the assistant: the loop of model steps and tool calls, run on a background thread."""
     def __init__(self, provider: Provider, tools: list[Tool], system: str, history: list[dict], request: str,
                  owner: Any = None, max_steps: int = 8):
         self.provider, self.tools, self.system = provider, {t.name: t for t in tools}, system
@@ -105,6 +111,7 @@ class Run:
         self._lock = threading.Lock()
 
     def snapshot(self) -> tuple[list[Event], bool]:
+        """(events so far, finished?) - read by the chat page's poll."""
         with self._lock:
             return list(self.events), self.done
 
@@ -126,6 +133,7 @@ class Run:
         return "\n".join(parts)
 
     def execute(self) -> None:
+        """Run the loop to the end; errors become an error event so the chat never waits forever."""
         try:
             self._loop()
         except AIError as exc:
@@ -180,6 +188,7 @@ _runs_lock = threading.Lock()
 
 
 def start(run: Run) -> str:
+    """Start `run` in the background; returns its id for polling. A few finished runs are kept for late polls."""
     run_id = jobs.submit(run.execute)
     with _runs_lock:
         _runs[run_id] = run
@@ -189,5 +198,6 @@ def start(run: Run) -> str:
 
 
 def get(run_id: Optional[str]) -> Optional[Run]:
+    """The run with this id, or None. Callers must check `run.owner` themselves."""
     with _runs_lock:
         return _runs.get(run_id or "")

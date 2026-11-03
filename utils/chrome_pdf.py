@@ -30,6 +30,7 @@ class PdfError(RuntimeError):
 
 
 def find_browser() -> Optional[str]:
+    """CHROME_PATH if it exists, else the first Chrome/Edge/Chromium found in the usual places or on PATH."""
     configured = os.getenv("CHROME_PATH")
     if configured and Path(configured).exists():
         return configured

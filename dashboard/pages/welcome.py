@@ -30,6 +30,7 @@ SLAB_LAYERS = 14  # stacked copies of the land shape that make the glass edge
 
 
 def layout(**_kwargs) -> html.Div:
+    """The lobby scene: sky, the glass map table, the title, and the hidden link the entrance animation clicks."""
     asset = lambda name: dash.get_asset_url(f"welcome/{name}")  # noqa: E731
     plane = [
         *[html.Img(src=asset("slab.svg"), className="wm-slab", style={"--layer": i}, alt="") for i in range(SLAB_LAYERS, 0, -1)],

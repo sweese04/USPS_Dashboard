@@ -25,6 +25,7 @@ TOPIC_ORDER = [t.label for t in (*table_guide.TOPICS.values(), *table_guide.APPE
 
 
 def layout(**_kwargs) -> html.Div:
+    """Pickers for table, column and rows; the chart, the values and how they were picked."""
     return html.Div(
         [
             page_header(NAME, "Tables repeated across reports, lined up by the year each value describes."),
@@ -76,6 +77,7 @@ def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """Callbacks for the table list, its columns and rows, and the chart."""
     for hub_id in (HUB, "compare-measure", "compare-rows"):
         hub.register(app, hub_id)
 
@@ -86,6 +88,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State(HUB, "data"),
     )
     def table_options(filter_state, _refresh, current):
+        """Filters -> tables printed in 2+ reports (keeping the current pick if it's still there)."""
         tables = repo.get_comparable_tables(HdsFilters.from_state(filter_state))
         catalog = topic_catalog(tables, lambda row: [f"{row['reports']} reports", f"FY{row['first_year']}–FY{row['last_year']}"])
         keys = tables["title_key"].to_list()
@@ -100,6 +103,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State(FILTER_STORE, "data"),
     )
     def series_options(title_key, filter_state):
+        """Table picked -> its columns and rows (first column, first few rows chosen)."""
         if not title_key:
             return [], None, [], []
         options = repo.get_compare_options(title_key, HdsFilters.from_state(filter_state))
@@ -119,6 +123,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         *STATE_INPUTS,
     )
     def update_series(title_key, measure, rows, editions, chart_type, filter_state, _refresh):
+        """Choices -> the chart, the values table and the explanation."""
         if not (title_key and measure and rows):
             return empty_figure("Pick a table, a column and at least one row"), [], [], None
         all_editions = "all" in (editions or [])
