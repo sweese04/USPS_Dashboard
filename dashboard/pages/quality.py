@@ -13,14 +13,20 @@ ICON = "◎"
 
 # What each `hds_issues.kind` means, shown next to the counts.
 KINDS = {
-    "uncaptioned_grid": "A ruled box with no 'Table' caption; usually chart data labels or callouts.",
-    "continuation": "A grid without a caption joined to the table before it (split or multi-page table).",
-    "duplicate_table": "A reprinted copy of a table already extracted; skipped.",
-    "text_fallback": "A captioned table with no ruling lines, read from its whitespace layout.",
-    "caption_without_table": "A caption with no table found under it.",
-    "cell": "A cell that should hold one number but doesn't (e.g. two values merged).",
-    "no_values": "A table that produced no data cells.",
-    "page_error": "A page that failed to parse.",
+    "uncaptioned_grid": "A ruled box on the page with no \"Table\" caption above it. These are usually labels from a chart or a "
+                        "highlighted callout rather than real tables, so they are recorded but not loaded as data.",
+    "continuation": "A grid without its own caption that was joined to the table before it, because the table was split or ran "
+                    "onto the next page. This is routine and usually needs no action.",
+    "duplicate_table": "A reprinted copy of a table that had already been extracted from the same report. The copy was skipped so "
+                       "its numbers aren't counted twice.",
+    "text_fallback": "A captioned table that had no ruling lines, so it was read from the spacing of its text instead. Columns can "
+                     "occasionally shift with this method, so it is worth comparing with the PDF.",
+    "caption_without_table": "A \"Table\" caption with no table found underneath it. The table may be an image, or laid out in a way "
+                             "the extraction couldn't recognize, so its numbers are missing from the dashboard.",
+    "cell": "A cell that should hold one number but doesn't, for example because two values were printed so close together that "
+            "they merged. The number in the dashboard may be wrong until someone checks it.",
+    "no_values": "A table that was found but produced no numeric cells at all, so nothing from it can be charted.",
+    "page_error": "A page of the PDF that couldn't be read at all. Any tables on it are missing from the dashboard.",
 }
 REVIEW_KINDS = ["cell", "caption_without_table", "text_fallback", "no_values", "page_error"]
 
@@ -29,18 +35,30 @@ def layout(**_kwargs) -> html.Div:
     """Counts by issue type, and the issues themselves filtered by type."""
     return html.Div(
         [
-            page_header(NAME, "Problems the PDF extraction flagged, for checking against the source reports."),
-            panel("Issue types", data_table("quality-summary")),
+            page_header(
+                NAME,
+                "Every problem the PDF extraction noticed while reading the reports, so that anyone can check the affected numbers "
+                "against the original documents.",
+                intro="Reading tables out of hundreds of PDF pages is never perfect. Instead of hiding the rough edges, the extraction "
+                      "records anything it wasn't sure about. The summary below counts each kind of issue and explains what it means. "
+                      "The list underneath starts with the kinds most likely to affect a number; routine notes such as tables that "
+                      "continue onto the next page are hidden by default but can be added back with the picker. If you find a real "
+                      "error, you can propose a correction on the Add data page so that a reviewer can approve the fix.",
+            ),
+            panel("Issue types", data_table("quality-summary"),
+                  subtitle="How many issues of each kind were found in the reports that match the filters, and what each kind means."),
             panel(
                 "Issues",
-                html.Div(
+                subtitle="Each flagged issue with its report, table and page, so you can find it in the original PDF. Choose which "
+                         "kinds to show with the picker.",
+                body=html.Div(
                     [
                         dcc.Dropdown(
                             id="quality-kinds",
                             options=list(KINDS),
                             value=REVIEW_KINDS,
                             multi=True,
-                            placeholder="All issue types",
+                            placeholder="Showing every kind of issue; pick kinds to narrow the list",
                         ),
                         data_table("quality-issues", page_size=LARGE_TABLE_PAGE),
                     ],

@@ -2,6 +2,10 @@
 
 Administrators manage viewer, analyst and reviewer accounts; only root can make,
 change or remove administrator and root accounts.
+
+With Google sign-in configured, each account can have a Google email: that Google
+account may sign in as it (dashboard/google_auth.py). An account added with an email
+and no password signs in with Google only.
 """
 from __future__ import annotations
 
@@ -28,6 +32,7 @@ STATUS_OPTIONS = [{"label": " Enabled", "value": "on"}, {"label": " Disabled", "
 COLUMNS = [
     {"name": "Username", "id": "username"},
     {"name": "Name", "id": "display_name"},
+    {"name": "Google email", "id": "email"},
     {"name": "Role", "id": "role"},
     {"name": "Status", "id": "status"},
     {"name": "Last sign-in", "id": "last_login"},
@@ -39,20 +44,39 @@ def layout(**_kwargs) -> html.Div:
     """Role descriptions, the account list, and the add / change account forms."""
     return html.Div(
         [
-            page_header(NAME, "Who can sign in, and what each account can open. Changes apply on the account's next click.", eyebrow="Administration"),
+            page_header(
+                NAME,
+                "Manage who can sign in to the dashboard and what each person is allowed to do.",
+                eyebrow="Administration",
+                intro=[
+                    "Every account has one role, described in the cards below, and the role decides which pages and actions are open "
+                    "to that person. Give each person the lowest role that lets them do their work: most people only need to read the "
+                    "Topics and Reports pages, so Viewer is the safest default. Changes take effect the next time the person clicks "
+                    "anything in the dashboard; they don't need to sign out.",
+                    "Administrators can manage Viewer, Analyst and Reviewer accounts. Only the root account can create or change "
+                    "administrator and root accounts, and nobody can change their own account here, so no one can raise their own access.",
+                ],
+            ),
             html.Div([_role_card(r) for r in reversed(ROLES)], className="role-cards"),
-            panel("Accounts", data_table("users-table")),
+            panel("Accounts", data_table("users-table"),
+                  subtitle="Every account that can sign in, with its role, whether it is enabled, and when its owner last signed in. Select a "
+                           "column heading to sort by it."),
             html.Div(
                 [
                     panel(
                         "Add an account",
-                        html.Div(
+                        subtitle="Create an account for a new person. Choose the lowest role that covers what they need to do.",
+                        body=html.Div(
                             [
                                 _field("Username", dcc.Input(id="users-new-username", className="text-input", autoComplete="off")),
                                 _field("Display name (optional)", dcc.Input(id="users-new-name", className="text-input", autoComplete="off")),
-                                _field("Password", dcc.Input(id="users-new-password", type="password", className="text-input", autoComplete="new-password")),
+                                html.Div(_field("Google email (optional)", dcc.Input(id="users-new-email", type="email", className="text-input",
+                                                                                   autoComplete="off")), hidden=not _google()),
+                                _field("Password" + (" (leave empty for Google sign-in only)" if _google() else ""),
+                                       dcc.Input(id="users-new-password", type="password", className="text-input", autoComplete="new-password")),
                                 _field("Role", dcc.Dropdown(id="users-new-role", options=role_options(), value="analyst", clearable=False)),
-                                html.P(f"Passwords need at least {MIN_PASSWORD} characters. Share it with the person; they can change it under My account.", className="guide-text"),
+                                html.P(f"Passwords need to be at least {MIN_PASSWORD} characters long. Give the password to the person "
+                                       "privately, and ask them to change it under My account the first time they sign in.", className="guide-text"),
                                 html.Button("Add account", id="users-create", className="btn btn-primary", n_clicks=0),
                                 html.Div(id="users-create-msg"),
                             ],
@@ -61,12 +85,17 @@ def layout(**_kwargs) -> html.Div:
                     ),
                     panel(
                         "Change an account",
-                        html.Div(
+                        subtitle="Change someone's role, disable or re-enable their account, reset a forgotten password, or remove the "
+                                 "account entirely. Disabling is usually better than deleting, because it keeps the account's history.",
+                        body=html.Div(
                             [
-                                _field("Account", dcc.Dropdown(id="users-pick", placeholder="Pick an account")),
+                                _field("Account", dcc.Dropdown(id="users-pick", placeholder="Pick the account to change")),
                                 _field("Role", dcc.Dropdown(id="users-edit-role", options=role_options(), clearable=False)),
                                 _field("Status", dcc.RadioItems(id="users-edit-active", options=STATUS_OPTIONS, value="on", inline=True, className="option-list")),
-                                html.Button("Save role and status", id="users-save", className="btn btn-primary", n_clicks=0),
+                                html.Div(_field("Google email", dcc.Input(id="users-edit-email", type="email", className="text-input", autoComplete="off")),
+                                         hidden=not _google()),
+                                html.Button("Save role and status" + (" and email" if _google() else ""), id="users-save", className="btn btn-primary",
+                                            n_clicks=0),
                                 _field("New password", dcc.Input(id="users-reset-password", type="password", className="text-input", autoComplete="new-password")),
                                 html.Div(
                                     [
@@ -74,12 +103,13 @@ def layout(**_kwargs) -> html.Div:
                                         dcc.ConfirmDialogProvider(
                                             html.Button("Delete account", className="btn btn-danger"),
                                             id="users-delete",
-                                            message="Delete this account? This can't be undone.",
+                                            message="Delete this account permanently? This can't be undone. Disabling the account instead keeps its history.",
                                         ),
                                     ],
                                     className="filter-actions",
                                 ),
-                                html.P("Resetting a password or disabling an account signs it out everywhere.", className="guide-text"),
+                                html.P("Resetting a password or disabling an account signs that person out of every browser straight away, "
+                                       "which is the quickest way to cut off access if an account may have been misused.", className="guide-text"),
                                 html.Div(id="users-edit-msg"),
                             ],
                             className="form-stack",
@@ -115,8 +145,11 @@ def register_callbacks(app: Dash, repo) -> None:
         State("users-edit-role", "value"),
         State("users-edit-active", "value"),
         State("users-reset-password", "value"),
+        State("users-new-email", "value"),
+        State("users-edit-email", "value"),
     )
-    def manage(create_n, save_n, reset_n, delete_n, new_username, new_name, new_password, new_role, pick, edit_role, edit_active, reset_password):
+    def manage(create_n, save_n, reset_n, delete_n, new_username, new_name, new_password, new_role, pick, edit_role, edit_active, reset_password,
+               new_email=None, edit_email=None):
         """Add / Save / Reset / Delete -> do it if this administrator manages that role; then refresh the list."""
         store, me = user_store(), current_user()
         clicks = {"users-create": create_n, "users-save": save_n, "users-reset": reset_n, "users-delete": delete_n}
@@ -127,34 +160,42 @@ def register_callbacks(app: Dash, repo) -> None:
         try:
             if action == "users-create":
                 if (new_role or "viewer") not in allowed:
-                    raise _Refused("Only the root account can make administrator or root accounts.")
-                user = store.create(new_username, new_password, new_role or "viewer", new_name or "")
-                audit("create account", category="admin", target=user.username, detail={"role": user.role})
-                create_msg, clear_new = callout(f"Added {user.username} as {user.role_label}.", tone="good"), ""
+                    raise _Refused("Only the root account can create administrator or root accounts.")
+                # No password + a Google email = a Google-only account (only offered when Google is configured).
+                google_only = _google() and not new_password and bool((new_email or "").strip())
+                user = store.create(new_username, None if google_only else new_password, new_role or "viewer", new_name or "",
+                                    email=new_email if _google() else None)
+                audit("create account", category="admin", target=user.username, detail={"role": user.role, "google_email": user.email})
+                create_msg, clear_new = callout(f"Added {user.username} as {'an' if user.role_label[0] in 'AEIOU' else 'a'} {user.role_label}. They can sign in straight away.", tone="good"), ""
             elif action:
                 target = store.get(pick) if pick else None
                 if target is None:
-                    raise UserError("Pick an account first.")
+                    raise UserError("Please pick an account from the list first.")
                 if target.id == me.id:
                     # From here a stolen session could lock the owner out; My account asks for the current password.
-                    raise _Refused("You can't change, reset or delete your own account here: use My account, or ask another administrator (or root).")
+                    raise _Refused("You can't change, reset or delete your own account here, so that nobody can raise their own access. To change "
+                                  "your password, use My account; for anything else, ask another administrator or the root account.")
                 if target.role not in allowed:
                     raise _Refused(f"Only the root account can change {target.role_label.lower()} accounts.")
                 if action == "users-reset":
                     store.set_password(target.id, reset_password)
                     audit("reset password", category="admin", target=target.username)
-                    edit_msg, clear_reset = callout(f"{target.username}'s password is reset; they've been signed out.", tone="good"), ""
+                    edit_msg, clear_reset = callout(f"{target.username}'s password has been reset, and they have been signed out everywhere. Give them the new password privately.", tone="good"), ""
                 elif action == "users-save":
                     if edit_role and edit_role not in allowed:
-                        raise _Refused("Only the root account can make administrator or root accounts.")
+                        raise _Refused("Only the root account can create administrator or root accounts.")
                     user = store.update(target.id, role=edit_role or target.role, active=edit_active != "off")
+                    if _google() and (edit_email or None) != (target.email or None):
+                        user = store.set_email(target.id, edit_email)  # also unpins the old Google account and ends sessions
                     audit("change account", category="admin", target=user.username,
-                          detail={"role": [target.role, user.role], "enabled": [target.active, user.active]})
-                    edit_msg = callout(f"{user.username} is now {user.role_label}, {'enabled' if user.active else 'disabled'}.", tone="good")
+                          detail={"role": [target.role, user.role], "enabled": [target.active, user.active],
+                                  "google_email": [target.email, user.email]})
+                    edit_msg = callout(f"{user.username} is now {'an' if user.role_label[0] in 'AEIOU' else 'a'} {user.role_label}, and the account is "
+                                     f"{'enabled' if user.active else 'disabled'}. The change applies on their next click.", tone="good")
                 elif action == "users-delete":
                     store.delete(target.id)
                     audit("delete account", category="admin", target=target.username, detail={"role": target.role})
-                    edit_msg = callout(f"Deleted {target.username}.", tone="good")
+                    edit_msg = callout(f"The account {target.username} has been deleted.", tone="good")
         except UserError as exc:
             refused = isinstance(exc, _Refused)
             audit(ACTIONS.get(action, "manage accounts"), category="security" if refused else "admin",
@@ -170,12 +211,13 @@ def register_callbacks(app: Dash, repo) -> None:
     @app.callback(
         Output("users-edit-role", "value"),
         Output("users-edit-active", "value"),
+        Output("users-edit-email", "value"),
         Input("users-pick", "value"),
     )
     def load_account(pick):
-        """Account picked -> its role and status in the form."""
+        """Account picked -> its role, status and Google email in the form."""
         user = user_store().get(pick) if pick else None
-        return (user.role, "on" if user.active else "off") if user else (None, "on")
+        return (user.role, "on" if user.active else "off", user.email or "") if user else (None, "on", "")
 
 
 ACTIONS = {"users-create": "create account", "users-save": "change account", "users-reset": "reset password", "users-delete": "delete account"}
@@ -192,6 +234,13 @@ def _role_card(role: str) -> html.Div:
     )
 
 
+def _google() -> bool:
+    """Whether Google sign-in is configured (the email fields are only shown then)."""
+    from flask import current_app
+
+    return current_app.extensions["cx_settings"].google_configured
+
+
 def _field(label: str, control) -> html.Div:
     return html.Div([html.Label(label, className="field-label"), control])
 
@@ -200,6 +249,7 @@ def _row(user: User, me: Optional[User]) -> dict:
     return {
         "username": user.username + (" (you)" if me and user.id == me.id else ""),
         "display_name": user.display_name,
+        "email": (user.email or "") + (" ✓" if user.google_linked else ""),
         "role": user.role_label,
         "status": "Enabled" if user.active else "Disabled",
         "last_login": _when(user.last_login),

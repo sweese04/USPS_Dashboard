@@ -190,6 +190,13 @@ class RoleTest(unittest.TestCase):
         self.assertNotIn("/requests", links("admin"))  # IT doesn't propose or review data
         self.assertTrue({"/users", "/requests", "/builder", "/add-data", "/overview"} <= links("root"))
 
+    def test_the_dashboard_opens_on_topics_for_every_role(self):
+        for role in ("viewer", "analyst", "admin", "root"):
+            with self.subTest(role=role):
+                welcome = json.loads(self.page(role, "/"))
+                link = re.search(r'"href": ?"([^"]*)"[^{}]*"id": ?"welcome-go"|"id": ?"welcome-go"[^{}]*"href": ?"([^"]*)"', json.dumps(welcome))
+                self.assertEqual(next(g for g in link.groups() if g), "/topics")
+
     def test_pages_check_the_role(self):
         self.assertIn("No access", self.page("viewer", "/overview"))
         self.assertNotIn("No access", self.page("viewer", "/topics"))

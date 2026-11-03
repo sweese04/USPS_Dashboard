@@ -41,6 +41,7 @@ CATEGORIES = {
     "admin": "Account admin",
     "ai": "AI",
     "report": "Report",
+    "files": "My files",
     "security": "Security",
 }
 OUTCOMES = ("ok", "denied", "failed")

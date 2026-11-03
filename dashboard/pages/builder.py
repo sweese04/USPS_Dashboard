@@ -4,7 +4,8 @@ Pick a table and a row for each line; the builder also stitches in the same row
 from the table's other titles (titles drift between editions) so the line runs
 across every year printed. Lines can be combined (sum, difference, ratio,
 share). The result is previewed exactly as the Topics page will draw it, and
-submitted as a change request; once a reviewer approves it, it's on Topics.
+submitted as a change request; once a reviewer approves it, it's on Topics. A graph in
+progress can be saved to My files and reopened later (`/builder?file=<id>`).
 """
 from __future__ import annotations
 
@@ -16,9 +17,11 @@ from dashboard import change_view as cv
 from dashboard import indicator_view as iv
 from dashboard.auth import current_user
 from dashboard.components import callout, data_table, graph, page_header, panel
-from dashboard.state import FILTER_STORE, current_repo
+from dashboard.library_view import save_button, saved_message
+from dashboard.state import FILTER_STORE, current_repo, library
 from models import changes, matching
 from models import indicators as ind
+from models.library import LibraryError
 from models.repository import HdsFilters
 
 PATH = "/builder"
@@ -41,23 +44,54 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
     return html.Div([html.Label(label, className="field-label"), control], className=class_name)
 
 
-def layout(**_kwargs) -> html.Div:
-    """Start-from picker, the graph's details, add-a-line and combine panels, the lines table, preview and commit."""
+def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
+    """Start-from picker, the graph's details, add-a-line and combine panels, the lines table, preview and commit.
+
+    `?file=<id>` reopens a graph draft saved in My files (only the signed-in user's own; anything else is ignored).
+    """
     repo = current_repo()
+    draft, draft_msg = None, None
+    if file:
+        try:
+            item, payload = library().read_json(current_user(), file)
+            if item.kind == "graph" and isinstance(payload, dict):
+                draft = {"file_id": item.id, "name": item.name, **payload}
+                draft_msg = callout(f"You opened “{item.name}” from My files. Changes you make here aren't kept until you save the "
+                                    "draft again or submit it for review.", tone="info")
+        except LibraryError as exc:
+            draft_msg = callout(str(exc), tone="warn")
     graphs = [{"label": "A new graph", "value": NEW}] + [{"label": f"{i.topic} · {i.title}", "value": i.id} for i in ind.catalog(repo)]
     titles = [{"label": f"{t['title']} ({t['table_number']}, {t['reports']} editions)", "value": t["title_key"]}
               for t in repo.get_title_catalog().iter_rows(named=True)]
     return html.Div(
         [
-            page_header(NAME, "Build a graph or table from the published data. Submit it, and once a reviewer approves it, it's on the Topics page.",
-                        eyebrow="Data changes"),
+            page_header(
+                NAME,
+                "Build a new graph or table for the Topics page from data that is already published, or change one of the existing graphs.",
+                eyebrow="Data changes",
+                intro=[
+                    "A graph is made of lines, and each line is read from one row of one table. Because the Postal Service sometimes "
+                    "renamed tables and rows between reports, you can list the other names a table was printed under, and the line "
+                    "will join them into one series. You can also add combined lines, such as one line as a share of another, which "
+                    "are worked out year by year.",
+                    "Nothing you build here appears on the Topics page straight away. When you submit it, it becomes a change request "
+                    "that a reviewer checks; once they approve it, it is published in a new version of the data for everyone to see. "
+                    "To keep working on a graph later without submitting it, save a draft to My files.",
+                ],
+            ),
             dcc.Store(id="gb-lines", data=[]),
             dcc.Store(id="gb-id"),
+            dcc.Store(id="gb-draft", data=draft),                              # a draft opened from My files (?file=)
+            dcc.Store(id="gb-file", data=draft["file_id"] if draft else None),  # the My files item Save updates
+            draft_msg,
             panel("Start from", dcc.Dropdown(id="gb-load", options=graphs, value=NEW, clearable=False),
-                  subtitle="Start fresh, or change a published graph (the change is reviewed too)."),
+                  subtitle="Start with a blank graph, or pick a published graph to change it. Changes to a published graph are reviewed "
+                           "in the same way as new graphs, and the current version stays on the Topics page until the change is approved."),
             panel(
                 "About the graph",
-                html.Div(
+                subtitle="How the graph is introduced on the Topics page. Write the question as one plain sentence that tells readers what "
+                         "the graph shows, and use the caveat for anything that could mislead, such as a renamed category or a gap in the years.",
+                body=html.Div(
                     [
                         _field("Title", dcc.Input(id="gb-title", className="text-input", debounce=True), "span-2"),
                         _field("Topic", dcc.Dropdown(id="gb-topic", options=list(ind.TOPICS), clearable=False)),
@@ -75,10 +109,12 @@ def layout(**_kwargs) -> html.Div:
                 [
                     panel(
                         "Add a line from the data",
-                        html.Div(
+                        subtitle="Pick a table, the measure (column) to read, and the row that becomes the line. Give the line a short, "
+                                 "plain name, because that name appears in the chart's key.",
+                        body=html.Div(
                             [
-                                _field("Table", dcc.Dropdown(id="gb-table", options=titles, placeholder="Search table titles")),
-                                _field("Also under these titles (other editions' names for the same table)", dcc.Dropdown(id="gb-also", multi=True)),
+                                _field("Table", dcc.Dropdown(id="gb-table", options=titles, placeholder="Search the table titles")),
+                                _field("Also read from these titles (the same table under the names other reports gave it)", dcc.Dropdown(id="gb-also", multi=True)),
                                 _field("Measure", dcc.Dropdown(id="gb-measure", clearable=False)),
                                 _field("Row", dcc.Dropdown(id="gb-row")),
                                 _field("Line name", dcc.Input(id="gb-line-name", className="text-input")),
@@ -101,16 +137,22 @@ def layout(**_kwargs) -> html.Div:
                             ],
                             className="form-stack",
                         ),
-                        subtitle="Sums, differences, ratios and shares of the lines above, year by year.",
+                        subtitle="Make a new line by adding, subtracting, dividing or taking shares of the lines above, worked out year by "
+                                 "year. Only years that every chosen line has are included. You can hide the original lines if only the "
+                                 "result should be drawn.",
                     ),
                 ],
                 className="grid-2",
             ),
             panel("Lines", html.Div([data_table("gb-lines-table"), html.Div(id="gb-lines-msg")], className="stack-sm"),
-                  subtitle="Delete a line with the × at the start of its row."),
+                  subtitle="Every line in the graph so far, with where it is read from. To remove a line, select the × at the start of its row."),
             panel("Preview", html.Div([graph("gb-preview", height=360), data_table("gb-preview-table"), html.Div(id="gb-problems")],
                                       className="stack-sm"),
-                  subtitle="As the topic's page will show it, for the sidebar's filters."),
+                  subtitle="The graph exactly as it will appear on its Topics page, using the filters currently set in the sidebar. Any "
+                           "problems found, such as a line with no data, are listed underneath so you can fix them before submitting."),
+            panel("Keep working later", html.Div([save_button("gb", "Save draft to My files")], className="stack-sm"),
+                  subtitle="Saves the graph as it stands to your My files, without sending it for review. You can reopen it from My files "
+                           "at any time and carry on where you left off."),
             cv.commit_panel("gb", extra_buttons=[html.Button("Request removal of this graph", id="gb-remove", className="btn btn-danger", n_clicks=0,
                                                              hidden=True)]),
         ],
@@ -146,12 +188,15 @@ def register_callbacks(app: Dash, repo) -> None:
         State("gb-comb-op", "value"),
         State("gb-comb-of", "value"),
         State("gb-comb-hide", "value"),
+        State("gb-draft", "data"),
     )
-    def edit_lines(load, _add, _comb, table_rows, lines, key, also, measure, row, name, comb_name, comb_op, comb_of, comb_hide):
-        """Load a graph, add a line, add a combined line, or delete rows in the table -> the graph's lines."""
+    def edit_lines(load, _add, _comb, table_rows, lines, key, also, measure, row, name, comb_name, comb_op, comb_of, comb_hide, draft=None):
+        """Load a graph (or, on first load, a draft from My files), add a line, add a combined line, or delete rows -> the graph's lines."""
         trigger = ctx.triggered_id
         lines = list(lines or [])
         keep = [no_update] * 8
+        if trigger is None and draft:
+            return _from_draft(draft)
         if trigger in (None, "gb-load"):
             indicator = ind.find(repo, load) if load and load != NEW else None
             if indicator is None:
@@ -160,10 +205,10 @@ def register_callbacks(app: Dash, repo) -> None:
                     indicator.unit, indicator.display, ["on"] if indicator.percent else [], indicator.note, False, None)
         if trigger == "gb-add-line":
             if not key or not row or not measure:
-                return no_update, *keep, no_update, callout("Pick a table, a measure and a row.", tone="warn")
+                return no_update, *keep, no_update, callout("To add a line, pick a table, a measure and a row first.", tone="warn")
             line_name = (name or row.split(" › ")[-1]).strip()
             if any(line["name"] == line_name for line in lines):
-                return no_update, *keep, no_update, callout(f"There's already a line called “{line_name}”.", tone="warn")
+                return no_update, *keep, no_update, callout(f"This graph already has a line called “{line_name}”. Please choose a different name.", tone="warn")
             keys = [key] + [k for k in also or [] if k != key]
             lines.append(ind.Line(line_name, rows=tuple(matching.similar_rows(repo, keys, row)), measures=(measure,), title_keys=tuple(keys)).__dict__)
             return _plain(lines), *keep, no_update, None
@@ -171,9 +216,9 @@ def register_callbacks(app: Dash, repo) -> None:
             line_name = (comb_name or "").strip()
             needed = 1 if comb_op == "sum" else 2
             if not line_name or len(comb_of or []) < needed:
-                return no_update, *keep, no_update, callout(f"Name the line and pick at least {needed} lines to combine.", tone="warn")
+                return no_update, *keep, no_update, callout(f"Give the combined line a name and pick at least {needed} lines to combine.", tone="warn")
             if any(line["name"] == line_name for line in lines):
-                return no_update, *keep, no_update, callout(f"There's already a line called “{line_name}”.", tone="warn")
+                return no_update, *keep, no_update, callout(f"This graph already has a line called “{line_name}”. Please choose a different name.", tone="warn")
             if "on" in (comb_hide or []):
                 lines = [{**line, "hidden": True} if line["name"] in comb_of else line for line in lines]
             lines.append(ind.Line(line_name, op=comb_op, of=tuple(comb_of)).__dict__)
@@ -184,9 +229,46 @@ def register_callbacks(app: Dash, repo) -> None:
                 return no_update, *keep, no_update, no_update
             kept = [line for line in lines if line["name"] in remaining]
             broken = [line["name"] for line in kept if line.get("op") and not set(line["of"]) <= remaining]
-            msg = callout(f"These combined lines lost an input: {', '.join(broken)}.", tone="warn") if broken else None
+            msg = callout(f"These combined lines depended on a line you removed, so they can no longer be worked out: {', '.join(broken)}. "
+                          "Remove them too, or add the missing line back.", tone="warn") if broken else None
             return kept, *keep, no_update, msg
         return no_update, *keep, no_update, no_update
+
+    @app.callback(
+        Output("gb-file", "data"),
+        Output("gb-save-file-msg", "children"),
+        Input("gb-save-file", "n_clicks"),
+        State("gb-file", "data"),
+        State("gb-lines", "data"),
+        State("gb-id", "data"),
+        State("gb-title", "value"),
+        State("gb-topic", "value"),
+        State("gb-question", "value"),
+        State("gb-unit", "value"),
+        State("gb-percent", "value"),
+        State("gb-display", "value"),
+        State("gb-note", "value"),
+        prevent_initial_call=True,
+    )
+    def save_draft(n, file_id, lines, graph_id, title, topic, question, unit, percent, display, note):
+        """Save draft to My files -> store the graph as it stands (updating the same file on later saves)."""
+        if not n:
+            return no_update, no_update
+        payload = {"lines": lines or [], "graph_id": graph_id, "title": title or "", "topic": topic, "question": question or "",
+                   "unit": unit or "", "percent": percent or [], "display": display or "chart", "note": note or ""}
+        name = (title or "").strip() or "Untitled graph"
+        store, user = library(), current_user()
+        try:
+            if file_id:
+                try:
+                    item = store.update_json(user, file_id, payload, name=name)
+                    return item.id, saved_message(item, updated=True)
+                except LibraryError:
+                    pass  # deleted from My files meanwhile: save a new copy
+            item = store.save_json(user, "graph", name, payload, meta={"page": "builder"})
+        except LibraryError as exc:
+            return no_update, callout(str(exc), tone="warn")
+        return item.id, saved_message(item)
 
     @app.callback(
         Output("gb-also", "options"),
@@ -264,7 +346,7 @@ def register_callbacks(app: Dash, repo) -> None:
         """Any change -> the graph drawn as the Topics page will draw it, and its checks."""
         indicator = _indicator(lines, graph_id, title, topic, question, unit, percent, display, note)
         if indicator is None:
-            return iv.figure(iv.View(None, None, [])), [], [], callout("Add a line to see a preview.", tone="info")
+            return iv.figure(iv.View(None, None, [])), [], [], callout("Add a line above and the preview will appear here.", tone="info")
         view = iv.compute(repo, indicator, None, False, HdsFilters.from_state(filter_state))
         rows, columns = iv.table(view)
         problems = changes.check(repo, [changes.put_indicator(indicator)])
@@ -294,11 +376,11 @@ def register_callbacks(app: Dash, repo) -> None:
             return no_update
         if ctx.triggered_id == "gb-remove":
             if not graph_id:
-                return callout("Load a published graph first.", tone="warn")
+                return callout("Pick a published graph under \"Start from\" first. Only published graphs can be removed.", tone="warn")
             return cv.save(repo, [changes.remove_indicator(graph_id)], req_title or f"Remove the graph “{title}”", message, submit=True)
         indicator = _indicator(lines, graph_id, title, topic, question, unit, percent, display, note)
         if indicator is None:
-            return callout("Add at least one line.", tone="warn")
+            return callout("A graph needs at least one line. Add a line from the data before saving or submitting.", tone="warn")
         verb = "Change" if graph_id else "Add"
         return cv.save(repo, [changes.put_indicator(indicator)], req_title or f"{verb} the Topics graph “{indicator.title}”", message,
                        submit=ctx.triggered_id == "gb-submit")
@@ -318,6 +400,22 @@ def _indicator(lines, graph_id, title, topic, question, unit, percent, display, 
     if graph_id:
         return indicator
     return ind.with_id(indicator, {i.id for i in ind.catalog(current_repo())})
+
+
+def _from_draft(draft: dict) -> tuple:
+    """edit_lines' outputs for a draft saved in My files. Lines that no longer read as graph lines are left out."""
+    lines = []
+    for line in draft.get("lines") or []:
+        try:
+            ind.Line(**{k: tuple(v) if isinstance(v, list) else v for k, v in line.items()})
+            lines.append(line)
+        except TypeError:
+            continue
+    topic = draft.get("topic") if draft.get("topic") in ind.TOPICS else list(ind.TOPICS)[0]
+    percent = draft.get("percent") if isinstance(draft.get("percent"), list) else []
+    return (_plain(lines), draft.get("graph_id"), draft.get("title") or "", topic, draft.get("question") or "", draft.get("unit") or "",
+            draft.get("display") if draft.get("display") in ("chart", "table") else "chart", percent, draft.get("note") or "",
+            not draft.get("graph_id"), None)
 
 
 def _line_dict(line: ind.Line, indicator: ind.Indicator) -> dict:

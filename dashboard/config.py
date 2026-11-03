@@ -64,6 +64,8 @@ class Settings:
     versions_keep: int = field(default_factory=lambda: _env_int("DATA_VERSIONS_KEEP", 0))
     workspace_db_path: str = field(default_factory=lambda: os.getenv("WORKSPACE_DB_PATH", ""))
     uploads_dir: str = field(default_factory=lambda: os.getenv("UPLOADS_DIR", ""))
+    # My files (models/library.py): storage per user, in MB; 0 means no limit. Files live under <uploads>/library/.
+    library_quota_mb: int = field(default_factory=lambda: _env_int("LIBRARY_QUOTA_MB", 500))
 
     # Accounts and sign-in (auth/users.py, dashboard/auth.py)
     users_db_path: str = field(default_factory=lambda: os.getenv("USERS_DB_PATH", str(USERS_DB_PATH)))
@@ -74,6 +76,23 @@ class Settings:
     secure_cookies: bool = field(default_factory=lambda: _env_bool("SESSION_COOKIE_SECURE"))
     # Minutes without a click before a sign-in ends (background polling doesn't count); 0 turns it off.
     session_idle_minutes: int = field(default_factory=lambda: _env_int("SESSION_IDLE_MINUTES", 60))
+
+    # Google sign-in and Drive (auth/google.py, dashboard/google_auth.py; set-up steps in docs/GOOGLE_SETUP.md).
+    # Nothing Google is switched on until both the client id and secret are set.
+    # AUTH_MODE: "password" (default), "both" (password or Google), or "google" (Google only; no password form).
+    auth_mode: str = field(default_factory=lambda: os.getenv("AUTH_MODE", "password").strip().lower())
+    google_client_id: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", "").strip())
+    google_client_secret: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET", "").strip())
+    # The dashboard's public address (https://dashboard.example.org); the callback is <this>/auth/google/callback.
+    # Empty: taken from each request, which only suits localhost (register http://localhost:8050/auth/google/callback).
+    google_redirect_base: str = field(default_factory=lambda: os.getenv("GOOGLE_REDIRECT_BASE", "").strip().rstrip("/"))
+    # Google Workspace domains allowed to sign in (comma separated, e.g. "usps.gov"); empty: any verified Google account
+    # that matches an account's email.
+    google_allowed_domains: tuple = field(default_factory=lambda: tuple(
+        d.strip().lower() for d in os.getenv("GOOGLE_ALLOWED_DOMAINS", "").split(",") if d.strip()))
+    # Role for accounts made automatically on a first Google sign-in (viewer, analyst or reviewer); empty: only
+    # people an administrator added (by email) can sign in. Never an admin role.
+    google_signup_role: str = field(default_factory=lambda: os.getenv("GOOGLE_SIGNUP_ROLE", "").strip().lower())
 
     # Activity log (auth/audit.py): sign-ins, page visits and actions, for administrators.
     audit_db_path: str = field(default_factory=lambda: os.getenv("AUDIT_DB_PATH", str(AUDIT_DB_PATH)))
@@ -86,6 +105,21 @@ class Settings:
     # Set true only behind a reverse proxy you run: then X-Forwarded-For gives the client's address
     # (for the activity log and sign-in limits), and /setup is refused, since every request looks local.
     behind_proxy: bool = field(default_factory=lambda: _env_bool("BEHIND_PROXY"))
+
+    @property
+    def google_configured(self) -> bool:
+        """Whether Google credentials are set (Drive saving works in every AUTH_MODE once they are)."""
+        return bool(self.google_client_id and self.google_client_secret)
+
+    @property
+    def google_login(self) -> bool:
+        """Whether the sign-in page offers Google."""
+        return self.google_configured and self.auth_mode in ("both", "google")
+
+    @property
+    def password_login(self) -> bool:
+        """Whether username + password sign-in is allowed (off only in AUTH_MODE=google with Google configured)."""
+        return not (self.google_login and self.auth_mode == "google")
 
     @property
     def data_mode(self) -> str:

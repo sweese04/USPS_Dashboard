@@ -37,12 +37,15 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `dashboard/{indicator_view,charts,theme,components,report_pdf}.py` | Shared views, Plotly theme, PDF builder |
 | `dashboard/assistant.py` | The AI assistant's tools (run as the signed-in user) |
 | `auth/users.py` | Roles, `PERMISSIONS`, `UserStore` (SQLite: accounts + server-side sessions) |
+| `auth/google.py`, `dashboard/google_auth.py` | Google sign-in (OIDC) and Drive saving; **off** until GOOGLE_CLIENT_ID/SECRET are set (docs/GOOGLE_SETUP.md) |
 | `auth/audit.py` | `AuditLog`: append-only, HMAC-chained activity log (SQLite) |
 | `models/repository.py` | **All SQL** against the HDS data (`AnalyticsRepository`) |
 | `models/changes.py`, `requests.py`, `publishing.py` | Change-request operations, their store, approve/publish |
 | `models/indicators.py` | Topics graph definitions and the loader that stitches series |
 | `models/forecast.py` | Pure-numpy forecasting formulas and back-testing |
 | `models/tabular.py`, `matching.py` | Reading uploads/pastes into a grid; matching to published tables |
+| `models/library.py` | **My files**: each user's private Drive-style storage (folders, reports, charts, graph drafts, sheets) |
+| `dashboard/library_view.py` | The "Save to My files" button for charts; `dashboard/pages/files.py` is the page |
 | `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic), agent loop, write-ups, sheet scan |
 | `utils/db.py` | `DuckDBManager` (per-thread cursors, `switch()`), `QueryCache` |
 | `utils/versions.py` | `DataVersions`: published DB files, `CURRENT` pointer, publish/rollback |
@@ -83,6 +86,11 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   string (`html.escape`, Jinja autoescape). Dash components escape for you; don't use
   `dangerously_allow_html`.
 - **CSP**: no inline `<script>` or event handlers in Dash output; put JS in `dashboard/assets/*.js`.
+- **Google**: all Google HTTP goes through `auth.google.transport` (tests swap in a fake). Never trust an ID token
+  without `verify_id_token`; match accounts by `google_sub` first, then verified email (see `dashboard/google_auth.py`).
+  `AUTH_MODE=google` turns password sign-in off: keep `Settings.password_login` the single switch for that.
+- **My files are owner-only.** Every `LibraryStore` method takes the acting `User` and refuses other people's
+  ids; never read `library_items` without `owner_id`. File bytes are stored under random names, never the user's.
 - File paths built from user input go through `assistant.safe_name` / `chat_folder` (or an
   equivalent allow-list) and are checked to stay inside their folder.
 

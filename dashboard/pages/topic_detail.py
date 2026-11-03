@@ -19,7 +19,8 @@ from dashboard import command_hub as hub
 from dashboard import forecast_explain, report_pdf
 from dashboard import indicator_view as iv
 from dashboard.auth import audit, can
-from dashboard.components import callout, chart_type_picker, data_table, graph, page_header, panel
+from dashboard.library_view import register_save_chart, save_button
+from dashboard.components import callout, chart_type_picker, data_table, explainer, graph, page_header, panel
 from dashboard.state import FILTER_STORE, STATE_INPUTS, current_repo
 from models import indicators as ind
 from models.repository import AnalyticsRepository, HdsFilters
@@ -42,7 +43,8 @@ def layout(indicator_id: str = None, **_kwargs) -> html.Div:
     indicator = ind.find(current_repo(), indicator_id)
     back = dcc.Link("← All topics", href="/topics", className="topic-back")
     if indicator is None:
-        return html.Div([back, callout("That topic doesn't exist. Pick one from the Topics page.", tone="warn")], className="stack")
+        return html.Div([back, callout("We couldn't find that graph. It may have been renamed or removed in a newer version of the "
+                                       "data. Go back to the Topics page and pick a graph from there.", tone="warn")], className="stack")
     lines = hub.catalog([], [hub.item(line.name, line.name) for line in indicator.shown_lines], multi=True)
     return html.Div(
         [
@@ -52,7 +54,7 @@ def layout(indicator_id: str = None, **_kwargs) -> html.Div:
             html.Div(
                 [
                     hub.command_hub(
-                        "topic-lines", "Lines shown", title=indicator.title, placeholder="Search lines; pick as many as you like",
+                        "topic-lines", "Lines shown", title=indicator.title, placeholder="Search the lines and pick as many as you like",
                         persist=False, value=[line.name for line in indicator.shown_lines], contents=lines, shortcut=True, class_name="span-2",
                     ),
                     html.Div(
@@ -74,10 +76,13 @@ def layout(indicator_id: str = None, **_kwargs) -> html.Div:
                 className="card controls grid-3",
             ),
             panel(
-                "Trend", graph("topic-chart", height=440), subtitle=f"{indicator.unit}. Each year uses the newest report that printed it.",
-                actions=chart_type_picker("topic-chart-type"),
+                "Trend", graph("topic-chart", height=440),
+                subtitle=f"Measured in {iv.unit_phrase(indicator.unit)}. Each point is the value for that year as printed "
+                         "by the newest report that covered it. Hover over a point to see its exact value, or drag across the chart to zoom in.",
+                actions=html.Div([chart_type_picker("topic-chart-type"), save_button("topic")], className="panel-actions-row"),
             ),
             html.Div(id="topic-notes"),
+            _about(indicator),
             panel(
                 "AI write-up",
                 html.Div(
@@ -86,24 +91,29 @@ def layout(indicator_id: str = None, **_kwargs) -> html.Div:
                                   html.Button("✦  Draft with AI", id="topic-ai-draft", className="btn btn-primary", n_clicks=0)],
                                  className="ai-bar"),
                         dcc.Loading(html.Div(id="topic-ai-error"), type="dot", color="#22d3ee"),
-                        dcc.Textarea(id="topic-ai-text", className="ai-text", placeholder="Draft with AI, or write your own summary. It goes into the PDF export, and every number is checked against the data."),
+                        dcc.Textarea(id="topic-ai-text", className="ai-text", placeholder="Select \"Draft with AI\" for a first draft, or write your own summary here. Whatever is in this box goes into the PDF export, and every number you type is checked against the data as you write."),
                         html.Div(id="topic-ai-check", className="ai-check"),
                     ],
                     className="stack-tight",
                 ),
-                subtitle="Drafted only from the numbers on this page. Edit it freely; numbers that don't match the data are flagged.",
+                subtitle="A short written summary of this graph. The AI is given only the numbers shown on this page, so it can't draw "
+                         "on outside sources. You can edit the draft freely, and any number that doesn't match the data is flagged so "
+                         "you can fix it before exporting.",
             ),
             html.Div(
                 [
-                    panel("The numbers", data_table("topic-table")),
-                    panel("Where this comes from", html.Div(id="topic-sources", className="topic-sources")),
+                    panel("The numbers", data_table("topic-table"),
+                          subtitle="Every value drawn on the chart, one row per year with the newest year first. Select a column heading to sort by it."),
+                    panel("Where this comes from", html.Div(id="topic-sources", className="topic-sources"),
+                          subtitle="The report tables that supplied these numbers, so you can check any value against the original."),
                 ],
                 className="grid-2",
             ),
             panel(
                 "How the forecast is calculated",
                 html.Div(id="topic-explain"),
-                subtitle="The formula behind each line, its fitted numbers, how it was chosen and how the likely range is worked out.",
+                subtitle="Forecasts are calculated in plain sight. For each line you can see the formula used, the numbers it was "
+                         "fitted with, how it was chosen over the alternatives, and how its likely range was worked out.",
             ),
         ],
         className="stack",
@@ -113,6 +123,8 @@ def layout(indicator_id: str = None, **_kwargs) -> html.Div:
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     """Callbacks for the chart and table, the AI write-up and its check, and the PDF export."""
     hub.register(app, "topic-lines")
+    register_save_chart(app, "topic", "topic-chart", [State("topic-id", "data")],
+                        lambda indicator_id: getattr(ind.find(repo, indicator_id), "title", "Topic chart"), page="topic")
 
     def view_for(indicator_id, lines, forecast_on, filter_state):
         """The indicator computed for the page's current choices (None if the id no longer exists)."""
@@ -140,7 +152,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         if view is None:
             return iv.figure(iv.View(None, None, [])), None, [], [], None, None  # type: ignore[arg-type]
         if not view.chosen:
-            message = "Pick at least one line" if not lines else "No data for the current filters"
+            message = "Pick at least one line above to draw the chart" if not lines else "None of the chosen lines has data within the current filters"
             return iv.figure(view, empty_message=message), None, [], [], iv.sources(view.df), None
         caveats, notes = view.caveats, view.notes
         note_box = html.Div([callout(" ".join(caveats))] + ([callout(" ".join(notes), tone="warn")] if notes else []), className="stack") if caveats or notes else None
@@ -149,9 +161,10 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
             explain = forecast_explain.explain(view.results, percent=view.indicator.percent)
         else:
             explain = html.P(
-                f"No forecast is shown. Tick \"Show the next {HORIZON} years\" above to see the formula, its fitted numbers "
-                "and the likely range for each line. The reported values themselves aren't calculated: each year is the value "
-                "printed by the newest report that covered it (listed under \"Where this comes from\").",
+                f"No forecast is being shown right now. Tick \"Show the next {HORIZON} years\" at the top of the page to add one; "
+                "this panel will then show the formula used for each line, the numbers it was fitted with, and how its likely range "
+                "was worked out. The reported values on the chart are not calculated at all: each year is the value printed by the "
+                "newest report that covered it, as listed under \"Where this comes from\".",
                 className="guide-text",
             )
         return iv.figure(view, chart_type), note_box, rows, columns, iv.sources(view.df), explain
@@ -160,7 +173,8 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     def ai_status(_indicator_id):
         """The model's status next to the Draft button; the button is off for accounts without the "ai" permission."""
         if not can("ai"):
-            return html.Span([html.I(className="ai-dot off"), "AI write-ups need an Analyst, Reviewer, Administrator or Root account."]), True
+            return html.Span([html.I(className="ai-dot off"), "AI write-ups need an Analyst, Reviewer, Administrator or Root account. "
+                                                               "You can still write your own summary in the box below."]), True
         return status_line()
 
     @app.callback(
@@ -179,17 +193,19 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         # the model for minutes; see auth/users.py). A disabled button isn't enough: the callback can be called directly.
         if not can("ai"):
             audit("draft AI write-up", category="security", target=indicator_id or "", outcome="denied", detail={"needs": "ai"})
-            return "", callout("AI write-ups need an Analyst, Reviewer, Administrator or Root account.", tone="warn")
+            return "", callout("AI write-ups need an Analyst, Reviewer, Administrator or Root account. Ask an administrator if you "
+                               "need access.", tone="warn")
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None or not view.chosen:
-            return "", callout("Pick at least one line with data first.", tone="warn")
+            return "", callout("There is nothing to write about yet. Pick at least one line that has data within the current filters, then try again.", tone="warn")
         provider = providers.get_provider()
         started = time.perf_counter()
         try:
             text = writer.draft_section(provider, view.indicator, writer.facts(view.indicator, view.lines(), view.results))
         except providers.AIError as exc:
             return "", callout(str(exc), tone="warn")
-        return text, html.Div(f"Drafted by {provider.description} in {time.perf_counter() - started:.0f} s.", className="ai-note")
+        return text, html.Div(f"Drafted by {provider.description} in {time.perf_counter() - started:.0f} seconds. Read it through "
+                              "and edit anything that doesn't sound right before you export.", className="ai-note")
 
     @app.callback(
         Output("topic-ai-check", "children"),
@@ -224,7 +240,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         """Export -> the page as a one-section PDF, with the write-up if there is one."""
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None:
-            return None, "Unknown topic."
+            return None, "That graph no longer exists, so there is nothing to export."
         filters = HdsFilters.from_state(filter_state)
         text = (text or "").strip() or None
         check = writer.check(text, writer.facts(view.indicator, view.lines(), view.results)) if text else None
@@ -237,7 +253,21 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
             return None, callout(str(exc), tone="warn")
         filename = f"{view.indicator.id}-{time.strftime('%Y%m%d')}.pdf"
         audit("download report", category="report", target=filename, detail={"topic": view.indicator.id, "lines": lines, "forecast": bool(forecast_on)})
-        return dcc.send_bytes(pdf, filename), f"Saved {filename} ({page_count(pdf)} pages)."
+        pages = page_count(pdf)
+        return dcc.send_bytes(pdf, filename), f"Downloaded {filename} ({pages} page{'s' if pages != 1 else ''}). Check your browser's downloads."
+
+
+def _about(indicator: ind.Indicator):
+    """The "About this graph" panel: what it measures, why it was chosen and how to read it (built-in graphs), else the question."""
+    text = ind.about(indicator)
+    if text:
+        body = explainer([("What it measures", text.get("what")), ("Why this graph", text.get("why")), ("How to read it", text.get("read"))])
+    else:
+        by = f"It was built by {indicator.author} in the Graph builder" if indicator.author else "It was built in the Graph builder"
+        body = explainer([("What it measures", indicator.question),
+                          ("Where it comes from", by + " and approved by a reviewer before it was published. Its lines are listed "
+                                                  "under \"Lines shown\" above, and its source tables under \"Where this comes from\" below.")])
+    return panel("About this graph", body, subtitle="What this graph shows, why it is on the Topics page, and what to look for when you read it.")
 
 
 def status_line():
@@ -249,14 +279,15 @@ def status_line():
 def check_display(check: writer.Check):
     """The number check's result as a line under the write-up, with unmatched numbers highlighted."""
     if not check.verified and not check.unverified:
-        return html.Span("No numbers to check.", className="ai-ok")
+        return html.Span("There are no numbers in the text to check.", className="ai-ok")
     if check.ok:
-        return html.Span(f"✓ All {len(check.verified)} numbers match the data.", className="ai-ok")
+        return html.Span(f"✓ All {len(check.verified)} number{'s' if len(check.verified) != 1 else ''} in the text match the data.", className="ai-ok")
     return html.Div(
         [
             html.Span(f"⚠ {len(check.unverified)} number{'s' if len(check.unverified) != 1 else ''} couldn't be matched to the data: ", className="ai-bad"),
             *[html.Mark(t, className="ai-flag") for t in check.unverified],
-            html.Span(f" ({len(check.verified)} matched.) Check or edit them before exporting; they're highlighted in the PDF.", className="ai-hint"),
+            html.Span(f" ({len(check.verified)} matched.) Please check or correct these before exporting. If you export anyway, "
+                      "they are highlighted in the PDF so readers know they weren't confirmed.", className="ai-hint"),
         ]
     )
 

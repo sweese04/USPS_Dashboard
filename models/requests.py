@@ -82,11 +82,11 @@ class Request:
 def can_review(user: Optional[User], request: Request) -> Optional[str]:
     """Why `user` may not approve or reject `request`, or None if they may."""
     if user is None or not user.can("review"):
-        return "Only reviewers can approve or reject requests."
+        return "Only reviewers (Reviewer and Root accounts) can approve or reject requests."
     if request.status != "submitted":
-        return f"This request is {request.status_label.lower()}, not waiting for review."
+        return f"This request is {request.status_label.lower()}, so there is nothing to review."
     if request.author_id == user.id and not user.can("manage_admins"):
-        return "Someone else has to review your own request."
+        return "You can't review your own request. Another reviewer has to approve or reject it, so every change is checked by a second person."
     return None
 
 
@@ -142,11 +142,11 @@ class RequestStore:
         """Save a new request as a draft, or submit it straight away (refused with blocking problems)."""
         if not author.can("contribute"):
             self._log("save draft", author, "new", outcome="denied", detail={"kind": kind})
-            raise RequestError("Your account can't propose changes.")
+            raise RequestError("Your account can't propose changes to the data. Ask an administrator if you need Analyst access.")
         if not (title or "").strip():
-            raise RequestError("Give the request a title.")
+            raise RequestError("Please give the request a short title that says what it changes.")
         if submit and any(p.get("blocking") for p in problems):
-            raise RequestError("Fix the problems marked as blocking before submitting; you can save a draft meanwhile.")
+            raise RequestError("Please fix the problems marked \"Must fix\" before submitting. You can save the request as a draft in the meantime.")
         now = _now()
         new_id = self._write(
             "INSERT INTO requests (kind, title, message, ops, problems, status, author_id, author, created_at, updated_at, submitted_at)"
@@ -161,7 +161,7 @@ class RequestStore:
         """Author: send a draft for review."""
         request = self._own(request_id, user, "draft")
         if any(p.get("blocking") for p in request.problems):
-            raise RequestError("This draft has blocking problems; fix them in a new request.")
+            raise RequestError("This draft has problems marked \"Must fix\", so it can't be submitted. Make the corrections in a new request instead.")
         now = _now()
         self._write("UPDATE requests SET status = 'submitted', submitted_at = ?, updated_at = ? WHERE id = ?", now, now, request.id)
         self._log("submit request", user, request.id, detail={"title": request.title})
@@ -181,9 +181,9 @@ class RequestStore:
             raise RequestError("That request no longer exists.")
         if request.author_id != user.id:
             self._log("delete request", user, request.id, outcome="denied")
-            raise RequestError("Only the author can delete a request.")
+            raise RequestError("Only the person who wrote a request can delete it.")
         if request.status not in ("draft", "rejected"):
-            raise RequestError("Only drafts and rejected requests can be deleted.")
+            raise RequestError("Only drafts and rejected requests can be deleted. Published changes stay in the history permanently.")
         self._write("DELETE FROM requests WHERE id = ?", request.id)
         self._log("delete request", user, request.id, detail={"title": request.title})
 
@@ -191,7 +191,7 @@ class RequestStore:
         """Reviewer: reject with a comment (required, so the author knows what to fix)."""
         request = self._reviewable(request_id, reviewer)
         if not (comment or "").strip():
-            raise RequestError("Say why it's rejected, so the author knows what to fix.")
+            raise RequestError("Please say why you are rejecting it, so the author knows what to fix.")
         now = _now()
         self._write(
             "UPDATE requests SET status = 'rejected', reviewer_id = ?, reviewer = ?, reviewed_at = ?, review_comment = ?, updated_at = ? WHERE id = ?",
@@ -232,7 +232,7 @@ class RequestStore:
             raise RequestError("That request no longer exists.")
         if request.author_id != user.id:
             self._log("change request", user, request.id, outcome="denied", detail={"reason": "not the author"})
-            raise RequestError("Only the author can do that.")
+            raise RequestError("Only the person who wrote this request can do that.")
         if request.status != status:
             raise RequestError(f"This request is {request.status_label.lower()}.")
         return request

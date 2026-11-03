@@ -3,8 +3,8 @@
 Decorative only: the terrain, state lines and cities don't come from the survey
 data. The images are rendered by `scripts/build_welcome_map.py`; this module stacks
 them into the table's glass slab (welcome.css tones them bronze and brass), and
-`assets/welcome.js` plays the entrance (click,
-scroll or press Enter) before navigating to the Overview (Topics, for viewer accounts).
+`assets/welcome.js` plays the entrance (click, scroll or press Enter) before
+navigating to Topics, the dashboard's home page for every account.
 """
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from functools import lru_cache
 import dash
 from dash import Dash, dcc, html
 
-from dashboard import auth
 from dashboard.components import brand_logo
 from dashboard.welcome_map import CITIES, MAP_H, MAP_W, ROUTES, city_position
 
@@ -24,8 +23,9 @@ ICON = "◇"
 SECTION = "Explore"
 PERMISSION = "explore"
 
-ENTER_HREF = "/overview"
-VIEWER_HREF = "/topics"  # viewers can't open the Overview
+# Where the entrance lands: Topics is the home page (every role can open it). The Overview stays in the
+# Analyst workspace section of the sidebar.
+ENTER_HREF = "/topics"
 SLAB_LAYERS = 14  # stacked copies of the land shape that make the glass edge
 
 
@@ -56,13 +56,14 @@ def layout(**_kwargs) -> html.Div:
                     brand_logo("wm-seal"),
                     html.Div("United States Postal Service", className="wm-eyebrow"),
                     html.H1("Household Diary Study", className="wm-title"),
-                    html.P("Four decades of how America's households send and receive mail.", className="wm-subtitle"),
+                    html.P("Nearly four decades of how America's households send and receive mail, gathered from the Postal "
+                           "Service's yearly survey and brought together in one place to explore.", className="wm-subtitle"),
                     html.Button("Enter the archive", id="welcome-enter", className="wm-enter", type="button"),
-                    html.Div("Or click anywhere, or scroll down", className="wm-hint"),
+                    html.Div("You can also click anywhere or scroll down to go in", className="wm-hint"),
                 ],
                 className="wm-hero",
             ),
-            dcc.Link("Overview", href=ENTER_HREF if auth.can("workspace") else VIEWER_HREF, id="welcome-go", className="wm-go"),
+            dcc.Link("Topics", href=ENTER_HREF, id="welcome-go", className="wm-go"),
         ],
         id="welcome",
         className="welcome",

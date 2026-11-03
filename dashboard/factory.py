@@ -27,13 +27,14 @@ from dash import Dash, html
 
 from auth.audit import AuditLog
 from auth.users import UserStore
-from dashboard import auth, security, theme  # noqa: F401  (theme registers the Plotly template)
+from dashboard import auth, google_auth, security, theme  # noqa: F401  (theme registers the Plotly template)
 from dashboard.components import FONT_CSS
 from dashboard.config import DATA_DIR, Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
 from dashboard.pages import PAGES, required_permission
 from models.publishing import DataService, start_history
 from models.repository import AnalyticsRepository, HdsFilters
+from models.library import LibraryStore
 from models.requests import RequestStore
 from models.schema import ensure_schema
 from utils.db import DuckDBManager, QueryCache
@@ -122,6 +123,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     activity = AuditLog(cfg.audit_db_path, auth.app_secret(cfg))
     activity.prune(cfg.audit_retention_days)
     data = DataService(db, versions, RequestStore(paths.workspace, audit=activity), repo, audit=activity)
+    library = LibraryStore(paths.workspace, paths.uploads / "library", quota_bytes=cfg.library_quota_mb * 1024 * 1024, audit=activity)
 
     app = Dash(
         __name__,
@@ -136,7 +138,8 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
 
     security.init_app(app.server, cfg)  # first, so cross-site and oversized requests are refused before anything else runs
     auth.init_app(app, cfg, users, activity)
-    app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads)
+    google_auth.init_app(app, cfg, users)  # Google sign-in and Drive; inert until GOOGLE_CLIENT_ID/SECRET are set
+    app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads, cx_library=library)
     app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
         permission = required_permission(page)  # checked on the server for the page and each of its callbacks
@@ -167,6 +170,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     app.users = users
     app.audit = activity
     app.data = data
+    app.library = library
     activity.record("server started", category="security", username="system", detail={"data": cfg.data_mode, "version": data.version})
     logger.info("App ready (%s data, version %s: %s)", cfg.data_mode, data.version, db.database_path)
     return app

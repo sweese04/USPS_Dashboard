@@ -7,7 +7,8 @@
 Everything written (accounts, versions, requests, uploads) lives in a throwaway
 temp folder, so the real data/ folder is never touched (--live only reads it). Accounts: root, reviewer, analyst,
 viewer, admin, all with the password "check-pass-1". Two requests are waiting
-for review: a pasted table and a Topics graph. Used by scripts/screenshots.py.
+for review: a pasted table and a Topics graph. The analyst's My files holds a
+folder, a chart, a graph draft and a spreadsheet. Used by scripts/screenshots.py.
 """
 from __future__ import annotations
 
@@ -57,6 +58,21 @@ for title, ops, message in (("Add FY2025 total mail volume", [table], "From the 
     problems = [{"message": p.message, "blocking": p.blocking} for p in changes.check(app.app.repo, ops)]
     data.requests.create(accounts["analyst"], kind=changes.kind_of(ops), title=title, message=message, ops=ops, problems=problems,
                          submit=not any(p["blocking"] for p in problems))  # the samples are written for mock data
+
+# The analyst's My files: a folder, a saved chart, a graph draft and a spreadsheet, for screenshots.
+import json  # noqa: E402
+
+from dashboard import indicator_view as iv  # noqa: E402
+from models.repository import HdsFilters  # noqa: E402
+
+files, analyst = app.app.library, accounts["analyst"]
+folder = files.create_folder(analyst, "Mail volume work")
+# The sample graph above: built on the mock tables, so the chart has data (the seed Topics graphs have none in mock mode).
+figure = json.loads(iv.figure(iv.compute(app.app.repo, graph, None, True, HdsFilters())).to_json())
+files.save_json(analyst, "chart", "First-Class and Marketing Mail, with forecast", figure, parent_id=folder.id, meta={"page": "topic"})
+files.save_json(analyst, "graph", graph.title, {"lines": [line.__dict__ for line in graph.lines], "title": graph.title, "topic": graph.topic,
+                                               "question": graph.question, "unit": graph.unit, "display": "chart", "percent": []})
+files.save_bytes(analyst, "sheet", "FY2025 volumes.csv", b"Class,2025\nFirst-Class Mail,44.0\nMarketing Mail,59.0\n", meta={"filename": "volumes.csv"})
 
 print(f"Accounts in {HOME}; password {PASSWORD}", flush=True)
 app.main()

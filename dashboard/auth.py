@@ -43,7 +43,8 @@ from dashboard.config import Settings
 
 logger = logging.getLogger(__name__)
 
-PUBLIC_PATHS = {"/login", "/logout", "/setup", "/healthz", "/_favicon.ico"}
+# The Google routes are public because the sign-in starts (and Google returns) before anyone is signed in.
+PUBLIC_PATHS = {"/login", "/logout", "/setup", "/healthz", "/_favicon.ico", "/auth/google/login", "/auth/google/callback"}
 PUBLIC_PREFIXES = ("/assets/",)  # the login page's stylesheets; nothing private is kept there
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
 PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded", "X-Forwarded-Host")
@@ -94,10 +95,14 @@ def can(permission: str) -> bool:
 def access_denied(permission: str) -> html.Div:
     """The "No access" page body, naming what the page needs and what the account is."""
     user = current_user()
-    yours = f"Your account is {user.role_label}." if user else "You're not signed in."
+    yours = (f"Your account is {'an' if user.role_label[0] in 'AEIOU' else 'a'} {user.role_label} account." if user
+             else "You're not signed in.")
     needs = PERMISSION_LABELS.get(permission, permission)
     return html.Div(
-        page_header("No access", f"This page needs {needs}. {yours} Ask an administrator if you need access.", eyebrow="Account"),
+        page_header("No access", f"This page is available to {needs}. {yours}",
+                    intro="Each account has a role that decides which pages it can open, so that people only see the tools they need. "
+                          "If you need this page for your work, ask an administrator to change your role. In the meantime, the pages "
+                          "you can open are listed in the sidebar.", eyebrow="Account"),
         className="stack",
     )
 
@@ -207,17 +212,21 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
         target = _safe_next(request.values.get("next"))
         if g.user:
             return redirect(target)
-        error, notice, username = None, None, ""
+        error, notice, username = session.pop("google_error", None), None, ""  # set by dashboard/google_auth.py
         if request.args.get("signed_out"):
             notice = "You're signed out."
-        if request.method == "POST":
+        if request.method == "POST" and not cfg.password_login:  # AUTH_MODE=google: the form isn't offered, so refuse a crafted one
+            error = "Sign in with Google."
+            audit("sign in", category="security", outcome="denied", username=request.form.get("username", "")[:64] or "anonymous",
+                  detail={"reason": "password sign-in is turned off (AUTH_MODE=google)"})
+        elif request.method == "POST":
             username = request.form.get("username", "").strip()[:64]
             name, client = username.lower(), request.remote_addr
             if not _csrf_ok():
-                error = "The form expired. Try again."
+                error = "The form expired because it was open for too long. Please try again."
                 audit("sign in", category="auth", username=username or "anonymous", outcome="failed", detail={"reason": "form expired"})
             elif per_pair.locked((client, name)) or per_name.locked(name) or per_client.locked(client):
-                error = "Too many failed attempts. Wait a few minutes, then try again."
+                error = "Too many failed attempts. For your account's safety, please wait a few minutes before trying again."
                 audit("sign in", category="security", username=username or "anonymous", outcome="denied", detail={"reason": "locked out"})
             else:
                 user = store.authenticate(username, request.form.get("password", ""))
@@ -234,7 +243,7 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
                 audit("sign in", category="auth", username=username or "anonymous", outcome="failed", detail={"reason": reason},
                       user=known)
                 logger.warning("Failed sign-in for %r from %s", username, request.remote_addr)
-                error = "That username and password don't match an enabled account."
+                error = "That username and password don't match an enabled account. Check for typing mistakes and that Caps Lock is off."
         return _render("login", cfg, error=error, notice=notice, username=username, next=target), 401 if error else 200
 
     @server.route("/setup", methods=["GET", "POST"])
@@ -246,26 +255,30 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
         local = request.remote_addr in LOCAL_ADDRESSES and not cfg.behind_proxy and not any(h in request.headers for h in PROXY_HEADERS)
         if request.method == "POST" and not local:
             audit("create root account", category="security", outcome="denied", detail={"reason": "not from this machine"})
-        error, username, display_name = None, "", ""
+        error, username, display_name, email = None, "", "", ""
         if request.method == "POST" and local:
             username = request.form.get("username", "").strip()
             display_name = request.form.get("display_name", "").strip()
+            email = request.form.get("email", "").strip()
             password = request.form.get("password", "")
             if not _csrf_ok():
-                error = "The form expired. Try again."
-            elif password != request.form.get("confirm", ""):
-                error = "The passwords don't match."
+                error = "The form expired because it was open for too long. Please try again."
+            elif cfg.password_login and password != request.form.get("confirm", ""):
+                error = "The two passwords don't match. Please type the same password in both boxes."
             else:
                 try:
-                    user = store.create(username, password, "root", display_name)
+                    # AUTH_MODE=google: root signs in with the Google account given here, so it gets no password.
+                    user = store.create(username, password if cfg.password_login else None, "root", display_name, email=email or None)
                 except UserError as exc:
                     error = str(exc)
                 else:
-                    _start_session(store, cfg, user)
-                    audit("create root account", category="admin", user=user, target=user.username)
+                    audit("create root account", category="admin", user=user, target=user.username, detail={"google_email": user.email})
                     logger.info("Root account created: %s", user.username)
+                    if not cfg.password_login:
+                        return redirect("/auth/google/login")
+                    _start_session(store, cfg, user)
                     return redirect("/")
-        return _render("setup", cfg, error=error, local=local, username=username, display_name=display_name), 200 if local else 403
+        return _render("setup", cfg, error=error, local=local, username=username, display_name=display_name, email=email), 200 if local else 403
 
     @server.route("/logout")
     def logout():
@@ -449,6 +462,7 @@ class _Recent:
 def _render(kind: str, cfg: Settings, **context) -> str:
     logo, logo_alt = brand_logo_src()
     return render_template_string(PAGE, kind=kind, app_name=cfg.app_name, csrf=_csrf_token(), min_password=MIN_PASSWORD, font_css=FONT_CSS,
+                                  google=cfg.google_login, password=cfg.password_login, google_drive=cfg.google_configured,
                                   logo=logo, logo_alt=logo_alt, **context)
 
 
@@ -475,9 +489,16 @@ PAGE = """<!doctype html>
     <section class="auth-card">
     {% if kind == 'login' %}
       <h1 class="auth-title">Sign in</h1>
-      <p class="auth-sub">Use the account an administrator made for you.</p>
+      <p class="auth-sub">{% if password %}Sign in with the username and password an administrator created for you{% if google %}, or with your organization's Google account{% endif %}.{% else %}Sign in with your organization's Google account.{% endif %} Your role decides which pages you can open once you're in.</p>
       {% if notice %}<div class="auth-msg auth-msg-ok" role="status">{{ notice }}</div>{% endif %}
       {% if error %}<div class="auth-msg auth-msg-error" role="alert">{{ error }}</div>{% endif %}
+      {% if google %}
+      <a class="auth-btn auth-btn-google" href="/auth/google/login?next={{ next | urlencode }}">
+        <span class="auth-google-mark" aria-hidden="true">G</span> Sign in with Google
+      </a>
+      {% if password %}<div class="auth-or"><span>or</span></div>{% endif %}
+      {% endif %}
+      {% if password %}
       <form method="post" action="/login" class="auth-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="next" value="{{ next }}">
@@ -487,11 +508,12 @@ PAGE = """<!doctype html>
         <input class="auth-input" id="password" name="password" type="password" autocomplete="current-password" required {% if username %}autofocus{% endif %}>
         <button class="auth-btn" type="submit">Sign in</button>
       </form>
-      <p class="auth-foot">Forgot your password? An administrator can reset it.</p>
+      <p class="auth-foot">Forgot your password? Ask an administrator to reset it for you. You can then choose a new one under My account.</p>
+      {% endif %}
     {% else %}
       <h1 class="auth-title">Create the root account</h1>
       {% if local %}
-      <p class="auth-sub">No accounts exist yet. This first account is root: it can do everything, including making administrator accounts.</p>
+      <p class="auth-sub">Welcome. No accounts exist yet, so this first account will be the root account. Root can do everything, including creating administrator accounts, approving any change and rolling the data back, so choose a strong password and keep it safe.</p>
       {% if error %}<div class="auth-msg auth-msg-error" role="alert">{{ error }}</div>{% endif %}
       <form method="post" action="/setup" class="auth-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -499,15 +521,24 @@ PAGE = """<!doctype html>
         <input class="auth-input" id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
         <label class="auth-label" for="display_name">Display name <span class="auth-optional">optional</span></label>
         <input class="auth-input" id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name">
+        {% if google_drive %}
+        <label class="auth-label" for="email">Google email {% if password %}<span class="auth-optional">optional</span>{% endif %}</label>
+        <input class="auth-input" id="email" name="email" type="email" value="{{ email }}" autocomplete="email" {% if not password %}required{% endif %}>
+        {% endif %}
+        {% if password %}
         <label class="auth-label" for="password">Password</label>
         <input class="auth-input" id="password" name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" required>
         <label class="auth-label" for="confirm">Confirm password</label>
         <input class="auth-input" id="confirm" name="confirm" type="password" autocomplete="new-password" minlength="{{ min_password }}" required>
-        <p class="auth-hint">At least {{ min_password }} characters.</p>
+        <p class="auth-hint">Use at least {{ min_password }} characters. A long phrase that is easy for you to remember works well.</p>
         <button class="auth-btn" type="submit">Create account and sign in</button>
+        {% else %}
+        <p class="auth-hint">This dashboard signs in with Google only. After you create the account, you'll be sent to Google to sign in with the email address above.</p>
+        <button class="auth-btn" type="submit">Create account, then sign in with Google</button>
+        {% endif %}
       </form>
       {% else %}
-      <p class="auth-sub">No accounts exist yet. For safety, the root account can only be created from the computer running the dashboard: open this page there, or run</p>
+      <p class="auth-sub">No accounts exist yet. For safety, the root account can only be created from the computer the dashboard runs on, so that nobody else on the network can claim it first. Open this page on that computer, or run this command there:</p>
       <pre class="auth-code">python -m auth.users create &lt;username&gt; --role root</pre>
       {% endif %}
     {% endif %}

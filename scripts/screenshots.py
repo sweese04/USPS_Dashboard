@@ -2,6 +2,10 @@
 
     python scripts/serve_check.py            # in another terminal
     python scripts/screenshots.py            # writes screenshots/*.png
+    python scripts/screenshots.py my_files   # only shots whose file name contains "my_files"
+
+With the server started with GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / AUTH_MODE=both, set
+CHECK_GOOGLE=1 here to take the Google sign-in shots instead (login_google.png, my_files_drive.png).
 
 Signs in through the real login form, hands the session cookie to headless
 Chrome over the DevTools protocol, and saves each page to screenshots/.
@@ -41,6 +45,9 @@ box.dispatchEvent(new Event('input', {bubbles: true}));
 setTimeout(() => document.getElementById('ad-read-paste').click(), 300);
 """
 PASTE_MODE_JS = "document.querySelectorAll('#ad-mode input')[1].click();"
+# My files: open the seeded folder, then select the chart in it so its preview shows.
+OPEN_FOLDER_JS = "[...document.querySelectorAll('#files-table td')].find(td => td.textContent.includes('📁')).click();"
+PICK_CHART_JS = "[...document.querySelectorAll('#files-table td')].find(td => td.textContent.includes('📈')).click();"
 # Give the AI assistant a task (needs `serve_check.py --ai` and a running model), then wait for it.
 ASK_JS = r"""
 const box = document.getElementById('ai-input');
@@ -61,6 +68,8 @@ SHOTS = {
         ("/reports", "reports.png", None),
         ("/add-data", "add_data_paste.png", [PASTE_MODE_JS, PASTE_JS]),
         ("/builder", "graph_builder.png", None),
+        ("/files", "my_files.png", None),
+        ("/files", "my_files_chart.png", [OPEN_FOLDER_JS, PICK_CHART_JS, "WAIT:5"]),
         ("/assistant", "assistant_empty.png", None),
         ("/assistant", "assistant_chat.png", [ASK_JS, "WAIT:75"]),
     ],
@@ -68,6 +77,10 @@ SHOTS = {
     "admin": [("/versions", "data_versions.png", None), ("/users", "users_root.png", None)],
     "viewer": [("/topics", "topics_viewer.png", None)],
 }
+
+
+# Google mode (CHECK_GOOGLE=1): the sign-in page with its Google button, and My files' Google Drive panel.
+GOOGLE_SHOTS = {"guest": [("/login", "login_google.png", None)], "analyst": [("/files", "my_files_drive.png", None)]}
 
 
 def login(user: str) -> str:
@@ -163,9 +176,13 @@ def shoot(cookie: str, shots: list, width: int = 1440, height: int = 1000) -> No
 
 
 def main() -> None:
+    """Take every shot, or only those whose file name contains one of the words given on the command line."""
     OUT.mkdir(exist_ok=True)
-    for user, shots in SHOTS.items():
-        shoot(login(user), shots)
+    wanted = sys.argv[1:]
+    for user, shots in (GOOGLE_SHOTS if os.environ.get("CHECK_GOOGLE") else SHOTS).items():
+        shots = [s for s in shots if not wanted or any(w in s[1] for w in wanted)]
+        if shots:
+            shoot(login(user), shots)
 
 
 if __name__ == "__main__":

@@ -128,23 +128,23 @@ def _num(value: Optional[float]) -> str:
 def check(repo: AnalyticsRepository, ops: list[dict]) -> list[Problem]:
     """Problems with a request's operations, checked against the published data."""
     if not ops:
-        return [Problem("There's nothing to submit.", blocking=True)]
+        return [Problem("This request doesn't contain any changes yet, so there is nothing to submit.", blocking=True)]
     problems: list[Problem] = []
     existing_tables = set(repo.get_all_tables()["table_id"].to_list())
     published = {i.id for i in ind.catalog(repo)}
     new_ids = Counter(table_id_of(op) for op in ops if op["op"] == "add_table")
     for dup in (t for t, n in new_ids.items() if n > 1):
-        problems.append(Problem(f"Two new tables are both {dup}; give one another table number.", blocking=True))
+        problems.append(Problem(f"Two of the new tables both use the number {dup}. Please give one of them a different table number.", blocking=True))
     for op in ops:
         if op["op"] == "add_table":
             problems += _check_table(repo, op, existing_tables)
         elif op["op"] == "set_cell":
             if op["new_raw"] and op["new_value"] is None and op["new_raw"].lower() not in NULL_TOKENS:
-                problems.append(Problem(f"{op['table_id']} {op['label']}: “{op['new_raw']}” isn't a number."))
+                problems.append(Problem(f"{op['table_id']} {op['label']}: “{op['new_raw']}” isn't a number, so it will be stored as text and won't appear on charts."))
         elif op["op"] == "put_indicator":
             problems += _check_indicator(repo, op["indicator"])
         elif op["op"] == "remove_indicator" and op["indicator_id"] not in published:
-            problems.append(Problem(f"There's no published graph “{op['indicator_id']}” to remove.", blocking=True))
+            problems.append(Problem(f"There is no published graph called “{op['indicator_id']}”, so there is nothing to remove. It may already have been removed.", blocking=True))
     return problems
 
 
@@ -152,20 +152,20 @@ def _check_table(repo: AnalyticsRepository, op: dict, existing_tables: set[str])
     t, r, cells = op["table"], op["report"], op["cells"]
     problems = []
     if not r["report_id"] or not r["fiscal_year"]:
-        problems.append(Problem("Say which edition and year the data belongs to.", blocking=True))
+        problems.append(Problem("Please say which report edition and year this data belongs to.", blocking=True))
     if not t["title"] or not t["table_number"]:
-        problems.append(Problem("A new table needs a title and a table number.", blocking=True))
+        problems.append(Problem("A new table needs both a title and a table number, so it can be found and matched to other reports.", blocking=True))
     if table_id_of(op) in existing_tables:
-        problems.append(Problem(f"Table {table_id_of(op)} already exists; pick another table number or edition.", blocking=True))
+        problems.append(Problem(f"Table {table_id_of(op)} already exists. Please pick a different table number or report edition.", blocking=True))
     if not any(c["value"] is not None for c in cells):
-        problems.append(Problem("The table has no numbers in it.", blocking=True))
+        problems.append(Problem("The table doesn't contain any numbers, so there would be nothing to chart or compare.", blocking=True))
     percent = "%" in t["units"] or "percent" in t["units"].lower()
     for c in cells:
         where = f"{_series(c)}, {c['column_label']}"
         if c["raw_text"] and c["value"] is None and c["raw_text"].lower() not in NULL_TOKENS:
-            problems.append(Problem(f"{where}: “{c['raw_text']}” isn't a number."))
+            problems.append(Problem(f"{where}: “{c['raw_text']}” isn't a number, so it will be kept as text and left off charts."))
         elif c["value"] is not None and (percent or c["unit"] == "%") and not 0 <= c["value"] <= 100:
-            problems.append(Problem(f"{where}: {c['value']:g} is outside 0–100 for a percentage."))
+            problems.append(Problem(f"{where}: {c['value']:g} is outside the range 0 to 100, which is unusual for a percentage. Please check it."))
     problems += _check_against_published(repo, op)
     return problems
 
@@ -174,8 +174,9 @@ def _check_against_published(repo: AnalyticsRepository, op: dict) -> list[Proble
     """Years that already have a value, and values far from the last published one, for the same title."""
     key = title_key(op["table"]["title"])
     if key and key not in set(repo.get_title_catalog()["title_key"].to_list()):
-        return [Problem("No published table has this title, so its rows start new series. To continue a table's series "
-                        "on Topics and Compare, use that table's title (see Matches).")]
+        return [Problem("No published table has this exact title, so its rows will start new series of their own. If this data "
+                        "continues an existing table, use that table's title instead (see Matches), so its rows join up with the "
+                        "earlier years on Topics and Compare.")]
     points = repo.get_points(key) if key else None
     if points is None or points.is_empty():
         return []
@@ -197,32 +198,32 @@ def _check_against_published(repo: AnalyticsRepository, op: dict) -> list[Proble
         if earlier:
             last_year, last, _ = earlier[-1]
             if last and (abs(c["value"]) > OUTLIER_RATIO * abs(last) or abs(c["value"]) * OUTLIER_RATIO < abs(last)):
-                problems.append(Problem(f"{_series(c)}, {c['column_label']}: {c['value']:g} is far from {last:g} published for {last_year}."))
+                problems.append(Problem(f"{_series(c)}, {c['column_label']}: {c['value']:g} is far from {last:g}, the value published for {last_year}. Please check it isn't a typing or unit mistake."))
     if overlaps:
         shown = "; ".join(overlaps[:5]) + (f"; and {len(overlaps) - 5} more" if len(overlaps) > 5 else "")
-        problems.append(Problem(f"Already published, and this edition is newer so it will replace them on Topics and Compare: {shown}."))
+        problems.append(Problem(f"Already published for some of these years. Because this edition is newer, its values will replace the published ones on Topics and Compare: {shown}."))
     return problems
 
 
 def _check_indicator(repo: AnalyticsRepository, data: dict) -> list[Problem]:
     problems = []
     if not data.get("title"):
-        problems.append(Problem("The graph needs a title.", blocking=True))
+        problems.append(Problem("The graph needs a title before it can be saved.", blocking=True))
     if data.get("topic") not in ind.TOPICS:
-        problems.append(Problem("Pick one of the Topics sections for the graph.", blocking=True))
+        problems.append(Problem("Please pick the Topics section the graph belongs in.", blocking=True))
     if not data.get("lines"):
-        problems.append(Problem("The graph needs at least one line.", blocking=True))
+        problems.append(Problem("The graph needs at least one line before it can be saved.", blocking=True))
         return problems
     try:
         indicator = ind.Indicator.from_dict(data)
     except TypeError as exc:
-        return problems + [Problem(f"The graph definition is broken: {exc}", blocking=True)]
+        return problems + [Problem(f"The graph's definition couldn't be read, so it can't be saved: {exc}", blocking=True)]
     df = ind.load(repo, indicator)
     empty = [line.name for line in indicator.shown_lines if df.filter(df["line"] == line.name).is_empty()]
     if len(empty) == len(indicator.shown_lines):
-        problems.append(Problem("None of the lines has any data.", blocking=True))
+        problems.append(Problem("None of the lines has any data, so the graph would be empty. Check the table, measure and row of each line.", blocking=True))
     elif empty:
-        problems.append(Problem(f"No data for: {', '.join(empty)}."))
+        problems.append(Problem(f"These lines have no data and won't be drawn: {', '.join(empty)}. Check the table, measure and row they read from."))
     return problems
 
 
@@ -245,7 +246,7 @@ def _apply_table(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> No
     r, t, cells = op["report"], op["table"], op["cells"]
     table_id = table_id_of(op)
     if con.execute("SELECT 1 FROM hds_tables WHERE table_id = ?", [table_id]).fetchone():
-        raise ChangeConflict(f"Table {table_id} was added by someone else in the meantime.")
+        raise ChangeConflict(f"Table {table_id} was added by someone else while this request was waiting, so it can't be added again.")
     if not con.execute("SELECT 1 FROM hds_reports WHERE report_id = ?", [r["report_id"]]).fetchone():
         con.execute(
             "INSERT INTO hds_reports (report_id, fiscal_year, title, source_file, extracted_at) VALUES (?, ?, ?, ?, ?)",
@@ -274,9 +275,9 @@ def _apply_cell(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> Non
     key = [op["table_id"], op["row_idx"], op["col_idx"]]
     row = con.execute("SELECT value, raw_text FROM hds_values WHERE table_id = ? AND row_idx = ? AND col_idx = ?", key).fetchone()
     if row is None:
-        raise ChangeConflict(f"{op['table_id']} {op['label']} no longer exists.")
+        raise ChangeConflict(f"{op['table_id']} {op['label']} no longer exists in the published data.")
     if not _same(row[0], op["old_value"]):
-        raise ChangeConflict(f"{op['table_id']} {op['label']} was changed to {_num(row[0])} since this correction was written.")
+        raise ChangeConflict(f"{op['table_id']} {op['label']} has been changed to {_num(row[0])} since this correction was written. Please check the new value and write a fresh correction if it is still needed.")
     con.execute("INSERT INTO hds_value_history VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [*key, row[0], row[1], op["new_value"], op["new_raw"], change_id])
     _value, unit = parse_value(op["new_raw"])
     con.execute(
@@ -297,7 +298,7 @@ def _apply_indicator(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -
 
 def _apply_removal(con: duckdb.DuckDBPyConnection, op: dict, _change_id: str) -> None:
     if not con.execute("DELETE FROM hds_indicators WHERE indicator_id = ? RETURNING 1", [op["indicator_id"]]).fetchall():
-        raise ChangeConflict(f"The graph “{op['indicator_id']}” was already removed.")
+        raise ChangeConflict(f"The graph “{op['indicator_id']}” has already been removed.")
 
 
 def _same(a: Optional[float], b: Optional[float]) -> bool:

@@ -74,7 +74,7 @@
   /* Trigger label for a multi-select hub: the picked titles, and how many from which group. */
   function multiLabel(catalog, values) {
     var picked = (values || []).map(function (v) { return findItem(catalog, v); }).filter(Boolean);
-    if (!picked.length) return ["None selected", "Click to choose"];
+    if (!picked.length) return ["Nothing selected yet", "Click to choose"];
     var groups = picked.map(function (it) { return it.category; }).filter(function (g, i, all) { return all.indexOf(g) === i; });
     var named = groups.length === 1 && groups[0] && groups[0] !== catalog.other;
     var meta = picked.length + " selected" + (named ? " · " + categoryLabel(catalog, groups[0]) : "");
@@ -362,7 +362,7 @@
     if (!results.length) {
       ui.grid.appendChild(h("div", { class: "hub-empty" }, [
         h("strong", { text: "No matches" }),
-        h("span", { text: words.length ? "Try fewer words, or another category on the left." : "Nothing in this category." }),
+        h("span", { text: words.length ? "Try fewer or different words, or pick another category on the left." : "There is nothing in this category yet." }),
       ]));
     }
     results.forEach(function (it, i) {
@@ -530,7 +530,7 @@
       if (view && view.hub === hubId) render(); // a lazy category arrived while open
       if (isMac) document.querySelectorAll(".hub-key-mod").forEach(function (k) { k.textContent = "⌘"; });
       if (!catalog) return ["Loading…", ""];
-      if (!state.label) return [(catalog.items || []).length ? "Choose…" : "Nothing to choose", ""];
+      if (!state.label) return [(catalog.items || []).length ? "Choose…" : "Nothing to choose from yet", ""];
       return state.label;
     },
   };

@@ -90,13 +90,20 @@ class Indicator:
 
 # Topics in reading order, with a one-line summary.
 TOPICS = {
-    "Mail volume": "How much mail moves through America's households, and what kind.",
-    "Correspondence": "Letters, cards and invitations people send each other.",
-    "Bills & payments": "How households receive bills and choose to pay them.",
-    "Advertising": "Marketing mail: how much arrives and what households do with it.",
-    "Periodicals": "Magazines, newspapers and newsletters delivered by mail.",
-    "Packages": "Parcels households receive through the Postal Service.",
-    "Households & technology": "Internet access and online shopping, the forces reshaping mail.",
+    "Mail volume": "How much mail passes through American households each year, and what that mail is for. "
+                   "These graphs are the big picture: every other topic is a closer look at one slice of these totals.",
+    "Correspondence": "The personal mail people send one another, such as letters, greeting cards, invitations and announcements. "
+                      "It is the most personal kind of mail and the kind most directly replaced by email, texting and social media.",
+    "Bills & payments": "How households receive their bills and statements, and how they choose to pay them. "
+                        "Bills and payments have long been one of First-Class Mail's largest uses, so the move to online and automatic payment matters a great deal to mail volume.",
+    "Advertising": "Advertising mail: how much of it arrives, which classes of mail carry it, and what households actually do with it. "
+                   "Advertising is the largest share of household mail by volume, so how people treat it shapes the whole mail stream.",
+    "Periodicals": "Magazines, newspapers and newsletters that arrive by mail. "
+                   "Periodicals are a small share of total mail, and they show clearly how reading habits have moved from print to screens.",
+    "Packages": "Parcels that households receive through the Postal Service: how many arrive, which services carry them, and what is inside. "
+                "Packages are the part of the mail that has grown, largely because of online shopping.",
+    "Households & technology": "Internet access and online shopping at home. "
+                               "These are not mail measures themselves, but they are the main forces behind the changes in every other topic, so they help explain the rest of the page.",
 }
 
 _BILL_PREFIXES = ("Method › ", "", "Account › ", "Years 2000 - 2016 (Recruitment Data) › ")
@@ -109,7 +116,7 @@ INDICATORS: tuple[Indicator, ...] = (
     # -- Mail volume -------------------------------------------------------------------
     Indicator(
         "mail-by-market", "Mail volume", "Household mail by purpose",
-        "How many pieces households send and receive each year, split by what the mail is for.",
+        "The total number of mail pieces that American households send and receive in a year, divided into five groups by what the mail is for.",
         "Billions of pieces",
         # Not the FY2024+ retitling ("...by mail market served"): it prints pieces per household and % changes instead.
         ("household mail volume received and sent by market served", "household mail volume sent and received by market served"),
@@ -120,12 +127,13 @@ INDICATORS: tuple[Indicator, ...] = (
             Line("Packages", ("Packages",)),
             Line("Periodicals", ("Periodicals",)),
         ),
-        note="Transactions are bills, statements and payments; correspondence is personal, social and business letters and cards. "
-             "From FY2024 the reports print this table per household instead of in billions, so the line ends at 2023.",
+        note="\"Transactions\" means bills, statements, payments and other financial mail. \"Correspondence\" means personal, social "
+             "and business letters and cards. Starting with the FY2024 report, this table is printed per household instead of in "
+             "billions of pieces, which can't be joined to the earlier totals, so every line on this graph ends at 2023.",
     ),
     Indicator(
         "mail-received", "Mail volume", "Mail each household receives",
-        "Pieces of mail an average household receives in a year, by class of mail.",
+        "The number of mail pieces a typical household receives in a year, broken down by the class of mail the Postal Service used to deliver it.",
         "Pieces per household per year", _E1,
         (
             Line("First-Class Mail", ("First-Class Mail", "First-Class:"), ("Received",)),
@@ -135,12 +143,13 @@ INDICATORS: tuple[Indicator, ...] = (
             Line("Packages", ("Package & Shipping Services", "Package & Shipping Services *", "Packages & Shipping Services*",
                               "Package Services**", "Packages"), ("Received",)),
         ),
-        note="Standard Mail was renamed Marketing Mail in 2017; the two names are joined into one line.",
+        note="The Postal Service renamed Standard Mail to Marketing Mail in 2017. The rows printed under each name are joined "
+             "into a single line, so the series runs unbroken across the change.",
     ),
     # -- Correspondence ----------------------------------------------------------------
     Indicator(
         "personal-correspondence", "Correspondence", "Personal letters and cards",
-        "Millions of pieces of personal correspondence households send and receive each year.",
+        "The number of personal letters, greeting cards, invitations and announcements that households send and receive in a year, in millions of pieces.",
         "Millions of pieces", ("personal correspondence sent and received",),
         tuple(
             Line(name, aliases(label, ("Correspondence Type › ",)), ("Volume (Millions of Pieces)",))
@@ -156,7 +165,7 @@ INDICATORS: tuple[Indicator, ...] = (
     # -- Bills & payments --------------------------------------------------------------
     Indicator(
         "bills-paid-by-method", "Bills & payments", "How bills get paid",
-        "Share of all household bill payments made each way.",
+        "Out of every bill payment households make, the percentage made by each method, such as by mail, online or by automatic bank deduction.",
         "Percent of bill payments", ("shares of bills paid by method",),
         tuple(
             Line(name, aliases(label, _BILL_PREFIXES), (VALUE_MEASURE, "Years 2000 - 2016 (Recruitment Data)"))
@@ -170,7 +179,7 @@ INDICATORS: tuple[Indicator, ...] = (
     ),
     Indicator(
         "households-paying-by-mail", "Bills & payments", "Households using each payment method",
-        "Share of households that pay at least some bills each way (a household can use several).",
+        "The percentage of households that pay at least some of their bills with each method. A household that uses several methods is counted under each one, so the lines can add up to more than 100%.",
         "Percent of households", ("shares of households using method of paying bills",),
         tuple(
             Line(name, aliases(label, _BILL_PREFIXES), (VALUE_MEASURE, "Years 2000 - 2016 (Recruitment Data)"))
@@ -183,7 +192,7 @@ INDICATORS: tuple[Indicator, ...] = (
     ),
     Indicator(
         "bills-by-industry", "Bills & payments", "Bills received by industry",
-        "Millions of bills households receive by mail each year, by who sends them.",
+        "The number of bills and statements households receive by mail in a year, in millions, grouped by the kind of company or organization that sends them.",
         "Millions of bills", ("bill and statement volumes by industry",),
         tuple(
             Line(name, rows, ("Volumes | Bills (Millions)", "Bills (Millions)"))
@@ -200,7 +209,7 @@ INDICATORS: tuple[Indicator, ...] = (
     # -- Advertising -------------------------------------------------------------------
     Indicator(
         "advertising-received", "Advertising", "Advertising mail per household",
-        "Pieces of advertising an average household receives each week, by class of mail.",
+        "The number of advertising pieces a typical household receives in an average week, broken down by the class of mail that carries them.",
         "Pieces per household per week",
         ("advertising mail by mail classification", "advertising mail by mail classification pieces per household per week"),
         (
@@ -209,11 +218,12 @@ INDICATORS: tuple[Indicator, ...] = (
             Line("First-Class advertising", ("First-Class Advertising",), _ADVERT_MEASURES),
             Line("Unaddressed", ("Unaddressed Mail",), _ADVERT_MEASURES),
         ),
-        note="Standard Mail was renamed Marketing Mail in 2017; the two names are joined into one line.",
+        note="The Postal Service renamed Standard Mail to Marketing Mail in 2017. The rows printed under each name are joined "
+             "into a single line. \"Unaddressed\" mail is advertising delivered to every address on a route without a name on it.",
     ),
     Indicator(
         "advertising-treatment", "Advertising", "What households do with advertising mail",
-        "Share of households by how they usually treat the advertising mail they get.",
+        "The percentage of households that describe each way of handling their advertising mail, from usually reading it to usually not reading it at all.",
         "Percent of households",
         # Not the FY2023 retitling: its shares don't line up with the rest of the series (41% "usually read").
         ("treatment of advertising material by household income percent of households",),
@@ -228,7 +238,7 @@ INDICATORS: tuple[Indicator, ...] = (
     ),
     Indicator(
         "advertising-response", "Advertising", "Intent to respond to advertising",
-        "Share of advertising pieces the household says it will respond to.",
+        "The percentage of advertising pieces that households said they would, or might, respond to, shown separately for Marketing Mail and First-Class Mail.",
         "Percent of pieces", ("intended response to advertising mail by class",),
         (
             Line("Marketing Mail: will respond", ("Yes",), ("Marketing Mail", "Standard")),
@@ -236,26 +246,28 @@ INDICATORS: tuple[Indicator, ...] = (
             Line("First-Class: will respond", ("Yes",), ("First-Class",)),
         ),
         percent=True,
-        note="The 2002 and 2003 editions printed these shares without a % sign; they are the same measure.",
+        note="The 2002 and 2003 reports printed these shares without a percent sign. They measure the same thing as every other "
+             "year, so they are included on the same line. The Postal Service renamed Standard Mail to Marketing Mail in 2017, and "
+             "both names are joined into one line.",
     ),
     # -- Periodicals -------------------------------------------------------------------
     Indicator(
         "periodicals-received", "Periodicals", "Periodicals each household receives",
-        "Magazines, newspapers and newsletters an average household receives by mail in a year.",
+        "The number of magazines, newspapers and newsletters a typical household receives by mail in a year.",
         "Pieces per household per year", _E1,
         (Line("Periodicals", ("Periodicals",), ("Received",)),),
     ),
     # -- Packages ----------------------------------------------------------------------
     Indicator(
         "packages-received", "Packages", "Packages each household receives",
-        "Postal Service packages an average household receives in a year.",
+        "The number of packages a typical household receives through the Postal Service in a year.",
         "Pieces per household per year", _E1,
         (Line("Packages", ("Package & Shipping Services", "Package & Shipping Services *", "Packages & Shipping Services*",
                            "Package Services**", "Packages"), ("Received",)),),
     ),
     Indicator(
         "packages-by-service", "Packages", "Packages received by service",
-        "Millions of Postal Service packages households receive each year, by service.",
+        "The number of packages households receive through the Postal Service in a year, in millions, broken down by the service that carried them.",
         "Millions of packages", ("packages received and sent via the u s postal service",),
         (
             Line("All packages", ("Unclassified › Total Packages", "Ground Parcels and Package › Total Packages", "Total Packages"),
@@ -263,12 +275,13 @@ INDICATORS: tuple[Indicator, ...] = (
             Line("First-Class Mail", ("First-Class Mail",), ("Received | Number",)),
             Line("Expedited (Priority & Express)", ("Expedited",), ("Received | Number",)),
         ),
-        note="USPS renamed and regrouped its ground products several times (Package Services, Parcel Select, Ground Advantage), "
-             "so ground packages aren't shown on their own; they're included in all packages.",
+        note="The Postal Service renamed and regrouped its ground shipping products several times over the years (Package "
+             "Services, Parcel Select and now Ground Advantage). Because those names never line up into one consistent series, ground "
+             "packages are not drawn as a line of their own, but they are counted in the \"All packages\" line.",
     ),
     Indicator(
         "package-contents", "Packages", "What's in the packages",
-        "Millions of Postal Service packages households receive each year, by what they contain.",
+        "The number of packages households receive through the Postal Service in a year, in millions, grouped by what is inside them.",
         "Millions of packages",
         ("contents of postal service sent and received packages", "contents of postal service sent and received packages cont"),
         tuple(
@@ -279,12 +292,14 @@ INDICATORS: tuple[Indicator, ...] = (
                 ("Books", ("Book(s)", "Books")), ("Electronics", ("Electronic equipment",)), ("Checkbooks", ("Checkbooks",)),
             )
         ),
-        note="Later editions renamed some categories; \"health & medicine\" was pharmaceuticals and contacts before it was widened.",
+        note="Later reports renamed some of these categories. In particular, \"Health & medicine\" was printed as pharmaceuticals and "
+             "contact lenses before the category was widened to cover all health, medical, dental and vision products, so part of "
+             "its rise comes from the wider definition.",
     ),
     # -- Households & technology -------------------------------------------------------
     Indicator(
         "internet-access", "Households & technology", "Households online",
-        "Share of households with internet access at home, and without it.",
+        "The percentage of households that have internet access at home, and the percentage that do not.",
         "Percent of households", ("share of households by internet access type",),
         (
             Line("With internet access", aliases("Total Internet Access", _NET_PREFIXES, _NET_SUFFIXES),
@@ -296,19 +311,172 @@ INDICATORS: tuple[Indicator, ...] = (
     ),
     Indicator(
         "online-shopping", "Households & technology", "Households shopping online",
-        "Share of households that made at least one purchase over the internet in the past month.",
+        "The percentage of households that bought at least one thing online during the month before they were surveyed.",
         "Percent of households",
         ("number of purchases made over the internet over the past month percent of households",),
         (Line("Made an online purchase", ("All Households › None",), complement=True),),
         percent=True,
-        note="Worked out as 100% minus the printed share of households that made no online purchases. "
-             "Editions after FY2018 changed this table's layout (the year moved into each column name) and its later "
-             "values don't read back consistently, so the series stops at 2018.",
+        note="The reports print the share of households that made no online purchases, so this line is worked out as 100% "
+             "minus that figure. Reports after FY2018 changed the layout of this table (the year moved into each column name), and "
+             "the later values can't be read back consistently, so the line stops at 2018 rather than risk showing wrong numbers.",
     ),
 )
 
+# The longer explanation on each built-in graph's own page ("About this graph"): what it measures, why it was
+# chosen, and how to read it. Keyed by indicator id; graphs built in the Graph builder have none (their question
+# and note are all the explanation they carry). Plain paragraphs, shown as written.
+ABOUT: dict[str, dict[str, str]] = {
+    "mail-by-market": {
+        "what": "Every piece of mail the study's households sent or received, scaled up to all American households and added up "
+                "for the year. The total is divided into five markets according to what the mail is for: advertising, transactions "
+                "(bills, statements and payments), personal and business correspondence, packages, and periodicals.",
+        "why": "This is the widest view of household mail in the reports, so it is the best place to start. It shows how large each "
+               "kind of mail is compared with the others, and which kinds have grown or shrunk over time. The other topics on this "
+               "page each zoom in on one of these markets.",
+        "read": "Each line is one market, measured in billions of pieces per year. Compare the heights of the lines to see which "
+                "markets are largest, and follow their slopes to see which way each is heading. A falling line means households are "
+                "handling less of that kind of mail; it does not by itself say why.",
+    },
+    "mail-received": {
+        "what": "The average number of pieces a single household receives over a year, split by the class of mail the Postal Service "
+                "used to deliver them: First-Class Mail, commercial and nonprofit Marketing Mail, Periodicals, and packages.",
+        "why": "Totals for the whole country rise and fall partly because the number of households changes. Looking at one average "
+               "household removes that effect and shows what is actually arriving in a typical mailbox. Mail classes also matter "
+               "because each one has its own prices and rules, so this view connects household experience to how the Postal Service "
+               "itself counts mail.",
+        "read": "Each line is one class of mail, in pieces per household per year. A line near the top is the class households see "
+                "most often. Where lines cross, one class has overtaken another as a larger part of the typical household's mail.",
+    },
+    "personal-correspondence": {
+        "what": "Personal mail between people rather than businesses: holiday greeting cards, other greeting cards such as birthday "
+                "and sympathy cards, personal letters, and invitations and announcements. The numbers are totals for all households, "
+                "in millions of pieces per year.",
+        "why": "Personal correspondence is the mail most directly replaced by email, text messages and social media, so it is a clear "
+               "measure of how communication habits have changed. It also has strong seasonal and cultural patterns, such as holiday "
+               "cards, that tend to hold up better than everyday letters.",
+        "read": "Each line is one kind of personal mail. Compare how quickly each line falls: kinds tied to occasions, such as holiday "
+                "cards and invitations, often decline more slowly than everyday personal letters.",
+    },
+    "bills-paid-by-method": {
+        "what": "Of all the bill payments households make, the percentage made each way: by mail, by automatic deduction from a bank "
+                "account, online from a computer or a mobile phone, in person, by telephone, or by credit card.",
+        "why": "Paying bills by mail has long been one of the most important everyday uses of First-Class Mail, because each payment "
+               "usually means an envelope and a stamp. Watching how the share of payments made by mail changes is one of the clearest "
+               "ways to see electronic payment replacing the mail.",
+        "read": "The lines are shares of the same total, so at any year they add up to roughly 100%. When one line rises, others must "
+                "fall. Look for the year where the mail line is crossed by the online or automatic lines: that is when electronic "
+                "payment became more common than paying by mail.",
+    },
+    "households-paying-by-mail": {
+        "what": "The percentage of households that pay at least some of their bills with each method. Unlike the graph of payment "
+                "shares, this counts households rather than payments, and a household that uses several methods is counted under "
+                "every method it uses.",
+        "why": "A household can make most of its payments online and still mail a few checks. This graph shows how widely each method "
+               "is used, which reveals whether paying by mail is disappearing entirely or simply being used for fewer bills. Read "
+               "together with the share of payments, it shows both how many households still use the mail and how much they use it.",
+        "read": "Each line is the share of households using one method, so the lines can add up to more than 100%. A mail line that "
+                "stays high while the share of payments made by mail falls means households still pay some bills by mail, just fewer "
+                "of them.",
+    },
+    "bills-by-industry": {
+        "what": "The number of bills and statements households receive by mail each year, in millions, grouped by the kind of "
+                "organization that sends them: credit card companies, medical and other professionals, banks and credit unions, "
+                "insurance companies, government, and mortgage and real-estate companies.",
+        "why": "Some industries moved their customers to paperless statements much faster than others. Splitting bills by sender "
+               "shows where mailed bills are holding up and where they are disappearing, which helps explain the overall decline in "
+               "transaction mail.",
+        "read": "Each line is one industry, in millions of mailed bills per year. A steep fall usually marks an industry that pushed "
+                "customers toward online statements. A flatter line marks senders whose customers, or rules, still favor paper.",
+    },
+    "advertising-received": {
+        "what": "The average number of advertising pieces a household receives in a week, in total and by the class of mail that "
+                "carries it: Marketing Mail, advertising sent by First-Class Mail, and unaddressed mail delivered to every address on "
+                "a route.",
+        "why": "Advertising is the largest part of household mail by volume, so changes in advertising drive changes in the mail stream "
+               "as a whole. Measuring it per household per week matches how people actually experience it: as the pile of catalogs, "
+               "flyers and offers that arrives in an ordinary week.",
+        "read": "The \"All advertising\" line is the total, and the other lines are parts of it. Compare each part with the total to "
+                "see which kind of mail carries most advertising, and watch whether the total moves with Marketing Mail, which is "
+                "usually the largest part.",
+    },
+    "advertising-treatment": {
+        "what": "How households say they usually handle the advertising mail they receive: whether they usually read it, read some of "
+                "it, usually just scan it, or usually do not read it at all. Each line is the percentage of households giving that "
+                "answer.",
+        "why": "The amount of advertising mail tells only half the story. Advertisers send mail because people read it, so how "
+               "households treat it is a signal of how valuable advertising mail is, and that in turn affects how much of it will be "
+               "sent in future.",
+        "read": "The lines are shares of all households and add up to about 100% in each year. A rising \"Usually don't read it\" "
+                "line means less attention for advertising mail. Shifts between \"Usually read it\" and \"Read some\" are milder "
+                "changes in engagement.",
+    },
+    "advertising-response": {
+        "what": "The percentage of advertising pieces that households said they will respond to, or might respond to, recorded "
+                "piece by piece in the study's mail diaries. Marketing Mail and First-Class advertising are shown separately.",
+        "why": "Response is what advertisers pay for. Comparing Marketing Mail with First-Class advertising shows whether more "
+               "personal, more expensive mail draws a better response, which is one of the reasons advertisers choose one class "
+               "over the other.",
+        "read": "Each line is a percentage of advertising pieces. Higher lines mean a larger share of pieces prompted, or might prompt, "
+                "a response. Small year-to-year movements are normal for survey answers, so look for changes that last several years.",
+    },
+    "periodicals-received": {
+        "what": "The average number of magazines, newspapers and newsletters a household receives by mail in a year.",
+        "why": "Periodicals were once a staple of household mail. Their decline shows how reading has moved from print to websites, "
+               "apps and digital subscriptions, and it affects the publishers and printers who depend on mailed copies.",
+        "read": "A single line in pieces per household per year. Follow its slope to see how fast mailed reading material is "
+                "declining, and compare it with the other classes on the \"Mail each household receives\" graph.",
+    },
+    "packages-received": {
+        "what": "The average number of packages a household receives through the Postal Service in a year.",
+        "why": "Packages are the part of household mail that has grown rather than shrunk, mainly because of online shopping. This "
+               "graph shows that growth for a typical household, so it can be compared directly with the decline of letters, bills "
+               "and periodicals.",
+        "read": "A single line in packages per household per year. A rising line means more Postal Service deliveries reaching a "
+                "typical home. It counts only packages the Postal Service delivered, not those carried by private couriers.",
+    },
+    "packages-by-service": {
+        "what": "The total number of packages households receive through the Postal Service each year, in millions, along with two "
+                "of the services that carry them: First-Class Mail packages and expedited services such as Priority Mail and "
+                "Priority Mail Express.",
+        "why": "Different services mean different speeds and prices. Seeing how the mix changes shows whether households, and the "
+               "businesses shipping to them, are choosing faster services or cheaper ones.",
+        "read": "The \"All packages\" line is the total. The other lines are parts of it, and the gap between them and the total is "
+                "made up mainly of ground packages, which are not shown separately (see the note below).",
+    },
+    "package-contents": {
+        "what": "Packages households receive through the Postal Service each year, in millions, grouped by what they contain: food, "
+                "clothing and shoes, health and medical products, books, electronics, and checkbooks.",
+        "why": "What people have delivered shows how shopping habits are changing. Categories such as clothing and health products "
+               "reflect the growth of online shopping, while checkbooks reflect the decline of paying by check.",
+        "read": "Each line is one kind of contents, in millions of packages per year. Rising lines are categories people increasingly "
+                "buy by delivery. Compare checkbooks with the bill-payment graphs to see the same change from two angles.",
+    },
+    "internet-access": {
+        "what": "The percentage of households with internet access at home, and the percentage without it.",
+        "why": "Home internet is the foundation for nearly every change on this page: online bill payment, email in place of "
+               "letters, digital reading and online shopping all depend on it. This graph sets the background against which the mail "
+               "trends make sense.",
+        "read": "The two lines are opposites and add up to about 100%. The year when the \"With internet access\" line crosses 50% "
+                "marks when most households had gone online, which is a useful reference point for the other graphs.",
+    },
+    "online-shopping": {
+        "what": "The percentage of households that bought at least one thing online during the month before they took part in the "
+                "survey.",
+        "why": "Online shopping is the main driver of package growth, and it also brings advertising, receipts and returns through "
+               "the mail. This graph links the rise of e-commerce to the package graphs elsewhere on the page.",
+        "read": "A single line, as a percentage of households. A rising line means online shopping is reaching more homes. Because "
+                "it covers only one month, it measures how common online shopping is, not how much each household buys.",
+    },
+}
+
 BY_ID = {ind.id: ind for ind in INDICATORS}
+SEED_CHANGE = "v1"  # the change id version 1 stores the built-in graphs under (models/publishing.start_history)
 EMPTY_SCHEMA = {"data_year": pl.Int32, "line": pl.Utf8, "value": pl.Float64, "report_id": pl.Utf8, "table_number": pl.Utf8}
+
+
+def about(indicator: Indicator) -> dict[str, str]:
+    """The longer "About this graph" text for a built-in graph (what, why, read), or {} for builder-made graphs."""
+    return ABOUT.get(indicator.id, {}) if indicator.id in BY_ID else {}
 
 
 def get(indicator_id: Optional[str]) -> Optional[Indicator]:
@@ -322,11 +490,14 @@ def catalog(repo: AnalyticsRepository) -> tuple[Indicator, ...]:
     if not rows:
         return INDICATORS
     out = []
-    for definition in rows:
+    for definition, change_id in rows:
         try:
-            out.append(Indicator.from_dict(json.loads(definition)))
+            published = Indicator.from_dict(json.loads(definition))
         except (TypeError, ValueError):  # a definition this version of the code can't read; skip it
             continue
+        # A built-in graph nobody has edited since version 1 follows the code, so rewording a seed
+        # definition (its question or note) reaches existing installs without a change request.
+        out.append(BY_ID[published.id] if change_id == SEED_CHANGE and published.id in BY_ID else published)
     return tuple(out)
 
 

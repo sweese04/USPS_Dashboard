@@ -30,7 +30,23 @@ def layout(**_kwargs) -> html.Div:
     """The page header and the container the topic sections are drawn into."""
     return html.Div(
         [
-            page_header(NAME, "The big trends in America's household mail, at a glance. Pick any chart to explore it.", eyebrow="Explore"),
+            page_header(
+                NAME,
+                "The long-running trends in America's household mail, gathered from more than two decades of the "
+                "Household Diary Study and grouped by subject so you can see the whole picture at a glance.",
+                eyebrow="Explore",
+                intro=[
+                    "Each card answers one question, such as how bills get paid or how many packages arrive, with a small "
+                    "chart of its history and its most recent value. The study's reports sometimes renamed tables and rows "
+                    "from one year to the next, so each card joins every version of the same measure into a single unbroken "
+                    "line. When more than one report printed a value for the same year, the newest report's value is used, "
+                    "because later reports include the Postal Service's corrections.",
+                    "Select any card to open its own page. There you can see the full chart and every number behind it, read "
+                    "what the graph measures and why it was chosen, check exactly which report tables the numbers came from, "
+                    "add a five-year forecast, and export the page as a PDF. The filters in the sidebar apply here too: "
+                    "narrowing the years narrows every card.",
+                ],
+            ),
             html.Div(id="topics-sections", className="topics"),
         ],
         className="stack",
@@ -90,8 +106,8 @@ def _card(indicator: ind.Indicator, df) -> dcc.Link:
             className="topic-keys",
         ))
     else:
-        body.append(html.Div("No data for the current filters", className="topic-empty"))
-    body.append(html.Span("Explore", className="topic-card-cta", **{"aria-hidden": "true"}))
+        body.append(html.Div("There is no data for this graph within the current filters. Try widening the year range in the sidebar.", className="topic-empty"))
+    body.append(html.Span("Explore this graph →", className="topic-card-cta", **{"aria-hidden": "true"}))
     return dcc.Link(body, href=f"/topics/{indicator.id}", className="card topic-card")
 
 

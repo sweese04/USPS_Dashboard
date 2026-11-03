@@ -25,6 +25,13 @@ Command line (works while the app is running):
     python -m auth.users role <username> analyst
     python -m auth.users disable <username>      # or enable
     python -m auth.users delete <username>
+    python -m auth.users link <username> <google-email>     # sign in with that Google account
+    python -m auth.users create <username> --role root --email <google-email> --google-only
+
+Google sign-in (auth/google.py, dashboard/google_auth.py) links an account to a Google
+account by `email` (set by an administrator) and then by Google's stable account id
+(`google_sub`, recorded on the first Google sign-in). "Google-only" accounts get an
+unusable random password, so they can only sign in through Google.
 """
 from __future__ import annotations
 
@@ -46,11 +53,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 ROLES = ("viewer", "analyst", "reviewer", "admin", "root")
 ROLE_LABELS = {"viewer": "Viewer", "analyst": "Analyst", "reviewer": "Reviewer", "admin": "Administrator", "root": "Root"}
 ROLE_HINTS = {
-    "viewer": "Views the Explore pages: Topics and Reports (no AI write-ups).",
-    "analyst": "Also the Analyst workspace and AI write-ups. Builds graphs and proposes data changes for review.",
-    "reviewer": "Everything an analyst can, plus approving other people's change requests.",
-    "admin": "IT: manages viewer, analyst and reviewer accounts and can view every page. Doesn't change data.",
-    "root": "Everything: administrator accounts, approving any change, and rolling data back.",
+    "viewer": "Can read the Explore pages, such as Topics and Reports, and keep their own files. Viewers can't use AI write-ups or change data.",
+    "analyst": "Everything a viewer can, plus the Analyst workspace pages and AI write-ups. Analysts can build graphs and propose data "
+               "changes, which a reviewer must approve.",
+    "reviewer": "Everything an analyst can, plus approving or rejecting other people's change requests.",
+    "admin": "For IT staff: manages viewer, analyst and reviewer accounts, reads the activity log and can view every page, but doesn't "
+             "change the data.",
+    "root": "Everything, including managing administrator accounts, approving any change and rolling the data back to an earlier version.",
 }
 _STAFF = frozenset({"analyst", "reviewer", "admin", "root"})
 # What each role may do. Pages and callbacks ask for a permission, never a role.
@@ -124,6 +133,8 @@ class User:
     session_key: str  # changes on password reset or disable, which signs out every session
     created_at: str
     last_login: Optional[str]
+    email: Optional[str] = None       # the Google account (verified email) allowed to sign in as this account
+    google_linked: bool = False       # whether a Google sign-in has happened and pinned Google's account id
 
     @property
     def name(self) -> str:
@@ -157,14 +168,14 @@ def assignable_roles(manager: Optional[User]) -> tuple[str, ...]:
 def check_password_rules(password: Optional[str], username: str = "") -> None:
     """Raise UserError unless `password` is long enough, not common or repetitive, and doesn't contain the username."""
     if not password or len(password) < MIN_PASSWORD:
-        raise UserError(f"Passwords need at least {MIN_PASSWORD} characters.")
+        raise UserError(f"Passwords need to be at least {MIN_PASSWORD} characters long. A short phrase you can remember works well.")
     if len(password) > 256:
-        raise UserError("Passwords can be at most 256 characters.")
+        raise UserError("Passwords can be at most 256 characters long.")
     core = re.sub(r"^[\W\d_]+|[\W\d_]+$", "", password.lower())
     if password.lower() in COMMON_PASSWORDS or core in COMMON_PASSWORDS or len(set(password)) < 4:
-        raise UserError("That password is too easy to guess; pick a longer phrase that isn't a common password.")
+        raise UserError("That password is too easy to guess. Please pick a longer phrase that isn't a commonly used password.")
     if username and len(username) >= 3 and username.lower() in password.lower():
-        raise UserError("The password can't contain the username.")
+        raise UserError("The password can't contain the username, because that makes it much easier to guess.")
 
 
 @dataclass(frozen=True)
@@ -201,6 +212,7 @@ class UserStore:
             # touches) instead of queueing behind them. The setting is stored in the file.
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
+            _migrate(con)
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.path, timeout=10)
@@ -237,6 +249,14 @@ class UserStore:
             rows = con.execute("SELECT * FROM users ORDER BY username COLLATE NOCASE").fetchall()
         return [_user(r) for r in rows]
 
+    def find_by_email(self, email: str) -> Optional[User]:
+        """The account linked to this Google email (case-insensitive), or None."""
+        return self._one("SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email or "").strip().lower())
+
+    def find_by_google_sub(self, sub: str) -> Optional[User]:
+        """The account a Google account (by its stable id) signed in as before, or None."""
+        return self._one("SELECT * FROM users WHERE google_sub = ?", sub) if sub else None
+
     def authenticate(self, username: str, password: str) -> Optional[User]:
         """The user, if the password matches and the account is enabled; records the login."""
         with closing(self._connect()) as con:
@@ -257,21 +277,55 @@ class UserStore:
 
     # --- writes --------------------------------------------------------------
 
-    def create(self, username: str, password: str, role: str = "viewer", display_name: str = "") -> User:
-        """A new account. Raises UserError for a bad username, role or password, or a taken name."""
+    def create(self, username: str, password: Optional[str], role: str = "viewer", display_name: str = "",
+               email: Optional[str] = None) -> User:
+        """A new account. Raises UserError for a bad username, role, password or email, or a taken name or email.
+
+        `password=None` makes a Google-only account (needs `email`): its password is random and never shown.
+        """
         username = (username or "").strip()
         if not USERNAME_RE.match(username):
-            raise UserError("Usernames are 3-32 letters, digits, dots, dashes or underscores.")
+            raise UserError("Usernames must be 3 to 32 characters long and can use only letters, digits, dots, dashes and underscores.")
         _check_role(role)
-        check_password_rules(password, username)
+        email = _clean_email(email)
+        if password is None:
+            if not email:
+                raise UserError("An account without a password needs a Google email address, because that is the only way it will be able to sign in.")
+            password = secrets.token_urlsafe(32)  # unusable: nobody ever sees it
+        else:
+            check_password_rules(password, username)
+        if email and self.find_by_email(email):
+            raise UserError(f"Another account already uses {email}. Each Google email can belong to only one account.")
         try:
             self._write(
-                "INSERT INTO users (username, display_name, role, password_hash, session_key, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                username, _clean_display_name(display_name), role, generate_password_hash(password), secrets.token_hex(16), _now(),
+                "INSERT INTO users (username, display_name, role, password_hash, session_key, created_at, email) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                username, _clean_display_name(display_name), role, generate_password_hash(password), secrets.token_hex(16), _now(), email,
             )
         except sqlite3.IntegrityError:
-            raise UserError(f"The username “{username}” is taken.") from None
+            raise UserError(f"The username “{username}” is already taken. Please choose another.") from None
         return self.find(username)
+
+    def set_email(self, user_id: int, email: Optional[str]) -> User:
+        """Set (or, with an empty value, clear) the Google email an account signs in with.
+
+        Changing it unpins the old Google account and ends the account's sessions, so a
+        reassigned address can't keep using sessions or links made under the old one.
+        """
+        user = self._require(user_id)
+        email = _clean_email(email)
+        if email == (user.email or None):
+            return user
+        other = self.find_by_email(email) if email else None
+        if other and other.id != user_id:
+            raise UserError(f"Another account already uses {email}. Each Google email can belong to only one account.")
+        self._write("UPDATE users SET email = ?, google_sub = NULL, session_key = ? WHERE id = ?", email, secrets.token_hex(16), user_id)
+        self.end_sessions(user_id, "Google email changed")
+        return self._require(user_id)
+
+    def link_google(self, user_id: int, sub: str) -> User:
+        """Pin Google's account id to the account (first Google sign-in), and record the login."""
+        self._write("UPDATE users SET google_sub = ?, last_login = ? WHERE id = ?", sub, _now(), user_id)
+        return self._require(user_id)
 
     def set_password(self, user_id: int, password: str) -> User:
         """Set a new password; rotates the session key and ends every session of the account."""
@@ -290,7 +344,7 @@ class UserStore:
             _check_role(role)
         losing_root = user.role == "root" and user.active and ((role is not None and role != "root") or active is False)
         if losing_root and self._active_roots() <= 1:
-            raise UserError("This is the last active root account; make another one first.")
+            raise UserError("This is the last active root account, and the dashboard always needs one. Make another root account first.")
         self._write(
             "UPDATE users SET role = ?, active = ?, display_name = ?, session_key = ? WHERE id = ?",
             role or user.role,
@@ -309,7 +363,7 @@ class UserStore:
         """Delete the account and end its sessions. Refuses the last active root."""
         user = self._require(user_id)
         if user.role == "root" and user.active and self._active_roots() <= 1:
-            raise UserError("This is the last active root account; make another one first.")
+            raise UserError("This is the last active root account, and the dashboard always needs one. Make another root account first.")
         self._write("DELETE FROM users WHERE id = ?", user_id)
         self.end_sessions(user_id, "account deleted")
 
@@ -380,7 +434,7 @@ class UserStore:
     def _require(self, user_id: int) -> User:
         user = self.get(user_id)
         if user is None:
-            raise UserError("That account no longer exists.")
+            raise UserError("That account no longer exists. It may have been removed by another administrator.")
         return user
 
     def _active_roots(self) -> int:
@@ -411,14 +465,39 @@ def _session_row(row: sqlite3.Row) -> Session:
 
 def _check_role(role: str) -> None:
     if role not in ROLES:
-        raise UserError(f"Unknown role “{role}”; pick one of {', '.join(ROLES)}.")
+        raise UserError(f"“{role}” isn't a role the dashboard knows. Please pick one of: {', '.join(ROLES)}.")
 
 
 def _user(row: sqlite3.Row) -> User:
     return User(
         id=row["id"], username=row["username"], display_name=row["display_name"], role=row["role"],
         active=bool(row["active"]), session_key=row["session_key"], created_at=row["created_at"], last_login=row["last_login"],
+        email=row["email"], google_linked=bool(row["google_sub"]),
     )
+
+
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}$")
+
+
+def _clean_email(email: Optional[str]) -> Optional[str]:
+    """A lower-cased email, None for empty; UserError if it doesn't look like an address."""
+    email = (email or "").strip().lower()
+    if not email:
+        return None
+    if not EMAIL_RE.match(email):
+        raise UserError(f"“{email[:80]}” doesn't look like an email address. Please check it and try again.")
+    return email
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    """Add the Google sign-in columns to a users table made before them (safe to repeat)."""
+    columns = {row[1] for row in con.execute("PRAGMA table_info(users)")}
+    for name in ("email", "google_sub"):
+        if name not in columns:
+            con.execute(f"ALTER TABLE users ADD COLUMN {name} TEXT")  # fixed names, not input
+    # Partial unique indexes: many accounts have no email / no Google link, but two can't share one.
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email COLLATE NOCASE) WHERE email IS NOT NULL")
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL")
 
 
 # --- command line ----------------------------------------------------------------
@@ -427,7 +506,7 @@ def _user(row: sqlite3.Row) -> User:
 def _ask_password() -> str:
     first = getpass.getpass("Password: ")
     if first != getpass.getpass("Again: "):
-        raise UserError("The passwords don't match.")
+        raise UserError("The two passwords don't match. Please type the same password in both boxes.")
     return first
 
 
@@ -443,6 +522,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     create.add_argument("username")
     create.add_argument("--role", choices=ROLES, default="viewer")
     create.add_argument("--name", default="", help="display name")
+    create.add_argument("--email", default=None, help="Google email this account signs in with")
+    create.add_argument("--google-only", action="store_true", help="no password: sign in only with Google (needs --email)")
+    link = sub.add_parser("link", help="set the Google email an account signs in with ('' to clear)")
+    link.add_argument("username")
+    link.add_argument("email")
     sub.add_parser("passwd").add_argument("username")
     role = sub.add_parser("role")
     role.add_argument("username")
@@ -459,7 +543,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"{u.username:<20} {u.role_label:<14} {'enabled' if u.active else 'disabled':<9} last login {u.last_login or 'never'}")
             return 0
         if args.command == "create":
-            user = store.create(args.username, _ask_password(), args.role, args.name)
+            user = store.create(args.username, None if args.google_only else _ask_password(), args.role, args.name, email=args.email)
             print(f"Created {user.username} ({user.role_label}).")
             activity.record("command line: create", category="admin", username=f"cli:{getpass.getuser()}", target=user.username,
                             detail={"role": user.role})
@@ -469,6 +553,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             raise UserError(f"No account named “{args.username}”.")
         if args.command == "passwd":
             store.set_password(user.id, _ask_password())
+        elif args.command == "link":
+            store.set_email(user.id, args.email)
         elif args.command == "role":
             store.update(user.id, role=args.role)
         elif args.command in ("enable", "disable"):

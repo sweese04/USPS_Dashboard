@@ -221,13 +221,15 @@ def alpha(hex_color: str, opacity: float) -> str:
     return f"rgba({r},{g},{b},{opacity})"
 
 
-def empty_figure(message: str = "No data for the current filters") -> go.Figure:
-    """A blank figure with `message` in the middle, for "nothing to show" states."""
+def empty_figure(message: str = "There is no data for the current filters. Try widening the year range in the sidebar.") -> go.Figure:
+    """A blank figure with `message` in the middle, for "nothing to show" states (Plotly doesn't wrap text, so long messages are broken into lines)."""
+    import textwrap
+
     fig = go.Figure()
     fig.update_layout(
         xaxis=dict(visible=False),
         yaxis=dict(visible=False),
-        annotations=[dict(text=message, showarrow=False, font=dict(color=INK_MUTED, size=15))],
+        annotations=[dict(text="<br>".join(textwrap.wrap(message, 60)) or message, showarrow=False, font=dict(color=INK_MUTED, size=15))],
         height=280,
     )
     return fig

@@ -20,7 +20,15 @@ from models import indicators as ind
 from models.repository import AnalyticsRepository, HdsFilters
 
 HORIZON = 5
-FORECAST_CAVEAT = "Forecasts extend each line's past trend (dashed, with an 80% likely range); they can't foresee new events."
+FORECAST_CAVEAT = ("Forecasts are drawn as dashed lines, with a shaded band showing the range the value is 80% likely to fall within. "
+                   "They simply continue each line's past pattern, so they can't foresee new events such as price changes, new "
+                   "technology or a recession. Treat them as a sense of direction rather than a prediction.")
+
+
+def unit_phrase(unit: str) -> str:
+    """An axis title for use mid-sentence ("Billions of pieces" -> "billions of pieces"); acronyms such as "USPS" are left alone."""
+    unit = (unit or "").strip() or "the units shown"
+    return unit[0].lower() + unit[1:] if len(unit) > 1 and unit[1].islower() else unit
 
 
 @dataclass
@@ -71,7 +79,7 @@ def compute(repo: AnalyticsRepository, indicator: ind.Indicator, lines: Optional
     return view
 
 
-def figure(view: View, chart_type: Optional[str] = None, empty_message: str = "No data for the current filters"):
+def figure(view: View, chart_type: Optional[str] = None, empty_message: str = "There is no data for the current filters"):
     """The indicator's chart (history, plus dashed forecasts and bands when on) in `chart_type`."""
     if view.indicator is None or not view.chosen:
         return empty_figure(empty_message)
@@ -110,8 +118,12 @@ def sources(df: pl.DataFrame) -> html.Div:
         items.append(html.Li([html.Strong(f"Table {number}"), f": years {y0}–{y1}, from {span}"]))
     return html.Div(
         [
-            html.P("Stitched from the Household Diary Study tables below. When a year was printed in several reports, the newest report's value is used.", className="guide-text"),
-            html.Ul(items, className="guide-list") if items else html.P("No values for the current filters.", className="guide-text"),
-            html.P(["See every row as printed in the analyst workspace: ", dcc.Link("Compare Across Years", href="/compare"), "."], className="guide-text"),
+            html.P("These numbers are joined together from the Household Diary Study tables listed below. Most years were printed "
+                   "in more than one report, because each report repeats some earlier years for comparison. When that happens, the "
+                   "newest report's value is used, since later reports include any corrections the Postal Service made.",
+                   className="guide-text"),
+            html.Ul(items, className="guide-list") if items else html.P("No values fall within the current filters.", className="guide-text"),
+            html.P(["To see every row exactly as it was printed, open ", dcc.Link("Compare Across Years", href="/compare"),
+                    " in the analyst workspace and pick the same table."], className="guide-text"),
         ]
     )

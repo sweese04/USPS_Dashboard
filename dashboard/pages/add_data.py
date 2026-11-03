@@ -18,6 +18,7 @@ import base64
 import hashlib
 import re
 from datetime import datetime
+from typing import Optional
 
 from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_update
 
@@ -25,8 +26,9 @@ from ai import providers, sheet_scan
 from dashboard import change_view as cv
 from dashboard.auth import audit, current_user
 from dashboard.components import FONT, INK, INK_SECONDARY, callout, page_header, panel
-from dashboard.state import current_repo, uploads_dir
+from dashboard.state import current_repo, library, uploads_dir
 from models import changes, matching, tabular
+from models.library import LibraryError
 from models.repository import VALUE_MEASURE
 from utils import jobs
 
@@ -66,15 +68,31 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
     return html.Div([html.Label(label, className="field-label"), control], className=class_name)
 
 
-def layout(**_kwargs) -> html.Div:
-    """Mode tabs, each mode's inputs, the editable grid with details and matches, checks, and the commit panel."""
+def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
+    """Mode tabs, each mode's inputs, the editable grid with details and matches, checks, and the commit panel.
+
+    `?file=<id>` opens a spreadsheet kept in My files (the signed-in user's own) as if it had just been uploaded.
+    """
     titles = _title_options()
+    opened = _open_from_library(file) if file else {}
     return html.Div(
         [
-            page_header(NAME, "Upload, paste or type new data, or fix a published value. Each becomes a request a reviewer approves before anyone sees it.",
-                        eyebrow="Data changes"),
-            dcc.Store(id="ad-sheets"),
-            dcc.Store(id="ad-filename"),
+            page_header(
+                NAME,
+                "Bring new data into the dashboard, or correct a value that was published wrongly. You can upload a spreadsheet, paste "
+                "a table, type in a new year of an existing table, build a table from scratch, or fix individual cells.",
+                eyebrow="Data changes",
+                intro=[
+                    "Choose how you want to start with the tabs below. Whatever the source, the data lands in an editable grid where you "
+                    "can check every value against the original, and the dashboard suggests which published table it most resembles so "
+                    "its rows can join up with the earlier years on the Topics and Compare pages.",
+                    "Nothing you enter here is visible to anyone else straight away. Your data becomes a change request: the automatic "
+                    "checks look for typing mistakes and unusual values, then a reviewer other than you approves it, and only then is it "
+                    "published as a new version of the data. Every earlier version is kept, so any change can be undone.",
+                ],
+            ),
+            dcc.Store(id="ad-sheets", data=opened.get("sheets")),
+            dcc.Store(id="ad-filename", data=opened.get("filename")),
             dcc.Store(id="ad-source", data="manual"),
             dcc.Store(id="ad-found"),
             dcc.Store(id="ad-job"),
@@ -85,9 +103,14 @@ def layout(**_kwargs) -> html.Div:
                 [
                     html.Div(
                         [
-                            dcc.Upload(id="ad-upload", children=html.Div(["Drop a CSV or Excel file here, or ", html.Span("choose one", className="text-link")]),
+                            html.P(f"Upload a CSV or Excel file up to {MAX_UPLOAD // 2**20} MB. If the file has several sheets, pick one, then select \"Read the "
+                                   "sheet\" to load it into the grid. If the sheet is messy, for example with several tables or notes mixed "
+                                   "in, \"Scan with AI\" can find the tables for you; you should still check every value it reads.",
+                                   className="guide-text"),
+                            dcc.Upload(id="ad-upload", children=html.Div(["Drop a CSV or Excel file here, or ", html.Span("choose one from your computer", className="text-link")]),
                                        className="upload-zone", multiple=False, max_size=MAX_UPLOAD),
-                            _field("Sheet", dcc.Dropdown(id="ad-sheet", placeholder="Upload a file first", clearable=False)),
+                            _field("Sheet", dcc.Dropdown(id="ad-sheet", placeholder="Upload a file first, then pick a sheet", clearable=False,
+                                                         options=list(opened.get("sheets") or {}), value=next(iter(opened.get("sheets") or {}), None))),
                             html.Div([html.Button("Read the sheet", id="ad-read-upload", className="btn btn-primary", n_clicks=0),
                                       html.Button("Scan with AI", id="ad-ai-upload", className="btn btn-ghost", n_clicks=0)], className="filter-actions"),
                         ],
@@ -95,7 +118,10 @@ def layout(**_kwargs) -> html.Div:
                     ),
                     html.Div(
                         [
-                            _field("Paste cells copied from a spreadsheet, a CSV, or a table from a document",
+                            html.P("Copy a table from a spreadsheet, a CSV file, a web page or a document and paste it below. Put the "
+                                   "table's title on the first line if you have it. The first row of cells should be the column headings, "
+                                   "and the first column should be the row names.", className="guide-text"),
+                            _field("Paste the cells here",
                                    dcc.Textarea(id="ad-paste", className="text-area text-area-tall", placeholder="Title\nRow\t2024\t2025\n...")),
                             html.Div([html.Button("Read the table", id="ad-read-paste", className="btn btn-primary", n_clicks=0),
                                       html.Button("Scan with AI", id="ad-ai-paste", className="btn btn-ghost", n_clicks=0)], className="filter-actions"),
@@ -104,34 +130,41 @@ def layout(**_kwargs) -> html.Div:
                     ),
                     html.Div(
                         [
-                            _field("Table", dcc.Dropdown(id="ad-year-table", options=titles, placeholder="Search table titles")),
+                            html.P("Use this when a new report adds another year to a table that is already published. Pick the table and "
+                                   "the year, and the grid is set up with the same rows and columns as the table's newest printing, empty "
+                                   "and ready for you to type in the new values. Because the rows match exactly, the new year joins straight "
+                                   "onto the existing series.", className="guide-text"),
+                            _field("Table", dcc.Dropdown(id="ad-year-table", options=titles, placeholder="Search the table titles")),
                             _field("Year of the new values", dcc.Input(id="ad-year-year", type="number", value=datetime.now().year - 1, className="text-input")),
-                            html.Button("Start", id="ad-year-start", className="btn btn-primary", n_clicks=0),
-                            html.P("The grid gets the newest printing's rows and columns for that year, empty, ready to fill in.", className="guide-text"),
+                            html.Button("Set up the grid", id="ad-year-start", className="btn btn-primary", n_clicks=0),
                         ],
                         id="ad-src-year", className="form-stack", hidden=True,
                     ),
                     html.Div(
                         [
-                            _field("Column headers, comma separated (end a header with a year if its values are that year's)",
+                            html.P("Use this for a table that isn't published yet. Type the column headings and how many rows you need, "
+                                   "and an empty grid is set up for you to fill in.", className="guide-text"),
+                            _field("Column headings, separated by commas (end a heading with a year if its values belong to that year)",
                                    dcc.Input(id="ad-blank-columns", value="2024, 2025", className="text-input")),
                             _field("Rows", dcc.Input(id="ad-blank-rows", type="number", value=5, min=1, max=200, className="text-input")),
-                            html.Button("Start", id="ad-blank-start", className="btn btn-primary", n_clicks=0),
+                            html.Button("Set up the grid", id="ad-blank-start", className="btn btn-primary", n_clicks=0),
                         ],
                         id="ad-src-blank", className="form-stack", hidden=True,
                     ),
                     html.Div(
                         [
-                            _field("Table", dcc.Dropdown(id="ad-correct-table", placeholder="Search by table id or title (e.g. FY2024:2.3)")),
-                            html.P("Edit values in the Value column; only changed cells go into the request. The old value is kept in the history.",
+                            html.P("Use this to fix a published value that was printed or extracted wrongly. Pick the table, then type the "
+                                   "correct number into the Value column of each cell that needs fixing. Only the cells you change go into "
+                                   "the request, and the old value is kept in the history, so the correction can always be traced and undone.",
                                    className="guide-text"),
+                            _field("Table", dcc.Dropdown(id="ad-correct-table", placeholder="Search by table id or title, for example FY2024:2.3")),
                             dash_table.DataTable(id="ad-cells", editable=True, page_size=40, **EDITABLE_STYLE),
                         ],
                         id="ad-src-correct", className="form-stack", hidden=True,
                     ),
                     html.Div(id="ad-ai-status"),
-                    dcc.Dropdown(id="ad-found-pick", placeholder="Tables the AI found", clearable=False, style={"display": "none"}),
-                    html.Div(id="ad-read-msg"),
+                    dcc.Dropdown(id="ad-found-pick", placeholder="Pick one of the tables the AI found", clearable=False, style={"display": "none"}),
+                    html.Div(opened.get("message"), id="ad-read-msg"),
                 ],
                 className="card panel stack-sm",
             ),
@@ -142,8 +175,10 @@ def layout(**_kwargs) -> html.Div:
                         "Data",
                         html.Div(
                             [
-                                html.P("Check every value against the source. Click a header to rename it; end it with a year (\"Received | 2025\") "
-                                       "if its values are that year's.", className="guide-text"),
+                                html.P("Please check every value against the original source before you continue; you can type into any cell "
+                                       "to fix it. Select a column heading to rename it. If a column's values all belong to one year, end its "
+                                       "heading with that year, for example \"Received | 2025\", so each value is filed under the right year.",
+                                       className="guide-text"),
                                 dash_table.DataTable(id="ad-grid", editable=True, row_deletable=True, page_size=50, **EDITABLE_STYLE),
                                 html.Div([html.Button("Add a row", id="ad-add-row", className="btn btn-ghost", n_clicks=0),
                                           html.Button("Add a column", id="ad-add-col", className="btn btn-ghost", n_clicks=0)], className="filter-actions"),
@@ -166,7 +201,8 @@ def layout(**_kwargs) -> html.Div:
                                     ],
                                     className="grid-3",
                                 ),
-                                subtitle="Use the same title as the published table to continue its series.",
+                                subtitle="Describe where the table comes from. If this data continues a table that is already published, use "
+                                         "exactly the same title, so its rows join up with the earlier years instead of starting new series.",
                             ),
                             panel(
                                 "Matches",
@@ -180,7 +216,8 @@ def layout(**_kwargs) -> html.Div:
                                     ],
                                     className="stack-sm",
                                 ),
-                                subtitle="Published tables this data looks like.",
+                                subtitle="Published tables whose title and rows look like this data, most alike first. Pick one to copy its title "
+                                         "and number, or to rename your rows so they match its row names exactly.",
                             ),
                         ],
                         className="grid-2",
@@ -188,7 +225,10 @@ def layout(**_kwargs) -> html.Div:
                 ],
                 id="ad-editor", className="stack",
             ),
-            panel("Checks", html.Div([html.Button("Run the checks", id="ad-check", className="btn btn-ghost", n_clicks=0),
+            panel("Checks", subtitle="Automatic checks for common problems, such as cells that aren't numbers, percentages outside 0 to 100, "
+                             "values far from the last published year, and years that would replace existing values. They also run when you "
+                             "save or submit.",
+                  body=html.Div([html.Button("Run the checks", id="ad-check", className="btn btn-ghost", n_clicks=0),
                                       dcc.Loading(html.Div(id="ad-problems"), type="dot", color="#22d3ee")], className="stack-sm")),
             cv.commit_panel("ad"),
         ],
@@ -231,7 +271,7 @@ def register_callbacks(app: Dash, repo) -> None:
         data = _decode_upload(contents)
         if data is None or len(data) > MAX_UPLOAD:  # the widget's max_size only runs in the browser
             audit("upload file", category="data", target=filename, outcome="denied", detail={"bytes": len(data or b"")})
-            return None, None, [], None, callout(f"Upload a CSV or Excel file of at most {MAX_UPLOAD // 2**20} MB.", tone="warn")
+            return None, None, [], None, callout(f"That file couldn't be used. Please upload a CSV or Excel file no larger than {MAX_UPLOAD // 2**20} MB.", tone="warn")
         upload = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         try:
             sheets = tabular.read_upload(filename, data)
@@ -241,7 +281,7 @@ def register_callbacks(app: Dash, repo) -> None:
         _keep_upload(filename, data)
         audit("upload file", category="data", target=filename, detail={**upload, "sheets": len(sheets)})
         names = list(sheets)
-        return sheets, filename, names, names[0] if names else None, callout(f"Read {filename}: {len(names)} sheet(s). Pick one and read it.", tone="good")
+        return sheets, filename, names, names[0] if names else None, callout(f"{filename} has {len(names)} sheet{'s' if len(names) != 1 else ''}. Pick the one you want and select \"Read the sheet\".", tone="good")
 
     # -- filling the grid ------------------------------------------------------------------
 
@@ -286,34 +326,35 @@ def register_callbacks(app: Dash, repo) -> None:
         keep = [no_update] * 10
         if trigger == "ad-read-upload":
             if not sheets or sheet not in sheets:
-                return *keep[:9], callout("Upload a file first.", tone="warn")
+                return *keep[:9], callout("Please upload a file first.", tone="warn")
             grid = tabular.detect(sheets[sheet])
-            return _grid_out(grid, f"upload:{filename}", f"Read {len(grid.rows)} rows × {len(grid.columns)} columns. Check them below.")
+            return _grid_out(grid, f"upload:{filename}", f"Read {len(grid.rows)} rows and {len(grid.columns)} columns. Please check them in the grid below.")
         if trigger == "ad-read-paste":
             grid = tabular.detect(tabular.read_paste(paste or ""))
-            return _grid_out(grid, "upload:pasted table", f"Read {len(grid.rows)} rows × {len(grid.columns)} columns. Check them below.")
+            return _grid_out(grid, "upload:pasted table", f"Read {len(grid.rows)} rows and {len(grid.columns)} columns. Please check them in the grid below.")
         if trigger == "ad-found-pick" and found and found_pick:
             item = found["tables"][int(str(found_pick).split(":")[1])]
             grid = tabular.Grid(**item["grid"])
-            return _grid_out(grid, f"ai:{found.get('name') or 'pasted table'}", "Filled from the AI scan. Check every value against the sheet.")
+            return _grid_out(grid, f"ai:{found.get('name') or 'pasted table'}", "The grid has been filled from the AI scan. AI can misread numbers, so please check every value against the original sheet.")
         if trigger == "ad-year-start":
             if not year_key or not year:
-                return *keep[:9], callout("Pick a table and a year.", tone="warn")
+                return *keep[:9], callout("Please pick a table and a year first.", tone="warn")
             return _year_grid(repo, year_key, int(year))
         if trigger == "ad-blank-start":
             labels = [c.strip() for c in (blank_cols or "").split(",") if c.strip()] or ["Value"]
             n = max(1, min(int(blank_rows or 5), 200))
             grid = tabular.Grid(columns=labels, rows=[{"group": "", "row": "", "values": [""] * len(labels)} for _ in range(n)])
-            out = _grid_out(grid, "manual", "Fill in the rows, then the details.")
+            out = _grid_out(grid, "manual", "The empty grid is ready. Fill in the rows, then complete the details beside it.")
             return (*out[:2], "", "", "", "", no_update, no_update, *out[8:])
         if trigger == "ad-match-use" and match_key:
             catalog = repo.get_title_catalog()
             matches = catalog.filter(catalog["title_key"] == match_key)
             if matches.is_empty():  # the pick is from the browser; the title may have been unpublished since
-                return *keep[:9], callout("That table is no longer published.", tone="warn")
+                return *keep[:9], callout("That table is no longer published. Pick another match.", tone="warn")
             t = matches.row(0, named=True)
             return (no_update, no_update, t["title"], t["units"] or "", no_update, t["table_number"], no_update, no_update, no_update,
-                    callout("Title, number and units copied. Change the edition so the table id is new.", tone="good"))
+                    callout("The title, table number and units have been copied. Now set the edition to the report this data comes from, so the "
+                             "new table doesn't clash with the published one.", tone="good"))
         if trigger == "ad-rename" and match_key and records:
             grid = tabular.Grid.from_datatable(records, columns)
             renames = matching.row_renames(repo, match_key, [_series(r) for r in grid.rows])
@@ -321,7 +362,7 @@ def register_callbacks(app: Dash, repo) -> None:
                 new = renames.get(_series(r))
                 if new:
                     r["group"], _, r["row"] = new.rpartition(" › ")
-            return (grid.records(), no_update, *keep[2:9], callout(f"Renamed {len(renames)} row(s) to the published names.", tone="good"))
+            return (grid.records(), no_update, *keep[2:9], callout(f"Renamed {len(renames)} row{'s' if len(renames) != 1 else ''} to match the published table's row names.", tone="good"))
         if trigger == "ad-add-row":
             data_ids = [c["id"] for c in columns or [] if c["id"] not in ("group", "row")]
             return ((records or []) + [{"group": "", "row": "", **{i: "" for i in data_ids}}], *keep[1:])
@@ -353,18 +394,18 @@ def register_callbacks(app: Dash, repo) -> None:
         provider = providers.get_provider()
         status = provider.status()
         if not status.ready:
-            return None, True, callout(f"The AI model isn't available: {status.message}", tone="warn")
+            return None, True, callout(f"The AI model isn't available right now: {status.message}", tone="warn")
         if ctx.triggered_id == "ad-ai-upload":
             if not sheets or sheet not in sheets:
-                return None, True, callout("Upload a file first.", tone="warn")
+                return None, True, callout("Please upload a file first.", tone="warn")
             rows, name = sheets[sheet], f"{filename} · {sheet}"
         else:
             rows, name = tabular.read_paste(paste or ""), "pasted table"
         if not rows:
-            return None, True, callout("There's nothing to scan.", tone="warn")
+            return None, True, callout("There's nothing to scan yet. Upload a file or paste a table first.", tone="warn")
         job = jobs.submit(sheet_scan.scan, provider, rows, name, owner=current_user().id)
         audit("scan sheet with AI", category="ai", target=name, detail={"model": provider.description, "rows": len(rows)})
-        return {"id": job, "name": name}, False, callout(f"Scanning with {provider.description}…", tone="info")
+        return {"id": job, "name": name}, False, callout(f"Scanning with {provider.description}. This can take a minute or two; you can keep working while it runs.", tone="info")
 
     @app.callback(
         Output("ad-found", "data"),
@@ -383,16 +424,17 @@ def register_callbacks(app: Dash, repo) -> None:
             return no_update, no_update, no_update, no_update, True, no_update
         state = jobs.status(job["id"], owner=current_user().id)
         if state["state"] == "running":
-            return no_update, no_update, no_update, no_update, False, callout(f"Scanning… {state['seconds']} s", tone="info")
+            return no_update, no_update, no_update, no_update, False, callout(f"Still scanning ({state['seconds']} seconds so far)…", tone="info")
         if state["state"] != "done":
-            return no_update, no_update, no_update, no_update, True, callout(f"The scan failed: {state.get('error', 'unknown')}", tone="warn")
+            return no_update, no_update, no_update, no_update, True, callout(f"The scan didn't finish: {state.get('error', 'the reason is unknown')}. You can try again, or read the sheet without AI.", tone="warn")
         tables = state["result"]
         found = {"name": job["name"], "tables": [{"grid": t["grid"].__dict__, "ungrounded": t["ungrounded"]} for t in tables]}
         options = [{"label": f"{t['grid'].title or 'Untitled table'} ({len(t['grid'].rows)} rows)", "value": f"{job['id']}:{i}"} for i, t in enumerate(tables)]
         ungrounded = sorted({v for t in tables for v in t["ungrounded"]})
-        notes = [callout(f"Found {len(tables)} table(s). The first is in the grid below; pick another here.", tone="good")]
+        notes = [callout(f"The AI found {len(tables)} table{'s' if len(tables) != 1 else ''}. The first one is in the grid below; pick another here to switch.", tone="good")]
         if ungrounded:
-            notes.append(callout(f"These values aren't on the sheet; the AI may have changed them: {', '.join(ungrounded[:15])}", tone="warn"))
+            notes.append(callout(f"These values don't appear anywhere on the original sheet, so the AI may have misread or changed them. Please check them "
+                                  f"carefully: {', '.join(ungrounded[:15])}", tone="warn"))
         return found, options, options[0]["value"], {"display": "block"} if len(options) > 1 else {"display": "none"}, True, html.Div(notes, className="stack-sm")
 
     # -- matching and checks ----------------------------------------------------------------
@@ -422,7 +464,7 @@ def register_callbacks(app: Dash, repo) -> None:
         grid = tabular.Grid.from_datatable(records or [], columns)
         renames = matching.row_renames(repo, key, [_series(r) for r in grid.rows])
         if not renames:
-            return html.P("Every row name matches that table (or none are close).", className="guide-text")
+            return html.P("No renaming is needed: every row name already matches that table, or none is close enough to suggest a match.", className="guide-text")
         return html.Ul([html.Li(f"{a} → {b}") for a, b in renames.items()], className="rename-list")
 
     @app.callback(
@@ -508,7 +550,7 @@ def _year_grid(repo, key: str, year: int) -> tuple:
     labels = [f"{m} | {year}" if m and m != VALUE_MEASURE else str(year) for m in measures] or [str(year)]
     grid = tabular.Grid(columns=list(dict.fromkeys(labels)), rows=[{"group": g, "row": r, "values": [""] * len(labels)} for g, r in rows])
     return (grid.records(), grid.datatable_columns(), t["title"], t["units"] or "", "", t["table_number"], f"FY{year}", year, "manual",
-            callout(f"{len(rows)} rows from {t['latest_table_id']}. Type the {year} values.", tone="good"))
+            callout(f"The grid has the {len(rows)} rows of {t['latest_table_id']}. Type in the {year} values, then check the details.", tone="good"))
 
 
 def _series(r: dict) -> str:
@@ -521,6 +563,22 @@ def _default_title(ops: list[dict]) -> str:
     if ops[0]["op"] == "set_cell":
         return f"Correct {len(ops)} cell(s) in {ops[0]['table_id']}"
     return f"Add {ops[0]['table']['title'] or 'a table'} ({ops[0]['report']['report_id']})"
+
+
+def _open_from_library(file_id: str) -> dict:
+    """{"sheets", "filename", "message"} for a spreadsheet in the user's My files, or just a message if it can't be opened."""
+    try:
+        item, data = library().read_bytes(current_user(), file_id)
+        if item.kind != "sheet":
+            raise LibraryError("Only spreadsheets open in Add data.")
+        filename = item.meta.get("filename") or item.name
+        sheets = tabular.read_upload(filename, data)
+    except (LibraryError, ValueError) as exc:
+        return {"message": callout(f"Couldn't open that file: {exc}", tone="warn")}
+    audit("open file from My files", category="files", target=f"sheet {item.id}: {item.name}", detail={"sheets": len(sheets)})
+    return {"sheets": sheets, "filename": filename,
+            "message": callout(f"Opened {item.name} from My files. It has {len(sheets)} sheet{'s' if len(sheets) != 1 else ''}; pick the one you want "
+                               "and select \"Read the sheet\".", tone="good")}
 
 
 def _decode_upload(contents: str) -> bytes | None:

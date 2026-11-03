@@ -27,13 +27,21 @@ def layout(**_kwargs) -> html.Div:
     """KPI tiles, the values-by-year chart, the reports table and how the numbers are counted."""
     return html.Div(
         [
-            page_header(NAME, "What has been extracted from the Household Diary Study reports."),
+            page_header(
+                NAME,
+                "A summary of everything that has been extracted from the Household Diary Study reports: how many reports, "
+                "tables and values the dashboard holds, and which years they describe.",
+                intro="This page is about the data itself rather than what it says about the mail. Use it to check how complete "
+                      "the collection is, to see which years are well covered and which rely on a single report, and to find "
+                      "reports whose extraction flagged problems that may need a closer look. The filters in the sidebar change "
+                      "every number on this page.",
+            ),
             html.Div(
                 [
-                    kpi_card("kpi-reports", "Reports", "Report editions loaded", icon="▤", accent=0),
-                    kpi_card("kpi-tables", "Tables", "Extracted from the PDFs", icon="▦", accent=1),
-                    kpi_card("kpi-values", "Values", "Numeric table cells", icon="∑", accent=2),
-                    kpi_card("kpi-years", "Years covered", "Years the values describe", icon="◷", accent=3),
+                    kpi_card("kpi-reports", "Reports", "Yearly report editions loaded into the dashboard", icon="▤", accent=0),
+                    kpi_card("kpi-tables", "Tables", "Tables extracted from those reports' PDFs", icon="▦", accent=1),
+                    kpi_card("kpi-values", "Values", "Individual numbers read from the tables", icon="∑", accent=2),
+                    kpi_card("kpi-years", "Years covered", "The span of years those numbers describe", icon="◷", accent=3),
                 ],
                 className="kpi-grid",
             ),
@@ -41,24 +49,32 @@ def layout(**_kwargs) -> html.Div:
                 "Values by data year",
                 # A static picture of the data (SVG, drawn per filter state): no hover or 3D scene needed.
                 html.Div(html.Img(id="overview-years-chart", className="years-image"), className="years-scroll"),
-                subtitle="Each column is a year; its height is how many values describe it, its stone how many report editions printed it.",
+                subtitle="Each column is one year. Its height shows how many values describe that year, and the darkness of its stone "
+                         "shows how many report editions printed them. Darker columns are years that have been checked and reprinted many times.",
                 class_name="chart-stage",
             ),
-            panel("Reports", data_table("overview-reports-table"), class_name="plane-tilt"),
+            panel("Reports", data_table("overview-reports-table"), class_name="plane-tilt",
+                  subtitle="Every report edition that matches the filters, with how much was extracted from it and how many "
+                           "extraction issues are waiting to be reviewed. Select a column heading to sort by it."),
             panel(
                 "How these numbers are counted",
                 html.Ul(
                     [
-                        html.Li("Reports: report editions loaded that match the Report editions filter."),
-                        html.Li("Tables: tables extracted from those reports (the Data years filter doesn't apply)."),
-                        html.Li("Values: numeric table cells whose year falls in the Data years range. Text cells such as labels and "
-                                "footnotes aren't counted, which is why the top bar's total of all cells is higher."),
-                        html.Li("Years covered: the earliest and latest year those values describe."),
-                        html.Li("Chart: one column per year. Its height is how many numeric values describe that year; the darkness of its stone "
-                                "is how many report editions printed them. The 1987 baseline is left out of the chart only, because "
-                                "every early report reprinted it and it dwarfs the rest."),
-                        html.Li("Reports table: Table cells counts every extracted cell (text included); Issues to review counts what "
-                                "the extraction flagged, leaving out routine notes (continued tables and uncaptioned grids)."),
+                        html.Li("Reports counts the yearly report editions loaded into the dashboard that match the \"Report editions\" "
+                                "filter in the sidebar."),
+                        html.Li("Tables counts the tables extracted from those reports. The \"Data years\" filter doesn't apply here, "
+                                "because a single table usually covers several years."),
+                        html.Li("Values counts the numeric table cells whose year falls within the \"Data years\" range. Text cells, "
+                                "such as row labels and footnotes, aren't counted, which is why the total of all cells shown in the "
+                                "top bar is higher."),
+                        html.Li("Years covered is the earliest and latest year that those values describe."),
+                        html.Li("The chart has one column per year. Its height is how many numeric values describe that year, and the "
+                                "darkness of its stone is how many report editions printed them. The 1987 baseline year is left out of "
+                                "the chart only, because every early report reprinted it and its column would dwarf all the others; it "
+                                "is still counted everywhere else."),
+                        html.Li("In the reports table, \"Table cells\" counts every extracted cell, text included. \"Issues to review\" "
+                                "counts the problems the extraction flagged, such as numbers it couldn't read cleanly. Routine notes, like "
+                                "tables that continue onto the next page or grids without a caption, are left out of that count."),
                     ],
                     className="guide-list",
                 ),
@@ -126,7 +142,7 @@ def _years_svg(df) -> tuple[str, str]:
     if not df.is_empty():
         df = df.filter(~pl.col("data_year").is_in(HIDDEN_YEARS))
     if df.is_empty():
-        return crystal_chart.empty("No data for the current filters"), "No data for the current filters."
+        return crystal_chart.empty("There is no data for the current filters"), "There is no data for the current filters."
     years = df["data_year"].to_list()
     values = [int(v) for v in df["values"].to_list()]
     editions = df["editions"].to_list()

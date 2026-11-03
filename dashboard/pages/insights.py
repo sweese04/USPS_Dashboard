@@ -15,6 +15,7 @@ from dashboard import command_hub as hub
 from dashboard import forecast_explain
 from dashboard.charts import forecast_figure
 from dashboard.components import callout, chart_type_picker, data_table, graph, page_header, panel, table_columns
+from dashboard.library_view import register_save_chart, save_button
 from dashboard.pages.compare import common_unit, measure_catalog, rows_catalog, split_group, topic_catalog
 from dashboard.state import FILTER_STORE, STATE_INPUTS
 from dashboard.theme import (
@@ -32,16 +33,16 @@ DEFAULT_HORIZON = 5
 FLAT_THRESHOLD = 1.0  # % (or points) of projected change treated as "no clear change"
 
 FORMULAS = hub.catalog([], [
-    hub.item(fc.AUTO, fc.AUTO_LABEL, description="Back-tests every formula on this series and uses the one with the lowest error.", badges=["Default"]),
+    hub.item(fc.AUTO, fc.AUTO_LABEL, description="Tests every formula against this row's own recent history and uses whichever one predicted it most accurately.", badges=["Default"]),
     *(hub.item(f.key, f.label, description=f.description) for f in fc.FORMULAS.values()),
 ])
 CAVEAT = (
-    "Forecasts start the year after the latest year any report covers, so no year the reports already "
-    "cover is forecast; a row whose data stops earlier is projected across the gap. "
-    "Projections extend each series' past trend. They can't anticipate events (the 2020 pandemic) "
-    "or USPS restating earlier figures. The shaded band is an 80% likely range, based on how far off "
-    "the formula's one-year-ahead forecasts have been on this series. "
-    f"Series with fewer than {fc.MIN_POINTS} years of data are shown without a forecast."
+    "Please read forecasts as a sense of direction, not a prediction. Every forecast starts in the year after the latest year "
+    "covered by any report, so no year that the reports already cover is ever replaced by a guess; a row whose data stops earlier "
+    "is projected across the gap. Projections only continue each row's past pattern, so they can't anticipate events such as the "
+    "2020 pandemic, price changes or the Postal Service restating earlier figures. The shaded band is an 80% likely range, based on "
+    "how far off the formula's one-year-ahead forecasts have been for that same row in the past. "
+    f"Rows with fewer than {fc.MIN_POINTS} years of data are shown without a forecast, because too few points can't support one."
 )
 
 
@@ -53,23 +54,38 @@ def layout(**_kwargs) -> html.Div:
     """Section A (forecast any rows) and Section B (rank a category's rows by projected change)."""
     return html.Div(
         [
-            page_header(NAME, "Where each series is heading if its past trend continues."),
+            page_header(
+                NAME,
+                "Where any number in the Household Diary Study is heading if its past pattern continues, and which rows in a "
+                "category are rising or falling fastest.",
+                intro=[
+                    "The page has two parts. \"Forecast any data field\" projects one or more rows of any table forward, with a "
+                    "likely range and a full record of how each forecast was calculated. \"Track a category\" takes a group of "
+                    "related rows, such as every industry that sends bills, forecasts each one, and ranks them by how much they "
+                    "are expected to change, so you can see at a glance which parts of a category are growing and which are shrinking.",
+                    "Only tables with at least four years of data are offered, because a trend can't be judged from fewer points. "
+                    "The year filters in the sidebar limit which years the forecasts learn from.",
+                ],
+            ),
             dcc.Store(id="fi-pick"),
             callout(CAVEAT),
             # -- Section A: forecast any data field ------------------------------
             html.H2("Forecast any data field", className="section-title"),
+            html.P("Choose a table, then the column and rows you want to project. You can pick several rows to compare their futures "
+                   "side by side. Leave the formula on Auto unless you have a reason to prefer one: Auto tests every formula against "
+                   "each row's own history and uses the most accurate.", className="guide-text"),
             html.Div(
                 [
                     hub.command_hub(
-                        "fi-table", "Table", title="Forecastable tables", placeholder="Search tables with 4+ years of data",
+                        "fi-table", "Table", title="Tables that can be forecast", placeholder="Search tables with four or more years of data",
                         nav_label="Topics", shortcut=True, class_name="span-2",
                     ),
                     hub.command_hub("fi-measure", "Column", title="Column", placeholder="Search this table's columns", persist=False),
                     hub.command_hub(
-                        "fi-rows", "Rows", title="Rows to forecast", placeholder="Search rows; pick as many as you like",
+                        "fi-rows", "Rows", title="Rows to forecast", placeholder="Search the rows and pick as many as you like",
                         nav_label="Row groups", persist=False, class_name="span-2",
                     ),
-                    _field("History from", dcc.Dropdown(id="fi-start", placeholder="All years")),
+                    _field("Learn from years starting", dcc.Dropdown(id="fi-start", placeholder="Every available year")),
                     hub.command_hub(
                         "fi-formula", "Formula", title="Forecast formula", placeholder="Search formulas",
                         persist=False, value=fc.AUTO, contents=FORMULAS, class_name="span-2",
@@ -82,17 +98,21 @@ def layout(**_kwargs) -> html.Div:
                 className="card controls grid-3",
             ),
             panel(
-                "Projection", graph("fi-chart", height=420), subtitle="Solid: reported values. Dashed: forecast. Shaded: 80% likely range.",
-                actions=chart_type_picker("fi-chart-type"),
+                "Projection", graph("fi-chart", height=420),
+                subtitle="Solid lines are the values the reports printed. Dashed lines are the forecast, and the shaded band around each "
+                         "one is the range the value is 80% likely to fall within. The band widens further out because uncertainty builds up over time.",
+                actions=html.Div([chart_type_picker("fi-chart-type"), save_button("fi")], className="panel-actions-row"),
             ),
             html.Div(id="fi-notes"),
             html.Div(
                 [
-                    panel("Forecast values", data_table("fi-forecast-table")),
+                    panel("Forecast values", data_table("fi-forecast-table"),
+                          subtitle="The forecast for each row and year, with the low and high ends of its 80% likely range."),
                     panel(
                         "How each formula did on recent years",
                         data_table("fi-scores-table"),
-                        subtitle="Each formula forecast the last known years from the years before them. Lower error is better; Auto picks the lowest.",
+                        subtitle="Each formula was asked to predict the last few known years using only the years before them. The "
+                                 "average error shows how far off it was, so lower is better. Auto uses the formula with the lowest error.",
                     ),
                 ],
                 className="grid-2",
@@ -100,14 +120,18 @@ def layout(**_kwargs) -> html.Div:
             panel(
                 "How the forecast is calculated",
                 html.Div(id="fi-explain"),
-                subtitle="The formula behind each row, its fitted numbers, how it was chosen and how the likely range is worked out.",
+                subtitle="Nothing here is a black box. For each row you can see the formula used, the numbers it was fitted with, how "
+                         "it was chosen over the alternatives, and how its likely range was worked out.",
             ),
             # -- Section B: track a category -------------------------------------
             html.H2("Track a category", className="section-title"),
+            html.P("Choose a table and a category within it, and every row in that category is forecast and ranked by its projected "
+                   "change. This is the quickest way to answer questions like \"which kinds of bills are disappearing fastest?\". "
+                   "Select any row in the tracker table to open its full forecast in the section above.", className="guide-text"),
             html.Div(
                 [
                     hub.command_hub(
-                        "fi-cat-table", "Table", title="Track a category: table", placeholder="Search tables with 4+ years of data",
+                        "fi-cat-table", "Table", title="Track a category: table", placeholder="Search tables with four or more years of data",
                         nav_label="Topics", class_name="span-2",
                     ),
                     hub.command_hub("fi-cat-measure", "Column", title="Column", placeholder="Search this table's columns", persist=False),
@@ -126,17 +150,19 @@ def layout(**_kwargs) -> html.Div:
             panel(
                 "Projected change by row",
                 graph("fi-cat-chart", height=360),
-                subtitle="From each row's latest reported value to its forecast. Grey: not enough history to forecast.",
+                subtitle="How much each row is expected to change between its latest reported value and the final forecast year. Green "
+                         "bars are rising, red bars are falling, and grey bars are rows without enough history to forecast.",
             ),
             panel(
                 "Category tracker",
                 data_table("fi-cat-tracker"),
-                subtitle="Click a row to open its forecast above.",
+                subtitle="Every row in the category with its history, forecast and past accuracy. Select a row to open its full forecast "
+                         "in the section above, or select a column heading to sort by it.",
             ),
             panel(
                 "How the projected change is calculated",
                 html.Div(id="fi-cat-explain"),
-                subtitle="For each row: the change from its latest reported value to its forecast, and the forecast's working.",
+                subtitle="For each row, the arithmetic behind its projected change, followed by the full working of its forecast.",
             ),
         ],
         className="stack",
@@ -155,6 +181,8 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     """Callbacks for both sections' pickers, forecasts and the tracker."""
     for hub_id in ("fi-table", "fi-cat-table", "fi-measure", "fi-rows", "fi-formula", "fi-cat-measure", "fi-cat-formula"):
         hub.register(app, hub_id)
+    register_save_chart(app, "fi", "fi-chart", [State("fi-table", "data")],
+                        lambda key: f"Forecast: {repo.get_title_info(key)['title']}" if key else "Forecast", page="insights")
 
     @app.callback(
         Output("fi-table-catalog", "data"),
@@ -230,7 +258,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     def update_forecast(title_key, measure, rows, start, formula, horizon, chart_type, filter_state, _refresh):
         """Section A choices -> forecast chart, notes, values, back-test scores and the working."""
         if not (title_key and measure and rows):
-            return empty_figure("Pick a table, a column and at least one row"), None, [], [], [], [], None
+            return empty_figure("Pick a table, a column and at least one row to see a forecast"), None, [], [], [], [], None
         filters = HdsFilters.from_state(filter_state)
         df = repo.get_compare_series(title_key, rows, measure, filters)
         if start:
@@ -310,7 +338,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     def update_tracker(title_key, measure, group, formula, horizon, filter_state, _refresh):
         """Section B choices -> projected change per row: chart, tracker table and working."""
         if not (title_key and measure and group):
-            return empty_figure("Pick a table, a column and a category"), [], [], None
+            return empty_figure("Pick a table, a column and a category to rank its rows"), [], [], None
         df = repo.get_group_series(title_key, measure, group, HdsFilters.from_state(filter_state))
         info = repo.get_title_info(title_key)
         unit = common_unit(df)
@@ -440,9 +468,10 @@ def _tracker_explain(rows: list[dict], results: dict[str, fc.ForecastResult], pe
     return html.Div(
         [
             html.P(
-                "Each row is forecast on its own (same formulas and back-test as above). The change is measured from the row's "
-                "latest reported value to its last forecast year: in percentage points for shares and for rows whose first or "
-                f"latest value is zero or below, otherwise as a percent of the latest value. Changes under {FLAT_THRESHOLD:g} count as flat.",
+                "Each row is forecast on its own, using the same formulas and back-test as the section above. The change is measured "
+                "from the row's latest reported value to its final forecast year. For shares, and for rows whose first or latest value "
+                "is zero or below, it is given in percentage points, because a percent of a percent (or of zero) would be misleading. "
+                f"Otherwise it is given as a percentage of the latest value. Changes smaller than {FLAT_THRESHOLD:g} are counted as flat.",
                 className="guide-text",
             ),
             *sections,

@@ -1,0 +1,32 @@
+/* My files (dashboard/pages/files.py) and the "Save to My files" buttons on chart panels (dashboard/library_view.py).
+ * Colours come from the custom properties in styles.css. */
+
+/* -- the page ------------------------------------------------------------------------ */
+
+.files-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.files-crumbs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 15px; }
+.files-crumb {
+  border: 0; background: none; padding: 2px 4px; cursor: pointer;
+  color: var(--navy); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px;
+}
+.files-crumb:hover { color: var(--brass); }
+.files-crumb:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; border-radius: 2px; }
+.files-crumb-sep { color: var(--ink-3); }
+.files-crumb-here { font-weight: 700; color: var(--ink); }
+.files-usage { white-space: nowrap; }
+.files-tools { align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.files-tools .text-input { max-width: 240px; }
+.files-tools .btn { flex: 0 0 auto; }  /* filter-actions buttons stretch elsewhere; here they keep their size */
+.files-manage-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: end; max-width: 560px; }
+.files-manage-row .field-label { grid-column: 1 / -1; }
+
+.files-drive-actions { align-items: center; }
+.files-drive-actions .btn { flex: 0 0 auto; text-decoration: none; }  /* "Connect" is a real link (a trip to Google), styled as a button */
+
+/* -- "Save to My files" on chart panels -------------------------------------------------- */
+
+.panel-actions-row { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.save-file { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.save-file-msg:empty { display: none; }
+.save-file-msg { max-width: 320px; font-size: 13px; }
+.btn.btn-small { padding: 6px 10px; font-size: 13px; }

@@ -22,7 +22,7 @@ ICON = "⇄"
 SECTION = "Data changes"
 PERMISSION = "contribute"
 
-VIEWS = [{"label": html.Span(text), "value": value} for text, value in (("Waiting for review", "review"), ("Mine", "mine"), ("All", "all"))]
+VIEWS = [{"label": html.Span(text), "value": value} for text, value in (("Waiting for my review", "review"), ("My requests", "mine"), ("All requests", "all"))]
 COLUMNS = [
     {"name": "#", "id": "id", "type": "numeric"},
     {"name": "Title", "id": "title"},
@@ -43,8 +43,19 @@ def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id
         selected = None
     return html.Div(
         [
-            page_header(NAME, "Proposed changes to the data and the Topics graphs. A reviewer who isn't the author approves each one.",
-                        eyebrow="Data changes"),
+            page_header(
+                NAME,
+                "Every proposed change to the data and to the Topics graphs, from first draft to final decision.",
+                eyebrow="Data changes",
+                intro=[
+                    "Changes made on the Add data and Graph builder pages arrive here as requests. Each one shows exactly what would "
+                    "change, a preview, and the results of the automatic checks. A reviewer who isn't the request's author then "
+                    "approves it, which publishes it as a new version of the data, or rejects it with a comment explaining what to fix.",
+                    "Requiring a second person to approve every change protects the data from honest mistakes as well as from "
+                    "unreviewed edits. Authors can withdraw a request that is waiting for review, and can delete their drafts and "
+                    "rejected requests.",
+                ],
+            ),
             dcc.Store(id="req-selected", data=selected),
             dcc.Store(id="req-changed", data=0),
             panel(
@@ -55,7 +66,8 @@ def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id
                      data_table("req-table", page_size=20)],
                     className="stack-sm",
                 ),
-                subtitle="Click a row to open it.",
+                subtitle="Choose which requests to list, then select a row to open it below. \"Waiting for my review\" lists the "
+                         "submitted requests you are allowed to review, which normally excludes your own.",
             ),
             html.Section(
                 [
@@ -63,7 +75,7 @@ def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id
                     html.Div(
                         [
                             html.Div([html.Label("Review comment", className="field-label", htmlFor="req-comment"),
-                                      dcc.Textarea(id="req-comment", className="text-area", placeholder="Required to reject; optional to approve")],
+                                      dcc.Textarea(id="req-comment", className="text-area", placeholder="Explain your decision. A comment is required when rejecting, so the author knows what to fix, and optional when approving.")],
                                      id="req-comment-wrap", hidden=True),
                             html.Div(
                                 [
@@ -72,7 +84,7 @@ def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id
                                     html.Button("Submit for review", id="req-submit", className="btn btn-primary", n_clicks=0, hidden=True),
                                     html.Button("Withdraw to draft", id="req-withdraw", className="btn btn-ghost", n_clicks=0, hidden=True),
                                     dcc.ConfirmDialogProvider(html.Button("Delete", id="req-delete-btn", className="btn btn-danger", hidden=True),
-                                                              id="req-delete", message="Delete this request? This can't be undone."),
+                                                              id="req-delete", message="Delete this request permanently? This can't be undone."),
                                 ],
                                 className="filter-actions",
                             ),
@@ -137,23 +149,24 @@ def register_callbacks(app: Dash, repo) -> None:
         """Selected request -> its details, and which action buttons this user gets."""
         request, user = data_service().requests.get(selected), current_user()
         if request is None:
-            return callout("Pick a request from the list.", tone="info"), True, True, True, True, True, True, ""
+            return callout("Select a request in the list above to see its changes, its checks and what you can do with it.", tone="info"), True, True, True, True, True, True, ""
         mine = request.author_id == user.id
         note = cv.review_note(request)
         can_review = note is None
         detail = [
             *cv.request_summary(request),
-            html.H3("Changes", className="subhead"),
+            html.H3("What would change", className="subhead"),
             *[cv.op_view(repo, op) for op in request.ops],
-            html.H3("Checks", className="subhead"),
+            html.H3("Automatic checks", className="subhead"),
             cv.problems_view(request.problems),
         ]
         if request.status == "submitted" and not can_review and user.can("review"):
             hint = note
         elif request.status == "submitted" and mine:
-            hint = "Waiting for a reviewer. Withdraw it to stop the review."
+            hint = "This request is waiting for a reviewer. If you need to change it, withdraw it to turn it back into a draft."
         elif can_review and mine:
-            hint = "This is your own request; as root you may approve it, but another reviewer is better."
+            hint = ("This is your own request. As the root account you are allowed to approve it, but it is better practice to let "
+                    "another reviewer check it.")
         else:
             hint = ""
         return (detail, not can_review, not can_review, not can_review, not (mine and request.status == "draft"),
@@ -183,19 +196,19 @@ def register_callbacks(app: Dash, repo) -> None:
         try:
             if action == "req-approve":
                 request = data.approve(selected, user, comment or "")
-                msg = callout(f"Approved and published as data version {request.version}. Everyone sees it after refreshing.", tone="good")
+                msg = callout(f"Approved and published as data version {request.version}. Everyone will see the change the next time their page refreshes.", tone="good")
             elif action == "req-reject":
                 data.reject(selected, user, comment or "")
-                msg = callout("Rejected; the author can see your comment.", tone="good")
+                msg = callout("The request has been rejected. The author can see your comment and can write a new request with the fixes.", tone="good")
             elif action == "req-submit":
                 data.requests.submit(selected, user)
-                msg = callout("Submitted for review.", tone="good")
+                msg = callout("Submitted for review. A reviewer other than you will look at it next.", tone="good")
             elif action == "req-withdraw":
                 data.requests.withdraw(selected, user)
-                msg = callout("Withdrawn; it's a draft again.", tone="good")
+                msg = callout("Withdrawn. The request is a draft again, and reviewers won't act on it until you submit it.", tone="good")
             else:
                 data.requests.delete(selected, user)
-                msg = callout("Deleted.", tone="good")
+                msg = callout("The request has been deleted.", tone="good")
         except (RequestError, PublishError) as exc:
             return callout(str(exc), tone="warn"), (changed or 0) + 1, no_update
         return msg, (changed or 0) + 1, ""

@@ -31,19 +31,31 @@ def layout(**_kwargs) -> html.Div:
     """Version history, plus the roll-back panel for root."""
     user = current_user()
     parts = [
-        page_header(NAME, "Each approved change request publishes a new version of the data. Every version is kept.", eyebrow="Data changes"),
+        page_header(
+            NAME,
+            "A complete history of the data. Every time a reviewer approves a change request, a new version of the data is "
+            "published, and every earlier version is kept.",
+            eyebrow="Data changes",
+            intro="Nobody edits the live data directly. Each change is written as a request, checked by a reviewer, and then "
+                  "published as a whole new version, which keeps a permanent record of who changed what and when. Because old "
+                  "versions are never deleted, any mistake can be undone by switching back to an earlier version.",
+        ),
         dcc.Store(id="ver-changed", data=0),
-        panel("History", data_table("ver-table", page_size=25), subtitle="Newest first. The live version is what everyone sees."),
+        panel("History", data_table("ver-table", page_size=25),
+              subtitle="Every published version, newest first, with who wrote the change, who approved it, and a summary of what changed. "
+                       "The version marked live is the one everyone is currently seeing."),
     ]
     if user and user.can("rollback"):
         parts.append(panel(
             "Roll back",
             html.Div(
                 [
-                    html.P("Switch everyone to an earlier (or later) saved version. Nothing is deleted, so you can switch back.", className="guide-text"),
-                    dcc.Dropdown(id="ver-pick", placeholder="Pick a version"),
+                    html.P("Switch everyone to a different saved version, earlier or later than the current one. Use this if a "
+                           "published change turns out to be wrong. Nothing is deleted when you roll back, so you can always switch "
+                           "forward again. Everyone sees the version you choose the next time their page refreshes.", className="guide-text"),
+                    dcc.Dropdown(id="ver-pick", placeholder="Pick the version to make live"),
                     dcc.ConfirmDialogProvider(html.Button("Make this version live", className="btn btn-danger"), id="ver-rollback",
-                                              message="Switch everyone to this data version?"),
+                                              message="Switch everyone to this version of the data? You can switch back at any time."),
                     html.Div(id="ver-msg"),
                 ],
                 className="form-stack",
@@ -84,9 +96,9 @@ def register_callbacks(app: Dash, repo) -> None:
         if not n:
             return no_update, no_update
         if number is None:
-            return callout("Pick a version first.", tone="warn"), no_update
+            return callout("Please pick a version from the list first.", tone="warn"), no_update
         try:
             data_service().rollback(int(number), current_user())
         except (RequestError, VersionError) as exc:
             return callout(str(exc), tone="warn"), no_update
-        return callout(f"Version {number} is live. Everyone sees it after refreshing.", tone="good"), (changed or 0) + 1
+        return callout(f"Version {number} is now live. Everyone will see it the next time their page refreshes.", tone="good"), (changed or 0) + 1

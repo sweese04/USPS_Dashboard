@@ -98,6 +98,17 @@ MITRE published the 2025 list on 11 Dec 2025. Ranks are given where MITRE's 2025
 | T1087 Account Discovery | Timing-equal sign-in, same message for every failure, public health check trimmed |
 | ATLAS AML.T0051 Prompt Injection (attached files steering the AI) | Tools run as the user and can only save drafts for review. Every tool call and its arguments are logged. |
 
+## Google sign-in and Drive
+
+Off unless a Google OAuth client is configured (docs/GOOGLE_SETUP.md). When on: authorization-code
+flow with PKCE, single-use `state` (login CSRF) and `nonce` (replay), RS256 ID-token signatures
+verified against Google's keys with issuer, audience, expiry and `email_verified` checked, the
+Workspace domain enforced through the `hd` claim, accounts pinned to Google's permanent id after
+the first sign-in, and automatic sign-up never granting an administrator role. Drive uses the
+`drive.file` scope (only files the dashboard creates); refresh tokens are Fernet-encrypted with a
+key derived from SECRET_KEY and revoked on disconnect. Tests: tests/test_google.py (fake Google,
+real signatures).
+
 ## Left for deployment (not changed in code)
 
 1. **Delete `accounts.txt`** once the passwords have been handed out. It holds every seeded password in plain text. It's gitignored, but anyone who can read the folder can read it (ATT&CK T1552.001).

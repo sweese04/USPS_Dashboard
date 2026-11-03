@@ -35,16 +35,36 @@ def brand_logo(class_name: str = "brand-logo") -> html.Img:
     return html.Img(src=src, className=class_name, alt=alt)
 
 
-def page_header(title: str, subtitle: str, eyebrow: str = "Household Diary Study") -> html.Div:
-    """Eyebrow, title and one-line subtitle at the top of a page."""
+def page_header(title: str, subtitle: str, eyebrow: str = "Household Diary Study", intro: Any = None) -> html.Div:
+    """Eyebrow, title and subtitle at the top of a page, plus optional `intro` paragraphs (a string or a list of strings).
+
+    The subtitle says what the page is in a sentence or two; `intro` explains how to use it and why it works the way it does.
+    """
+    paragraphs = [intro] if isinstance(intro, str) else list(intro or [])
     return html.Div(
         [
             html.Div(eyebrow, className="page-eyebrow"),
             html.H1(title, className="page-title"),
             html.P(subtitle, className="page-subtitle"),
+            *[html.P(text, className="page-intro") for text in paragraphs],
         ],
         className="page-header",
     )
+
+
+def explainer(sections: list[tuple[str, Any]], lead: Optional[str] = None) -> html.Div:
+    """Headed paragraphs of explanation ("What it measures", "How to read it", ...) for a panel body.
+
+    Each section is (heading, text), where text is a string or a list of strings (one paragraph each); empty sections are skipped.
+    """
+    body = [html.P(lead, className="guide-lead")] if lead else []
+    for heading, text in sections:
+        paragraphs = [text] if isinstance(text, str) else [t for t in (text or []) if t]
+        if not paragraphs:
+            continue
+        body.append(html.H3(heading, className="guide-heading"))
+        body += [html.P(t, className="guide-text") for t in paragraphs]
+    return html.Div(body, className="guide")
 
 
 def kpi_card(card_id: str, label: str, hint: str, icon: str = "◆", accent: int = 0) -> html.Div:

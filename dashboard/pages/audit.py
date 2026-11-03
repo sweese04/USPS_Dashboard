@@ -65,23 +65,37 @@ def layout(**_kwargs) -> html.Div:
     events.style_cell_conditional = [{"if": {"column_id": "detail"}, "maxWidth": "420px", "fontSize": "12px"}]
     return html.Div(
         [
-            page_header(NAME, "Every sign-in, page visit, control used and change, newest first. Denied and failed entries are shaded.",
-                        eyebrow="Administration"),
+            page_header(
+                NAME,
+                "A permanent record of everything people do in the dashboard: every sign-in, page visit, control used and change, "
+                "with the newest first.",
+                eyebrow="Administration",
+                intro=[
+                    "Use this page to answer questions such as who changed a value, who tried to open a page their role doesn't allow, "
+                    "or whether someone has been guessing passwords. Entries that were refused or failed are shaded so they stand out. "
+                    "The log records which control or file was used, but never the values people typed or their passwords.",
+                    "Entries can't be quietly edited or deleted. Each one is sealed with a code that depends on every entry before it, "
+                    "so changing, adding or removing any entry breaks the chain; the \"Check the log hasn't been edited\" button "
+                    "tests the whole chain from the beginning.",
+                ],
+            ),
             dcc.Store(id="audit-changed", data=0),
             dcc.Interval(id="audit-poll", interval=30_000),
             dcc.Download(id="audit-download"),
             html.Div(
                 [
-                    kpi_card("audit-kpi-signins", "Sign-ins", "In the period", icon="→", accent=0),
-                    kpi_card("audit-kpi-failed", "Failed sign-ins", "Wrong passwords and lock-outs", icon="✕", accent=1),
-                    kpi_card("audit-kpi-denied", "Refused actions", "Asked for something the role can't do", icon="⊘", accent=2),
-                    kpi_card("audit-kpi-users", "Active people", "Did anything in the period", icon="◉", accent=3),
+                    kpi_card("audit-kpi-signins", "Sign-ins", "Successful sign-ins during the chosen period", icon="→", accent=0),
+                    kpi_card("audit-kpi-failed", "Failed sign-ins", "Wrong passwords and accounts locked after repeated attempts", icon="✕", accent=1),
+                    kpi_card("audit-kpi-denied", "Refused actions", "Times someone asked for something their role doesn't allow", icon="⊘", accent=2),
+                    kpi_card("audit-kpi-users", "Active people", "People who did anything at all during the period", icon="◉", accent=3),
                 ],
                 className="kpi-grid",
             ),
             panel(
                 "Find activity",
-                html.Div(
+                subtitle="Narrow the log by period, person, kind of activity and outcome, or search for an action, page, network address "
+                         "or detail. The list refreshes itself every 30 seconds.",
+                body=html.Div(
                     [
                         html.Div(
                             [
@@ -92,7 +106,7 @@ def layout(**_kwargs) -> html.Div:
                                 _field("Outcome", dcc.Dropdown(id="audit-outcome", options=[{"label": o.title(), "value": o} for o in OUTCOMES],
                                                                placeholder="Any outcome")),
                                 _field("Search", dcc.Input(id="audit-search", className="text-input", debounce=True,
-                                                           placeholder="Action, page, address or detail")),
+                                                           placeholder="Search for an action, page, address or detail")),
                             ],
                             className="audit-filters",
                         ),
@@ -109,7 +123,8 @@ def layout(**_kwargs) -> html.Div:
                     className="form-stack",
                 ),
             ),
-            panel("Events", html.Div([html.P(id="audit-count", className="guide-text"), events])),
+            panel("Events", html.Div([html.P(id="audit-count", className="guide-text"), events]),
+                  subtitle="The matching entries, newest first. Shaded rows were refused or failed."),
             panel(
                 "Signed in now",
                 html.Div(
@@ -120,17 +135,18 @@ def layout(**_kwargs) -> html.Div:
                                 html.Div(_field("Session", dcc.Dropdown(id="audit-session-pick", placeholder="Pick a session to end")),
                                          className="audit-session-pick"),
                                 dcc.ConfirmDialogProvider(html.Button("End session", className="btn btn-danger"), id="audit-end",
-                                                          message="End this session? That browser is signed out on its next click."),
+                                                          message="End this session? The person using that browser will be signed out on their next click."),
                             ],
                             className="filter-actions audit-session-actions",
                         ),
-                        html.P("Sessions also end after the idle timeout, on sign-out, and when a password is reset or an account is disabled.",
-                               className="guide-text"),
+                        html.P("Ending a session signs that one browser out. Sessions also end on their own after a period without "
+                               "activity, when the person signs out, and when their password is reset or their account is disabled. To "
+                               "cut off someone's access completely, disable their account on the Users page.", className="guide-text"),
                         html.Div(id="audit-session-msg"),
                     ],
                     className="form-stack",
                 ),
-                subtitle="Open sign-ins across every browser",
+                subtitle="Everyone who is currently signed in, in every browser, with when they signed in and when they were last active.",
             ),
         ],
         className="stack",
@@ -190,7 +206,7 @@ def register_callbacks(app: Dash, repo) -> None:
         audit("export activity log", category="security", detail={"rows": len(rows), "period": period, "user": user, "kind": category,
                                                                     "outcome": outcome, "search": text})
         name = f"activity-log-{datetime.now():%Y%m%d-%H%M}.csv"
-        return dcc.send_string(out.getvalue(), name), callout(f"Exported {len(rows):,} events to {name}.", tone="good")
+        return dcc.send_string(out.getvalue(), name), callout(f"Exported {len(rows):,} events to {name}. Check your browser's downloads.", tone="good")
 
     @app.callback(
         Output("audit-msg", "children", allow_duplicate=True),
@@ -205,8 +221,9 @@ def register_callbacks(app: Dash, repo) -> None:
         audit("check activity log", category="security", outcome="ok" if intact else "failed", detail={"entries": checked, "first_bad": bad})
         if intact:
             return callout(f"All {checked:,} entries check out: none has been changed, added or removed since it was written.", tone="good")
-        return callout(f"Entry {bad} doesn't match: the log file was changed at or before it (after {checked:,} good entries). "
-                       "Compare with the copy in logs/app.out.log.", tone="warn")
+        return callout(f"Entry {bad} doesn't match its seal, which means the log file was changed at or before that entry (the "
+                       f"{checked:,} entries before it are intact). Compare it with the copy of the log in logs/app.out.log and "
+                       "report it to whoever looks after the dashboard's security.", tone="warn")
 
     @app.callback(
         Output("audit-sessions", "data"),
@@ -238,17 +255,17 @@ def register_callbacks(app: Dash, repo) -> None:
     def end_session(n, ref, changed):
         """End session -> end the picked session, if this administrator manages that account's role."""
         if not n or not ref:
-            return callout("Pick a session first.", tone="warn") if n else no_update, no_update
+            return callout("Please pick a session from the list first.", tone="warn") if n else no_update, no_update
         store, me = user_store(), current_user()
         target = next((s for s in store.sessions() if s.ref == ref), None)
         if target is None:
-            return callout("That session has already ended.", tone="info"), (changed or 0) + 1
+            return callout("That session has already ended, so there is nothing to do.", tone="info"), (changed or 0) + 1
         if target.role not in assignable_roles(me) or ref == _session_ref():
             audit("end session", category="security", target=target.username, outcome="denied", detail={"session": ref, "role": target.role})
-            return callout("Only root can end administrator and root sessions; use Sign out for your own.", tone="warn"), no_update
+            return callout("Only root can end administrator and root sessions. To end your own session, use Sign out in the account menu.", tone="warn"), no_update
         store.end_session(target.id, f"ended by {me.username}")
         audit("end session", category="admin", target=target.username, detail={"session": ref, "ip": target.ip})
-        return callout(f"Ended {target.username}'s session; that browser is signed out.", tone="good"), (changed or 0) + 1
+        return callout(f"Ended {target.username}'s session. That browser will be signed out on its next click.", tone="good"), (changed or 0) + 1
 
 
 def _filters(period, user, category, outcome, text, limit) -> Filters:

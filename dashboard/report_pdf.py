@@ -24,6 +24,7 @@ from dashboard import forecast_explain
 from dashboard import indicator_view as iv
 from dashboard.theme import SURFACE
 from models import forecast as fc
+from models import indicators as ind
 from models.repository import HdsFilters
 from utils.chrome_pdf import html_to_pdf
 
@@ -91,24 +92,26 @@ def _cover(title, sections, filters, generated, ai_label) -> str:
     reports = ", ".join(filters.reports) if filters.reports else "all report editions"
     topics = sorted({s.view.indicator.topic for s in sections})
     facts = [
-        ("Indicators", str(len(sections))),
+        ("Graphs", str(len(sections))),
         ("Topics", ", ".join(topics) or "none"),
         ("Data years", years),
         ("Report editions", reports),
         ("Generated", generated.strftime("%d %B %Y, %H:%M")),
     ]
     if ai_label:
-        facts.append(("Written summaries", f"AI-drafted ({h.escape(ai_label)}); every number checked against the data"))
+        facts.append(("Written summaries", f"Drafted by AI ({h.escape(ai_label)}); every number was checked against the data"))
     rows = "".join(f"<tr><th>{h.escape(k)}</th><td>{h.escape(v) if k != 'Written summaries' else v}</td></tr>" for k, v in facts)
     return (
         "<section class='cover'>"
         "<div class='cover-band'></div>"
         "<div class='eyebrow'>United States Postal Service · Household Diary Study</div>"
         f"<h1 class='cover-title'>{h.escape(title)}</h1>"
-        "<p class='cover-sub'>How America's households send and receive mail, from the Household Diary Study reports.</p>"
+        "<p class='cover-sub'>How America's households send and receive mail, drawn from the United States Postal Service's "
+        "Household Diary Study reports.</p>"
         f"<table class='cover-facts'>{rows}</table>"
-        "<p class='cover-foot'>Prepared with ChallengeX Analytics. Values are as printed in the reports; each year uses the newest "
-        "report that printed it. Forecasts, where shown, extend past trends and are not USPS projections.</p>"
+        "<p class='cover-foot'>Prepared with ChallengeX Analytics. Every value is as printed in the Household Diary Study reports, and "
+        "where a year was printed in more than one report, the newest report's value is used because it includes any later corrections. "
+        "Forecasts, where shown, continue each line's past trend; they are not official Postal Service projections.</p>"
         "</section>"
     )
 
@@ -133,16 +136,23 @@ def _section(i: int, s: Section, charts: list, ai_label) -> str:
     ind_, view = s.view.indicator, s.view
     parts = [f"<section class='page' id='s{i}'><div class='eyebrow'>{h.escape(ind_.topic)}</div>",
              f"<h1>{h.escape(ind_.title)}</h1><p class='question'>{h.escape(ind_.question)}</p>"]
+    about = ind.about(ind_)
+    if about.get("why") or about.get("read"):
+        parts.append("<div class='about'>" + "".join(f"<p><b>{label}</b> {h.escape(about[key])}</p>"
+                                                    for key, label in (("why", "Why this graph:"), ("read", "How to read it:")) if about.get(key))
+                     + "</div>")
     if s.ai_text:
         parts.append(_ai_block(s.ai_text, s.ai_check, ai_label))
     if view.chosen:
         cid = f"chart{i}"
         charts.append((cid, _print_figure(iv.figure(view, s.chart_type))))
         parts.append(f"<figure class='chart'><div id='{cid}' class='chart-box'></div>"
-                     f"<figcaption>{h.escape(ind_.unit)}. Each year uses the newest report that printed it."
-                     f"{' Dashed lines are forecasts with their 80% likely range.' if view.forecast else ''}</figcaption></figure>")
+                     f"<figcaption>Measured in {h.escape(iv.unit_phrase(ind_.unit))}. Each year shows the value printed by the "
+                     "newest report that covered it."
+                     f"{' Dashed lines are forecasts, and the shaded bands show the range each is 80% likely to fall within.' if view.forecast else ''}"
+                     "</figcaption></figure>")
     else:
-        parts.append("<p class='empty'>No data for the current filters.</p>")
+        parts.append("<p class='empty'>There is no data for this graph within the years and report editions chosen for this report.</p>")
     notes = view.caveats + view.notes
     if notes:
         parts.append("<div class='note'>" + "".join(f"<p>{h.escape(n)}</p>" for n in notes) + "</div>")
@@ -224,13 +234,15 @@ def _method() -> str:
     return (
         "<section class='page' id='method'><div class='eyebrow'>Appendix</div><h1>How these numbers are put together</h1>"
         "<ul class='sources'>"
-        "<li>Every value comes from the tables printed in the USPS Household Diary Study annual reports, extracted from the PDFs.</li>"
-        "<li>An indicator joins every name its series was printed under (USPS renamed classes and retitled tables over the years). "
-        "When a year was printed in several reports, the newest report's value is used.</li>"
-        "<li>Nothing is rescaled or averaged. Forecasts, where shown, extend each line's past trend with the formula that predicted "
-        "its recent years best; the appendix above shows the equations and numbers.</li>"
-        "<li>Written summaries marked AI-drafted were generated from these numbers only. Every number in them was checked against "
-        "the data; any that couldn't be matched are highlighted.</li>"
+        "<li>Every value comes from the tables printed in the United States Postal Service's Household Diary Study annual reports. "
+        "The tables were extracted from the published PDF reports, and any later corrections went through a documented review.</li>"
+        "<li>Over the years the Postal Service renamed some mail classes (Standard Mail became Marketing Mail in 2017, for example) "
+        "and retitled some tables. Each graph joins every name its measure was printed under into one continuous line. When a year "
+        "was printed in more than one report, the newest report's value is used, because later reports include corrections.</li>"
+        "<li>Nothing is rescaled or averaged. Forecasts, where shown, continue each line's past trend using whichever of five simple "
+        "formulas predicted that line's recent years most accurately; the appendix shows the equations and the numbers used.</li>"
+        "<li>Written summaries marked as drafted by AI were generated from the numbers in this report only. Every number in them was "
+        "checked against the data, and any that couldn't be matched are highlighted.</li>"
         "</ul></section>"
     )
 
@@ -299,6 +311,8 @@ p { margin: 0 0 8px; }
 .page { break-before: page; }
 .eyebrow { font-size: 8.5pt; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: #6e5122; }
 .question { color: #5b6678; font-size: 11pt; margin-bottom: 12px; }
+.about { margin: 0 0 12px; font-size: 9.5pt; color: #33415a; }
+.about p { margin: 0 0 6px; }
 .cover { position: relative; height: 11in; padding: 2.4in 0.9in 0.8in; background: linear-gradient(170deg, #1b2a4e 0%, #14203f 100%); color: #f8efd8; }
 .cover-band { position: absolute; left: 0.9in; right: 0.9in; top: 1.7in; height: 4px; border-top: 1px solid #d3a956; border-bottom: 1px solid #d3a956; }
 .cover .eyebrow { color: #e2c47e; }

@@ -36,11 +36,12 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
                                     html.Span(
                                         "Mock data" if settings.use_mock_db else "Live data",
                                         className=f"badge badge-{settings.data_mode}",
-                                        title="Synthetic data for testing" if settings.use_mock_db else "The Household Diary Study reports",
+                                        title="Made-up data for testing the dashboard; these are not real Household Diary Study figures" if settings.use_mock_db
+                                        else "Real figures from the Household Diary Study reports",
                                     ),
                                     html.Span(f"{options['value_count']:,} values", className="topbar-meta"),
                                     dcc.Link(f"Data v{version}", id="version-chip", href="/versions", className="topbar-meta version-chip",
-                                             title="The published data version; see its history"),
+                                             title="The version of the data everyone is seeing now. Select it to see the full version history."),
                                     html.Span(id="last-refreshed", className="topbar-meta"),
                                     _account_menu(),
                                 ],
@@ -100,8 +101,9 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
         if links:  # a section the account can't open anything in isn't shown at all
             nav += [html.Div(name, className="nav-section"), *links]
     actions = [
-        html.Button("Reset", id="filter-reset", className="btn btn-ghost", n_clicks=0),
-        html.Button("Refresh data", id="refresh-btn", className="btn btn-primary", n_clicks=0, title="Load the newest published data"),
+        html.Button("Reset", id="filter-reset", className="btn btn-ghost", n_clicks=0, title="Go back to every report and the full range of years"),
+        html.Button("Refresh data", id="refresh-btn", className="btn btn-primary", n_clicks=0,
+                    title="Reload every page's numbers from the newest published version of the data"),
     ]
     return html.Aside(
         [
@@ -118,12 +120,13 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
                     html.Summary("Filters", className="filters-summary"),
                     html.Div(
                         [
+                            html.P("These filters apply to every page.", className="filters-hint"),
                             html.Label("Report editions", className="field-label"),
                             dcc.Dropdown(
                                 id="filter-reports",
                                 options=options["reports"],
                                 multi=True,
-                                placeholder="All reports",
+                                placeholder="Every report edition",
                                 persistence=True,
                                 persistence_type="session",
                             ),
@@ -170,6 +173,7 @@ def _account_menu() -> html.Details:
             ),
             html.Div(
                 [
+                    dcc.Link("My files", href="/files", className="account-item"),
                     dcc.Link("My account", href="/account", className="account-item"),
                     # A full page load, not a Dash link: /logout is a Flask route.
                     html.A("Sign out", href="/logout", className="account-item account-signout"),
@@ -243,4 +247,4 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
         version = data.version
         if seen is None or version == seen:
             return True, ""
-        return False, f"New data was published (version {version}). Refresh to see it."
+        return False, f"A new version of the data has been published (version {version}). Select Refresh now to see the latest numbers."

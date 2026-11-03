@@ -1,6 +1,7 @@
 """Curated indicator tests. Run with: python -m unittest discover -s tests -t ."""
 from __future__ import annotations
 
+import json
 import unittest
 from pathlib import Path
 
@@ -18,6 +19,30 @@ class DefinitionTest(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         self.assertTrue(all(i.topic in ind.TOPICS for i in ind.INDICATORS))
         self.assertTrue(all(any(i.topic == t for i in ind.INDICATORS) for t in ind.TOPICS), "a topic with no indicators")
+
+    def test_every_built_in_graph_is_explained(self):
+        for indicator in ind.INDICATORS:
+            with self.subTest(indicator=indicator.id):
+                about = ind.about(indicator)
+                self.assertTrue(all(about.get(k, "").strip() for k in ("what", "why", "read")), "missing About this graph text")
+                self.assertTrue(indicator.question.endswith("."), "the question should be a full sentence")
+        self.assertEqual(set(ind.ABOUT), set(ind.BY_ID), "About text for a graph that doesn't exist")
+        builder_made = ind.Indicator("my-graph", "Packages", "Mine", "Q.", "Units", ("t",), (ind.Line("A", ("A",)),), author="someone")
+        self.assertEqual(ind.about(builder_made), {})
+
+    def test_untouched_built_in_graphs_follow_the_code(self):
+        """Version 1 stored the built-in graphs; until a request edits one, the code's wording is shown."""
+        seed = ind.INDICATORS[0]
+        stale = json.dumps({**seed.to_dict(), "question": "Old wording."})
+        edited = json.dumps({**ind.INDICATORS[1].to_dict(), "question": "A reviewer's wording."})
+
+        class FakeRepo:
+            def get_indicator_definitions(self):
+                return [(stale, ind.SEED_CHANGE), (edited, "c42")]
+
+        published = ind.catalog(FakeRepo())
+        self.assertEqual(published[0].question, seed.question)
+        self.assertEqual(published[1].question, "A reviewer's wording.")
 
     def test_aliases(self):
         self.assertEqual(ind.aliases("Mail", ("Method › ", "")), ("Method › Mail", "Mail"))

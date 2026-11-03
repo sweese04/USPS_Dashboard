@@ -62,18 +62,20 @@ def layout(**_kwargs) -> html.Div:
                     html.Div(id="ai-chips", className="ai-chips"),
                     html.Div(
                         [
-                            dcc.Upload(html.Button("📎", className="ai-attach", title="Attach CSV or Excel files", type="button",
+                            dcc.Upload(html.Button("📎", className="ai-attach", title="Attach CSV or Excel files for the assistant to work with", type="button",
                                                    **{"aria-label": "Attach files"}),
                                        id="ai-upload", multiple=True, max_size=MAX_UPLOAD, accept=".csv,.txt,.tsv,.xlsx,.xlsm"),
-                            dcc.Textarea(id="ai-input", className="ai-input", placeholder="Give the assistant a task…  (Enter to send, Shift+Enter for a new line)",
+                            dcc.Textarea(id="ai-input", className="ai-input", placeholder="Describe what you'd like the assistant to do…  (press Enter to send, or Shift+Enter for a new line)",
                                          disabled=not status.ready),
                             html.Button("Send", id="ai-send", className="btn btn-primary ai-send", n_clicks=0, disabled=not status.ready),
                         ],
                         className="ai-compose-row",
                     ),
                     html.Div(id="ai-note", className="chat-note",
-                             children="Charts appear here. Drafts the assistant saves wait on Requests for you to submit; a reviewer approves them."
-                             if status.ready else f"The AI model isn't available: {status.message}"),
+                             children="Charts the assistant makes appear in the conversation. The assistant can only do what your own account "
+                                      "is allowed to do, and any data change it drafts is saved as a request on the Requests page; nothing is "
+                                      "published until you submit it and a reviewer approves it. Always check its numbers against the data."
+                             if status.ready else f"The AI model isn't available right now: {status.message}"),
                 ],
                 className="ai-compose card",
             ),
@@ -113,7 +115,7 @@ def register_callbacks(app: Dash, repo) -> None:
             audit("attach file", category="ai", target=name, detail={"chat": chat_id, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
             if name not in saved:
                 saved.append(name)
-        note = f"Only CSV and Excel files up to {MAX_UPLOAD // 2**20} MB can be attached; skipped {', '.join(refused)}." if refused else no_update
+        note = f"Only CSV and Excel files up to {MAX_UPLOAD // 2**20} MB can be attached, so these were skipped: {', '.join(refused)}." if refused else no_update
         return chat_id, saved, note
 
     @app.callback(Output("ai-chips", "children"), Input("ai-pending", "data"))
@@ -262,8 +264,10 @@ def _welcome() -> html.Div:
         [
             brand_logo("ai-welcome-mark"),
             html.H2("What should we work on?", className="ai-welcome-title"),
-            html.P("Attach a spreadsheet with 📎 and ask for a chart, ask about the published tables, or have a new table or Topics graph "
-                   "drafted. You'll see each step as the assistant works.", className="guide-text"),
+            html.P("The assistant can look things up in the published Household Diary Study tables, make charts, and draft new tables or "
+                   "Topics graphs for review. You can also attach a spreadsheet with 📎 and ask it to chart or check the numbers. As it "
+                   "works, you'll see every step it takes and every table it reads, so you can follow its reasoning.", className="guide-text"),
+            html.P("Pick one of the suggestions below to get started, or type your own request.", className="guide-text"),
             html.Div([html.Button(t, className="ai-tip", type="button", **{"data-tip": t}) for t in tips], className="ai-tips"),
         ],
         className="ai-welcome",

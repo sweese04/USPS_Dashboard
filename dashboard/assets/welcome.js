@@ -3,7 +3,7 @@
  * While the Welcome page is mounted: the body stops scrolling, the sidebar and top bar
  * behind it are made inert, and the pointer tilts the map a little. Clicking, scrolling
  * down, swiping up or pressing Enter / Space / ↓ plays the entrance: the view walks up to
- * the display table, a pair of bronze doors swings shut over it, the hidden Overview link
+ * the display table, a pair of bronze doors swings shut over it, the hidden Topics link
  * is clicked, and the doors open on the dashboard once it has drawn.
  * The doors live on <body>, outside Dash's React tree, so they survive the page change.
  */
@@ -13,7 +13,7 @@
   var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var DOORS_CLOSE_AT = reducedMotion ? 0 : 520;   // ms into the dive
   var NAVIGATE_AT = reducedMotion ? 160 : 1080;   // doors shut and the dive is over
-  var MAX_WAIT = 2500;                            // open the doors even if the Overview is slow
+  var MAX_WAIT = 2500;                            // open the doors even if Topics is slow
   var entering = false;
   var touchY = null;
 

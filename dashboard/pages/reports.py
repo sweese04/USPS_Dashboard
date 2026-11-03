@@ -3,7 +3,7 @@
 Pick indicators (grouped by topic), a title, a chart type and what to include;
 the sidebar's filters set the years and report editions. Each indicator becomes
 a section exactly as its Topics page would show it with every line, followed by
-appendices. With AI write-ups on, each section is drafted by the configured
+appendices. Each PDF built is also kept in My files unless that box is unticked. With AI write-ups on, each section is drafted by the configured
 model from its own numbers and checked; an executive summary is drafted from
 the sections. Local models can take a while for a long report.
 """
@@ -20,8 +20,10 @@ from dashboard import indicator_view as iv
 from dashboard import report_pdf
 from dashboard.components import callout, chart_type_picker, page_header
 from dashboard.pages.topic_detail import page_count, status_line
-from dashboard.state import FILTER_STORE, current_repo
+from dashboard.library_view import saved_message
+from dashboard.state import FILTER_STORE, current_repo, library
 from models import indicators as ind
+from models.library import LibraryError
 from models.repository import AnalyticsRepository, HdsFilters
 from utils.chrome_pdf import PdfError
 
@@ -33,10 +35,10 @@ PERMISSION = "explore"
 
 HUB = "report-indicators"
 OPTIONS = [
-    {"label": " Forecasts (next 5 years)", "value": "forecast"},
-    {"label": " Forecast working appendix", "value": "working"},
-    {"label": " Data tables", "value": "tables"},
-    {"label": " AI write-ups and executive summary", "value": "ai"},
+    {"label": " Five-year forecasts on every chart", "value": "forecast"},
+    {"label": " An appendix showing how each forecast was calculated", "value": "working"},
+    {"label": " A table of the numbers behind each chart", "value": "tables"},
+    {"label": " AI write-ups for each graph, plus an executive summary", "value": "ai"},
 ]
 
 
@@ -44,7 +46,7 @@ def include_options() -> list[dict]:
     """The Include checklist; AI write-ups are shown disabled for accounts without the "ai" permission."""
     if auth.can("ai"):  # write-ups tie up the AI model for minutes, so viewers build reports without them
         return OPTIONS
-    return [{**o, "label": o["label"] + " (Analyst accounts)", "disabled": True} if o["value"] == "ai" else o for o in OPTIONS]
+    return [{**o, "label": o["label"] + " (needs an Analyst account or higher)", "disabled": True} if o["value"] == "ai" else o for o in OPTIONS]
 
 
 def catalog() -> dict:
@@ -62,19 +64,35 @@ def layout(**_kwargs) -> html.Div:
     """Report contents, title, what to include, chart type, and the Build PDF button."""
     return html.Div(
         [
-            page_header(NAME, "Build a PDF report from any of the Topics indicators, with charts, numbers, sources and optional AI write-ups.", eyebrow="Explore"),
+            page_header(
+                NAME,
+                "Build a printable PDF report from any of the Topics graphs, complete with charts, the numbers behind them, their "
+                "sources and, if you like, forecasts and AI-drafted write-ups.",
+                eyebrow="Explore",
+                intro=[
+                    "Choose which graphs to include, give the report a title, and tick the extras you want. Each graph gets its own "
+                    "section with its chart, an explanation of what it measures, any caveats, and a list of the report tables its "
+                    "numbers came from, so readers can check them. The report uses the years and report editions currently set in "
+                    "the sidebar filters.",
+                    "AI write-ups are drafted only from the numbers in the report, and every number in them is checked against the "
+                    "data; any number that can't be matched is highlighted in the PDF so readers know it wasn't confirmed.",
+                ],
+            ),
             html.Div(
                 [
                     hub.command_hub(
-                        HUB, "Indicators", title="Report contents", placeholder="Search indicators; pick as many as you like",
+                        HUB, "Graphs to include", title="Report contents", placeholder="Search the Topics graphs and pick as many as you like",
                         nav_label="Topics", value=[i.id for i in ind.catalog(current_repo())], contents=catalog(), shortcut=True, class_name="span-2",
                     ),
                     html.Div([html.Label("Title", className="field-label", htmlFor="report-title"),
                               dcc.Input(id="report-title", value="Household Diary Study: Trends report", className="text-input", debounce=True)]),
-                    html.Div([html.Label("Include", className="field-label"),
+                    html.Div([html.Label("Also include", className="field-label"),
                               dcc.Checklist(id="report-options", options=include_options(), value=["forecast", "working", "tables"], className="option-list")],
                              className="span-2"),
                     html.Div([html.Label("Chart type", className="field-label"), chart_type_picker("report-chart-type")]),
+                    html.Div([html.Label("My files", className="field-label"),
+                              dcc.Checklist(id="report-save", options=[{"label": " Keep a copy in My files so I can download it again later", "value": "save"}], value=["save"],
+                                            className="option-list", persistence=True, persistence_type="session")]),
                 ],
                 className="card controls grid-3",
             ),
@@ -83,8 +101,9 @@ def layout(**_kwargs) -> html.Div:
                     html.Div([html.Div(id="report-ai-status", className="ai-status"),
                               html.Button("⤓  Build PDF", id="report-build", className="btn btn-primary", n_clicks=0)], className="ai-bar"),
                     html.P(
-                        "Years and report editions follow the sidebar filters. Building takes a few seconds; with AI write-ups each "
-                        "indicator is drafted in turn, which can take several minutes on a local model.",
+                        "The years and report editions in the report follow the filters in the sidebar. Building a report usually takes "
+                        "a few seconds. With AI write-ups turned on, each graph is drafted in turn, which can take several minutes when "
+                        "the AI model runs on this computer, so please keep this page open until the download starts.",
                         className="guide-text",
                     ),
                     dcc.Loading(html.Div(id="report-result"), type="circle", color="#22d3ee"),
@@ -115,25 +134,27 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State("report-options", "value"),
         State("report-chart-type", "value"),
         State(FILTER_STORE, "data"),
+        State("report-save", "value"),
         prevent_initial_call=True,
     )
-    def build(_n, chosen, title, options, chart_type, filter_state):
+    def build(_n, chosen, title, options, chart_type, filter_state, save=None):
         """Build PDF -> compute every picked indicator, draft and check write-ups if asked, print and download."""
         options = set(options or [])
         picked = [i for i in ind.catalog(repo) if i.id in set(chosen or [])]
         if not picked:
-            return None, callout("Pick at least one indicator.", tone="warn")
+            return None, callout("Please pick at least one graph to include in the report.", tone="warn")
         started = time.perf_counter()
         filters = HdsFilters.from_state(filter_state)
         provider = providers.get_provider()
         use_ai = "ai" in options
         if use_ai and not auth.can("ai"):
             auth.audit("download report", category="security", target="AI write-ups", outcome="denied", detail={"needs": "ai"})
-            return None, callout("AI write-ups need an Analyst or Administrator account.", tone="warn")
+            return None, callout("AI write-ups need an Analyst, Reviewer, Administrator or Root account. Untick them to build the report without them.", tone="warn")
         if use_ai:
             status = provider.status()  # one check: for Ollama each call is an HTTP request
             if not status.ready:
-                return None, callout(f"AI write-ups are on, but the model isn't available: {status.message}", tone="warn")
+                return None, callout(f"AI write-ups are turned on, but the AI model isn't available right now: {status.message} "
+                                     "Untick AI write-ups to build the report without them.", tone="warn")
 
         sections, problems, drafted = [], [], {}
         overview_facts = None
@@ -171,12 +192,24 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         filename = f"hds-report-{time.strftime('%Y%m%d-%H%M')}.pdf"
         auth.audit("download report", category="report", target=filename,
                    detail={"title": title or "", "indicators": [i.id for i in picked], "options": sorted(options), "ai_write_ups": len(drafted)})
-        summary = [html.Strong(f"Saved {filename}"),
-                   f": {page_count(pdf)} pages, {len(sections)} indicator{'s' if len(sections) != 1 else ''}, built in {time.perf_counter() - started:.0f} s."]
+        pages = page_count(pdf)
+        summary = [html.Strong(f"Downloaded {filename}"),
+                   f": {pages} page{'s' if pages != 1 else ''} covering {len(sections)} graph{'s' if len(sections) != 1 else ''}, "
+                   f"built in {time.perf_counter() - started:.0f} seconds. Check your browser's downloads."]
         if drafted:
-            summary.append(f" {len(drafted)} AI write-up{'s' if len(drafted) != 1 else ''} by {provider.description}"
-                           + (f"; {flagged} number{'s' if flagged != 1 else ''} couldn't be matched to the data and are highlighted in the PDF." if flagged else "; every number matches the data."))
+            summary.append(f" It includes {len(drafted)} AI write-up{'s' if len(drafted) != 1 else ''} by {provider.description}"
+                           + (f". {flagged} number{'s' if flagged != 1 else ''} in them couldn't be matched to the data and "
+                              f"{'are' if flagged != 1 else 'is'} highlighted in the PDF, so please check them before sharing."
+                              if flagged else ", and every number in them matches the data."))
         body = [html.P(summary, className="guide-text")]
+        if "save" in (save or []):
+            try:
+                item = library().save_bytes(auth.current_user(), "report", title or "Household Diary Study report", pdf, meta={
+                    "indicators": [i.id for i in picked], "options": sorted(options), "chart_type": chart_type, "filters": filter_state or {},
+                    "ai_write_ups": len(drafted)})
+                body.append(saved_message(item))
+            except LibraryError as exc:  # the download still goes ahead
+                body.append(callout(f"The report downloaded, but a copy couldn't be kept in My files: {exc}", tone="warn"))
         if problems:
-            body.append(callout("Some write-ups couldn't be drafted: " + " ".join(problems), tone="warn"))
+            body.append(callout("Some write-ups couldn't be drafted, so those sections appear without one: " + " ".join(problems), tone="warn"))
         return dcc.send_bytes(pdf, filename), html.Div(body)

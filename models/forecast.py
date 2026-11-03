@@ -118,8 +118,8 @@ def _linear(x: np.ndarray, y: np.ndarray) -> Optional[Predictor]:
     return Fit(
         lambda t: intercept + slope * t,
         f"value = {num(at_ref)} {'+' if slope >= 0 else '−'} {num(abs(slope))} × (year − {ref})",
-        [("Fitted value in " + str(ref), at_ref, "where the straight line sits in the last reported year"),
-         ("Change per year", slope, "the line's slope, fitted by least squares to every reported year")],
+        [("Fitted value in " + str(ref), at_ref, "where the fitted straight line sits in the last reported year, which is the starting point for the forecast"),
+         ("Change per year", slope, "how much the value rises (or falls, if negative) each year: the slope of the line, fitted by least squares to every reported year")],
     )
 
 
@@ -133,8 +133,8 @@ def _compound(x: np.ndarray, y: np.ndarray) -> Optional[Predictor]:
     return Fit(
         lambda t: np.exp(intercept + slope * t),
         f"value = {num(at_ref)} × (1 {'+' if growth >= 0 else '−'} {num(abs(growth))})^(year − {ref})",
-        [("Fitted value in " + str(ref), at_ref, "where the curve sits in the last reported year"),
-         ("Growth per year", 100 * growth, "percent change each year, fitted by least squares on the logarithm of the values")],
+        [("Fitted value in " + str(ref), at_ref, "where the fitted curve sits in the last reported year, which is the starting point for the forecast"),
+         ("Growth per year", 100 * growth, "the percentage the value grows (or shrinks, if negative) each year, fitted by least squares on the logarithm of the values")],
     )
 
 
@@ -173,11 +173,11 @@ def _damped(x: np.ndarray, y: np.ndarray) -> Optional[Predictor]:
     return Fit(
         predict,
         f"value = {num(level)} {'+' if trend >= 0 else '−'} {num(abs(trend))} × (φ + φ² + … + φʰ), φ = {num(phi)}, h = year − {int(last)}",
-        [("Level", level, f"smoothed value in {int(last)}"),
-         ("Trend", trend, "smoothed change per year at the end of the history"),
-         ("Damping φ", phi, "each later year keeps this fraction of the previous year's trend, so the line levels off"),
-         ("Level smoothing α", alpha, "weight on each new year when updating the level"),
-         ("Trend smoothing β", beta, "weight on each new year when updating the trend")],
+        [("Level", level, f"the smoothed value in {int(last)}, which is the starting point for the forecast"),
+         ("Trend", trend, "the smoothed change per year at the end of the reported history"),
+         ("Damping φ", phi, "each later year keeps this fraction of the previous year's trend, which is what makes the line level off over time"),
+         ("Level smoothing α", alpha, "how much weight each new year gets when the level is updated (closer to 1 means recent years count for more)"),
+         ("Trend smoothing β", beta, "how much weight each new year gets when the trend is updated (closer to 1 means recent years count for more)")],
     )
 
 
@@ -189,7 +189,7 @@ def _recent_average(x: np.ndarray, y: np.ndarray) -> Optional[Predictor]:
     return Fit(
         lambda t: np.full(np.shape(t), mean),
         f"value = ({terms}) ÷ {len(window)} = {num(mean)}",
-        [("Average", mean, f"mean of the values for {years}")],
+        [("Average", mean, f"the average of the values for {years}")],
     )
 
 
@@ -205,15 +205,15 @@ def _last_value(x: np.ndarray, y: np.ndarray) -> Optional[Predictor]:
 FORMULAS: dict[str, Formula] = {
     f.key: f
     for f in (
-        Formula("linear", "Linear trend", "Changes by the same amount each year.", _linear),
-        Formula("compound", "Compound growth", "Changes by the same percentage each year.", _compound),
-        Formula("damped", "Damped trend", "The recent trend continues but levels off.", _damped),
-        Formula("average", "Recent average", f"Next years look like the average of the last {RECENT_WINDOW}.", _recent_average),
-        Formula("last", "Last value", "No change from the latest year (baseline).", _last_value),
+        Formula("linear", "Linear trend", "Assumes the value changes by the same amount every year.", _linear),
+        Formula("compound", "Compound growth", "Assumes the value changes by the same percentage every year.", _compound),
+        Formula("damped", "Damped trend", "Assumes the recent trend continues but gradually levels off.", _damped),
+        Formula("average", "Recent average", f"Assumes the coming years will look like the average of the last {RECENT_WINDOW} reported years.", _recent_average),
+        Formula("last", "Last value", "Assumes no change from the latest year. This is the baseline the other formulas must beat.", _last_value),
     )
 }
 AUTO = "auto"
-AUTO_LABEL = "Auto (best on recent years)"
+AUTO_LABEL = "Auto (the best fit on recent years)"
 # Tie-break order for "auto": simpler formulas win ties.
 _PREFERENCE = ("last", "average", "linear", "damped", "compound")
 
@@ -277,14 +277,14 @@ def forecast(
     label = AUTO_LABEL if formula == AUTO else FORMULAS[formula].label
     result = ForecastResult(formula, label, [int(v) for v in x], [float(v) for v in y])
     if len(x) < MIN_POINTS:
-        result.note = f"Needs at least {MIN_POINTS} years of data to forecast; this series has {len(x)}."
+        result.note = f"A forecast needs at least {MIN_POINTS} years of reported data to be meaningful, and this line has only {len(x)}, so none is drawn."
         return result
 
     result.scores = evaluate(x, y, bounds=bounds)
     key = _pick(result.scores) if formula == AUTO else formula
     predictor = FORMULAS[key].fit(x, y)
     if predictor is None:
-        result.note = f"{FORMULAS[key].label} needs every value above zero; showing {FORMULAS['linear'].label} instead."
+        result.note = f"{FORMULAS[key].label} only works when every value is above zero, which isn't true for this line, so {FORMULAS['linear'].label} is shown instead."
         key = "linear"
         predictor = FORMULAS[key].fit(x, y)
 

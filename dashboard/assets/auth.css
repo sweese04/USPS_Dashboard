@@ -104,3 +104,17 @@
   .account-who { display: none; }
   .account-summary { padding: 4px; }
 }
+
+/* "Sign in with Google" (dashboard/google_auth.py; shown when AUTH_MODE is "both" or "google"). A plain link styled as a
+ * button, so the sign-in starts with a normal page navigation (no script, nothing for the CSP to allow). */
+.auth-btn-google {
+  display: flex; align-items: center; justify-content: center; gap: 10px; text-decoration: none;
+  background: #fff; color: #1f2937; border: 1px solid #c9ccd3; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.auth-btn-google:hover { background: #f6f7f9; }
+.auth-google-mark {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  font: 700 14px/1 Arial, sans-serif; color: #fff; background: #4285f4;
+}
+.auth-or { display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; color: #8a8f98; font-size: 13px; }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; border-top: 1px solid #e1dcd2; }

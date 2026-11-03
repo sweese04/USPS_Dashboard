@@ -9,6 +9,7 @@ from dash import Dash, Input, Output, State, dcc, html
 
 from dashboard import command_hub as hub
 from dashboard.components import LARGE_TABLE_PAGE, chart_type_picker, data_table, graph, page_header, panel, table_columns
+from dashboard.library_view import register_save_chart, save_button
 from dashboard.state import FILTER_STORE, STATE_INPUTS
 from dashboard.theme import DIRECT_LABEL_LIMIT, GRID, SURFACE, color_map, empty_figure, end_labels, fit_axes, label_axes, restyle, short_label, value_axis_title
 from models import table_guide
@@ -28,21 +29,34 @@ def layout(**_kwargs) -> html.Div:
     """Pickers for table, column and rows; the chart, the values and how they were picked."""
     return html.Div(
         [
-            page_header(NAME, "Tables repeated across reports, lined up by the year each value describes."),
+            page_header(
+                NAME,
+                "Follow any table that was printed in more than one report, with its values lined up by the year they describe "
+                "rather than the report they appeared in.",
+                intro=[
+                    "Most Household Diary Study tables are repeated each year, and each report usually reprints a few earlier years "
+                    "for comparison. This page puts all of those printings together so you can follow one row, such as advertising "
+                    "mail received, across the whole history of the study. Pick a table, the column you want to follow, and as many "
+                    "rows as you like.",
+                    "Unlike the Topics page, nothing here is joined across renamed tables or cleaned up: every value is exactly as "
+                    "printed, which makes this the right place to check a number or to see where the Postal Service later restated "
+                    "an earlier year.",
+                ],
+            ),
             html.Div(
                 [
                     hub.command_hub(
                         HUB,
                         "Table",
                         title="Tables across reports",
-                        placeholder="Search tables printed in 2+ reports",
+                        placeholder="Search tables printed in two or more reports",
                         nav_label="Topics",
                         shortcut=True,
                         class_name="span-2",
                     ),
                     hub.command_hub("compare-measure", "Column", title="Column", placeholder="Search this table's columns", persist=False),
                     hub.command_hub(
-                        "compare-rows", "Rows", title="Rows to plot", placeholder="Search rows; pick as many as you like",
+                        "compare-rows", "Rows", title="Rows to plot", placeholder="Search the rows and pick as many as you like",
                         nav_label="Row groups", persist=False, class_name="span-2",
                     ),
                     html.Div(
@@ -61,11 +75,15 @@ def layout(**_kwargs) -> html.Div:
             panel(
                 "Over time",
                 graph("compare-chart", height=380),
-                subtitle="Each year uses the newest report that printed it, unless every edition is shown.",
-                actions=chart_type_picker("compare-chart-type"),
+                subtitle="Each year shows the value from the newest report that printed it, because later reports include the Postal "
+                         "Service's corrections. Tick \"Show every report's value\" to see every printing instead, which reveals where "
+                         "earlier figures were later revised.",
+                actions=html.Div([chart_type_picker("compare-chart-type"), save_button("compare")], className="panel-actions-row"),
             ),
-            panel("Values", data_table("compare-values", page_size=LARGE_TABLE_PAGE)),
-            panel("How these numbers are put together", html.Div(id="compare-method")),
+            panel("Values", data_table("compare-values", page_size=LARGE_TABLE_PAGE),
+                  subtitle="Every value on the chart, with the report it was taken from. Select a column heading to sort by it."),
+            panel("How these numbers are put together", html.Div(id="compare-method"),
+                  subtitle="Exactly which printed values were used for the chart, and which were passed over."),
         ],
         className="stack",
     )
@@ -80,6 +98,8 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     """Callbacks for the table list, its columns and rows, and the chart."""
     for hub_id in (HUB, "compare-measure", "compare-rows"):
         hub.register(app, hub_id)
+    register_save_chart(app, "compare", "compare-chart", [State(HUB, "data")],
+                        lambda key: repo.get_title_info(key)["title"] if key else "Compare chart", page="compare")
 
     @app.callback(
         Output(f"{HUB}-catalog", "data"),
@@ -125,7 +145,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     def update_series(title_key, measure, rows, editions, chart_type, filter_state, _refresh):
         """Choices -> the chart, the values table and the explanation."""
         if not (title_key and measure and rows):
-            return empty_figure("Pick a table, a column and at least one row"), [], [], None
+            return empty_figure("Pick a table, a column and at least one row to draw the chart"), [], [], None
         all_editions = "all" in (editions or [])
         df = repo.get_compare_series(title_key, rows, measure, HdsFilters.from_state(filter_state), all_editions=all_editions)
         info = repo.get_title_info(title_key)
@@ -137,24 +157,30 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
 def _method(repo: AnalyticsRepository, title_key: str, rows: list[str], measure: str, df, filter_state, all_editions: bool) -> html.Div:
     """Nothing here is calculated; say which printed values were picked, and how many were passed over."""
     if df.is_empty():
-        return html.P("No values for the current filters.", className="guide-text")
+        return html.P("No values fall within the current filters. Try widening the year range in the sidebar.", className="guide-text")
     reports = sorted(df["report_id"].unique().to_list())
     lines = [
-        html.Li(f"{df.height:,} plotted values for {df['series'].n_unique()} row(s) of the \"{measure}\" column, "
-                f"years {df['data_year'].min()}–{df['data_year'].max()}, taken from {len(reports)} report(s): {', '.join(reports)}."),
+        html.Li(f"The chart shows {df.height:,} value{'s' if df.height != 1 else ''} for {df['series'].n_unique()} "
+                f"row{'s' if df['series'].n_unique() != 1 else ''} of the \"{measure}\" column, covering the years "
+                f"{df['data_year'].min()} to {df['data_year'].max()}. They were taken from {len(reports)} "
+                f"report{'s' if len(reports) != 1 else ''}: {', '.join(reports)}."),
     ]
     if all_editions:
-        lines.append(html.Li("Every report's value is shown, so a year printed by several reports appears once per report. "
-                             "Differences between them are USPS restating earlier years."))
+        lines.append(html.Li("Every report's value is being shown, so a year printed by several reports appears once for each of them. "
+                             "Where those values differ, the Postal Service restated the earlier figure in a later report, usually "
+                             "because of revised survey weights or corrections."))
     else:
         every = repo.get_compare_series(title_key, rows, measure, HdsFilters.from_state(filter_state), all_editions=True)
         restated = every.height - df.height
         lines.append(html.Li(
-            "Reports often reprint earlier years, so each year uses the value from the newest report that printed it. "
-            + (f"{restated:,} older printings of the same years were passed over (tick \"Show every report's value\" to see them)."
-               if restated else "No year here was printed by more than one report.")
+            "Reports often reprint earlier years for comparison, so each year uses the value from the newest report that printed "
+            "it, since that report includes any later corrections. "
+            + (f"{restated:,} older printing{'s' if restated != 1 else ''} of the same years "
+               f"{'were' if restated != 1 else 'was'} passed over. Tick \"Show every report's value\" to see them."
+               if restated else "None of the years shown here was printed by more than one report, so nothing was passed over.")
         ))
-    lines.append(html.Li("The values themselves are exactly as printed in the reports; nothing is averaged, rescaled or forecast on this page."))
+    lines.append(html.Li("The values themselves are exactly as printed in the reports. Nothing on this page is averaged, rescaled or "
+                         "forecast; for forecasts, open the same table on Future Insights."))
     return html.Ul(lines, className="guide-list")
 
 

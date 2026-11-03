@@ -40,6 +40,11 @@ def current_repo():
     return current_app.extensions["cx_repo"]
 
 
+def library():
+    """The app's `models.library.LibraryStore` (each user's My files)."""
+    return current_app.extensions["cx_library"]
+
+
 def uploads_dir() -> Path:
     """Where uploaded spreadsheets are kept (a copy of each, so a request's source can be checked later)."""
     return current_app.extensions["cx_uploads"]

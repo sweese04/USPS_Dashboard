@@ -22,7 +22,7 @@ A production-ready Python web application built with Dash, Polars, and DuckDB fo
 - `/docs` – generated reference (table inventory)
 - `/tests` – boot and data-layer smoke tests
 
-Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **AI**: AI assistant (see below). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete) and Activity log (`/audit`, administrators and root: every sign-in, page visit and action, and who is signed in now; see below). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. Sidebar filters: report editions and data years.
+Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard on Topics, its home page) and Topics (`/topics`: 15 curated indicators as trend cards, grouped by topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **AI**: AI assistant (see below). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete) and Activity log (`/audit`, administrators and root: every sign-in, page visit and action, and who is signed in now; see below). Everyone has My account (`/account`, from the account menu at the top right) to change their own password, and **My files** (`/files`): private, Drive-style storage with folders for the PDFs built on Reports (kept automatically unless unticked), charts saved with the "Save to My files" button on the Topic, Compare and Future Insights charts (they reopen as live charts), Graph builder drafts (reopened in the builder) and uploaded spreadsheets (opened into Add data). Storage per user is set by `LIBRARY_QUOTA_MB` (default 500). Sidebar filters: report editions and data years.
 
 ## Look and feel
 
@@ -79,7 +79,9 @@ Re-running a report replaces its rows. Each extracted table is also written as a
 
 ## Accounts and sign-in
 
-Everyone signs in at `/login`. Each account has one role:
+Everyone signs in at `/login`. **Google sign-in and Google Drive saving** are built in and switched off: set
+`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and `AUTH_MODE` (`password`, `both` or `google`) to turn them on. See
+[docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md) for creating the Google client and moving people over. Each account has one role:
 
 | Role | Can do |
 |---|---|

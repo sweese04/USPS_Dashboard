@@ -290,7 +290,9 @@ a { color: var(--navy-2); }
   margin: 4px 0 0; font-family: var(--font-display); font-weight: 600; font-size: clamp(28px, 2.9vw, 42px);
   letter-spacing: 0.03em; line-height: 1.12; color: var(--navy);
 }
-.page-subtitle { margin: 8px 0 0; color: var(--ink-2); font-size: 16px; max-width: 68ch; }
+.page-subtitle { margin: 8px 0 0; color: var(--ink-2); font-size: 16px; line-height: 1.5; max-width: 84ch; }
+.filters-hint { margin: 0 0 4px; font-size: 12.5px; line-height: 1.45; color: #e3d2a8; }
+.page-intro { margin: 10px 0 0; color: var(--ink-2); font-size: 14.5px; line-height: 1.6; max-width: 96ch; }
 
 .section-title { display: flex; align-items: center; gap: 12px; margin: 18px 0 -2px; font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: 0.03em; color: var(--navy); }
 .section-title::before { content: ""; width: 26px; height: 2px; background: var(--brass); }
@@ -351,7 +353,8 @@ a { color: var(--navy-2); }
 .panel-head { margin-bottom: 14px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap; }
 .panel-head-text { min-width: 0; flex: 1 1 260px; }
 .panel-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.005em; color: var(--navy); }
-.panel-subtitle { margin: 5px 0 0; font-size: 14px; color: var(--ink-3); }
+.panel-subtitle { margin: 5px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink-3); max-width: 110ch; }
+.panel-head > .panel-subtitle { flex: 1 1 100%; }  /* without actions, the subtitle sits under the title, not beside it */
 
 /* Chart-type switch (components.chart_type_picker): a row of small marble tabs. */
 .chart-types {

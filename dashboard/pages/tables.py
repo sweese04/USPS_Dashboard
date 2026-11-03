@@ -23,20 +23,31 @@ def layout(**_kwargs) -> html.Div:
     """The report/table picker, then the table's facts, background and cells."""
     return html.Div(
         [
-            page_header(NAME, "Pick a report and one of its tables to see the extracted values."),
+            page_header(
+                NAME,
+                "Open any table from any Household Diary Study report and see its values laid out as they were printed, along "
+                "with an explanation of what the table measures and why the Postal Service tracks it.",
+                intro="Use the picker below to choose a report, then one of its tables; you can also search by a table's title or "
+                      "number. Tables are shown exactly as they were extracted from the PDF, without any of the joining or "
+                      "cleaning the Topics page does, so this is the place to check a number against its original source. "
+                      "Tables marked \"Whitespace layout\" had no ruling lines in the PDF and were read from the spacing of the "
+                      "text, so they are worth comparing with the original page.",
+            ),
             html.Div(
                 hub.command_hub(
                     HUB,
                     "Report · Table",
                     title="Data directory",
-                    placeholder="Search this report's tables by title or number",
+                    placeholder="Search this report's tables by title or table number",
                     nav_label="Reports",
                     shortcut=True,
                 ),
                 className="card controls",
             ),
             html.Div(id="tables-meta"),
-            panel("Values", data_table("tables-grid"), subtitle="Cell text exactly as extracted."),
+            panel("Values", data_table("tables-grid"),
+                  subtitle="Every cell's text exactly as it was extracted from the report, including any symbols, footnote marks or "
+                           "spacing it was printed with. Nothing here has been rounded, renamed or corrected."),
         ],
         className="stack",
     )
@@ -76,7 +87,8 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         """Table picked -> its facts, the About this table guide and its cells as printed."""
         table = repo.get_table(table_id) if table_id else None
         if table is None:
-            return callout("No table selected. Load reports with `python -m etl.load_hds`."), [], []
+            return callout("No table is selected yet. Pick a report and a table above. If the list is empty, no reports have been "
+                           "loaded; an administrator can load them with `python -m etl.load_hds`."), [], []
         grid = repo.get_table_grid(table_id)
         if "Group" in grid.columns and not any(grid["Group"].to_list()):
             grid = grid.drop("Group")  # table has no row groups
@@ -113,7 +125,8 @@ def _meta(table: dict) -> html.Section:
         ("Subtitle", table["subtitle"]),
         ("Pages", f"{table['page_start']}" + (f"–{table['page_end']}" if table["page_end"] != table["page_start"] else "")),
         ("Source note", table["notes"]),
-        ("Read from", "ruled grid" if table["method"] == "lines" else "whitespace layout (check against the PDF)"),
+        ("Read from", "the table's ruled grid lines, which is the most reliable method" if table["method"] == "lines"
+         else "the spacing of the text, because the table had no ruling lines (worth checking against the PDF)"),
     ]
     title = f"Table {table['table_number']}: {table['title'] or 'Untitled'}"
     if table["part"] > 1:
@@ -146,25 +159,29 @@ def _guide(table: dict, context: dict) -> html.Section:
             html.Dl([item for name, why in guide.categories for item in (html.Dt(name), html.Dd(why))], className="guide-categories"),
         ]
     body += [html.H3("Across the reports", className="guide-heading"), html.Ul(_history(context), className="guide-list")]
-    return panel("About this table", html.Div(body, className="guide"), subtitle="Background from the Household Diary Study guide (understanding_tables.md).")
+    return panel("About this table", html.Div(body, className="guide"),
+                 subtitle="What this table is, why the Postal Service tracks it, how to read its numbers, and where else it appears. "
+                          "This background comes from the dashboard's guide to the Household Diary Study tables."),
 
 
 def _history(context: dict) -> list:
     first, last = context["first_year"], context["last_year"]
     items = []
     if first is not None:
-        items.append(html.Li(f"Values describe {first}." if first == last else f"Values describe {first}–{last}."))
+        items.append(html.Li(f"The values in this table describe {first}." if first == last else f"The values in this table describe the years {first} to {last}."))
     reports = context["reports"] or 0
     if reports >= 2:
         items.append(html.Li([
-            f"Printed in {reports} reports (FY{context['first_report']}–FY{context['last_report']}). Follow it over time on ",
+            f"This table was printed in {reports} reports, from FY{context['first_report']} to FY{context['last_report']}. To follow "
+            "its rows from one report to the next, open it on ",
             dcc.Link("Compare Across Years", href="/compare"), ".",
         ]))
     else:
-        items.append(html.Li("Printed only in this report under this title (USPS sometimes renames tables between editions)."))
+        items.append(html.Li("This title appears only in this report. That doesn't always mean the table is new: the Postal Service "
+                             "sometimes renames tables between editions, so the same measure may appear under a different title elsewhere."))
     if context["max_row_years"] >= MIN_POINTS:
         items.append(html.Li([
-            f"At least one row has {context['max_row_years']} years of data, enough to project forward on ",
+            f"At least one row has {context['max_row_years']} years of data, which is enough to project it forward on ",
             dcc.Link("Future Insights", href="/insights"), ".",
         ]))
     return items

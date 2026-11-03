@@ -90,7 +90,7 @@ class DataService:
         before = self.version
         if not user.can("rollback"):
             self._log("roll back data", user, f"version {number}", outcome="denied")
-            raise RequestError("Only the root account can roll the data back.")
+            raise RequestError("Only the root account can roll the data back to a different version.")
         version = self.versions.rollback(number, by=user.username)
         self.db.switch(version.path)
         self._log("roll back data", user, f"version {number}", detail={"from_version": before})
@@ -120,9 +120,9 @@ def start_history(versions: DataVersions) -> Version:
 
     def first(con, number: int) -> str:
         """Applied to the copy that becomes version 1: the built-in Topics graphs and the history's first record."""
-        changes.seed_indicators(con, "v1")
+        changes.seed_indicators(con, changes.ind.SEED_CHANGE)
         summary = f"Start of version history: the PDF extraction, plus {len(changes.ind.INDICATORS)} built-in Topics graphs"
-        changes.record(con, change_id="v1", version=number, request_id=None, title="Start of version history", message="",
+        changes.record(con, change_id=changes.ind.SEED_CHANGE, version=number, request_id=None, title="Start of version history", message="",
                        author="system", reviewer="system", submitted_at=None, summary=summary)
         return summary
 

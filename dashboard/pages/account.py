@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dash import Dash, Input, Output, State, dcc, html, no_update
+from flask import current_app
 
 from auth.users import MIN_PASSWORD, ROLE_HINTS, UserError
 from dashboard.auth import access_denied, audit, current_user, refresh_session, user_store
@@ -25,12 +26,22 @@ def layout(**_kwargs) -> html.Div:
         ("Display name", user.display_name or "—"),
         ("Role", f"{user.role_label}: {ROLE_HINTS.get(user.role, '')}"),
     ]
+    if current_app.extensions["cx_settings"].google_configured:
+        facts.append(("Google sign-in", (user.email or "Not set up yet. An administrator can add your Google email so you can sign in with Google")
+                      + (" (linked: you have signed in with this Google account)" if user.google_linked else "")))
     return html.Div(
         [
-            page_header(NAME, "Your sign-in details. An administrator manages roles.", eyebrow="Account"),
+            page_header(
+                NAME,
+                "Your sign-in details, what your role allows you to do, and a place to change your password.",
+                eyebrow="Account",
+                intro="Your role decides which pages and actions are open to you. Roles are assigned by an administrator, so if you "
+                      "need access to something you can't currently open, ask an administrator to change your role.",
+            ),
             html.Div(
                 [
-                    panel("Profile", html.Dl([part for k, v in facts for part in (html.Dt(k), html.Dd(v))], className="facts")),
+                    panel("Profile", html.Dl([part for k, v in facts for part in (html.Dt(k), html.Dd(v))], className="facts"),
+                          subtitle="How the dashboard knows you. Your username is what you sign in with; your display name is what others see."),
                     panel(
                         "Change password",
                         html.Div(
@@ -38,7 +49,10 @@ def layout(**_kwargs) -> html.Div:
                                 _field("Current password", "account-current", "current-password"),
                                 _field("New password", "account-new", "new-password"),
                                 _field("Confirm new password", "account-confirm", "new-password"),
-                                html.P(f"At least {MIN_PASSWORD} characters. Other browsers signed in as you will be signed out.", className="guide-text"),
+                                html.P(f"Your new password must be at least {MIN_PASSWORD} characters long and can't be a commonly used password. "
+                                       "A long phrase that is easy for you to remember works well. When you change it, any other browsers "
+                                       "signed in as you are signed out, which protects your account if you signed in somewhere you shouldn't have.",
+                                       className="guide-text"),
                                 html.Button("Change password", id="account-save", className="btn btn-primary", n_clicks=0),
                                 html.Div(id="account-msg"),
                             ],
@@ -80,18 +94,18 @@ def register_callbacks(app: Dash, repo) -> None:
                 _misses.pop(user.id, None)
                 store.end_sessions(user.id, "too many wrong passwords")
                 audit("sign out everywhere", category="security", outcome="denied", detail={"reason": "too many wrong current passwords"})
-                return callout("Too many wrong passwords; you've been signed out.", tone="warn"), "", "", ""
-            return callout("Your current password isn't right.", tone="warn"), "", no_update, no_update
+                return callout("Your current password was entered wrongly too many times, so you have been signed out everywhere to protect your account. Please sign in again.", tone="warn"), "", "", ""
+            return callout("Your current password isn't right. Please try again.", tone="warn"), "", no_update, no_update
         _misses.pop(user.id, None)
         if new != confirm:
-            return callout("The new passwords don't match.", tone="warn"), no_update, no_update, ""
+            return callout("The two new passwords don't match. Please type the same new password in both boxes.", tone="warn"), no_update, no_update, ""
         try:
             refresh_session(store.set_password(user.id, new))
         except UserError as exc:
             audit("change own password", category="auth", outcome="failed", detail={"reason": str(exc)})
             return callout(str(exc), tone="warn"), no_update, no_update, no_update
         audit("change own password", category="auth")
-        return callout("Password changed.", tone="good"), "", "", ""
+        return callout("Your password has been changed. Use the new password the next time you sign in.", tone="good"), "", "", ""
 
 
 MAX_MISSES = 5

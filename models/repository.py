@@ -464,13 +464,13 @@ class AnalyticsRepository:
 
     # -- published graphs and change history ------------------------------------
 
-    def get_indicator_definitions(self) -> list[str]:
-        """The Topics graphs' JSON definitions, in page order (empty before version history starts)."""
+    def get_indicator_definitions(self) -> list[tuple[str, Optional[str]]]:
+        """The Topics graphs as (JSON definition, change id that last wrote it), in page order (empty before version history starts)."""
         try:
-            df = self.db.query("SELECT definition FROM hds_indicators ORDER BY position, indicator_id")
+            df = self.db.query("SELECT definition, change_id FROM hds_indicators ORDER BY position, indicator_id")
         except duckdb.CatalogException:
             return []
-        return df["definition"].to_list()
+        return list(zip(df["definition"].to_list(), df["change_id"].to_list()))
 
     def get_changes(self) -> pl.DataFrame:
         """Published change requests, newest first."""
