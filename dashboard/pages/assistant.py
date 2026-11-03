@@ -18,11 +18,11 @@ from datetime import datetime
 
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
-from ai import agent, providers
+from ai import agent, guard, providers
 from dashboard import assistant as tools
-from dashboard.auth import audit, audit_log, current_origin, current_user
+from dashboard.auth import audit, audit_log, current_origin, current_user, user_store
 from dashboard.components import brand_logo, callout
-from dashboard.state import current_repo, data_service, uploads_dir
+from dashboard.state import current_repo, data_service, library, uploads_dir
 
 PATH = "/assistant"
 NAME = "AI assistant"
@@ -154,11 +154,16 @@ def register_callbacks(app: Dash, repo) -> None:
             return (messages + [user_msg, {"role": "assistant", "text": "", "error": status.message, "steps": []}],
                     chat_id, [], "", None, None, True)
         context = tools.Context(user=user, repo=current_repo(), data=data_service(), folder=tools.chat_folder(uploads_dir(), user, chat_id),
-                                audit=audit_log(), origin=current_origin())
+                                audit=audit_log(), origin=current_origin(), library=library(),
+                                # What the tools may change is decided from the user's own words here, never by the model.
+                                intent=guard.Intent.from_messages(text, messages or []),
+                                shown=tools.COMPACT_SHOWN if provider.compact else tools.FULL_SHOWN,
+                                users=user_store())  # a prompt injection locks this account (assistant._screened)
         audit("ask the assistant", category="ai", target=chat_id, detail={"prompt": text[:2000], "files": list(pending or []), "model": provider.description})
         toolset = tools.build_tools(context)
         run = agent.Run(provider, toolset, tools.system_prompt(context, toolset), messages,
-                        text + (f"\n(Just attached: {', '.join(pending)})" if pending else ""), owner=user.id)
+                        text + (f"\n(Just attached: {', '.join(pending)})" if pending else ""), owner=user.id,
+                        max_steps=agent.max_steps_from_env(), fence_id=context.fence_id)
         run_id = agent.start(run)
         return messages + [user_msg], chat_id, [], "", run_id, {"steps": [], "running": True}, False
 
@@ -230,7 +235,11 @@ def _step(event: agent.Event) -> dict:
 
 
 TOOL_ICONS = {"read_file": "📄", "list_files": "📁", "search_tables": "🔎", "table_details": "📋", "get_values": "🔢", "chart_data": "📈",
-              "chart_file": "📈", "suggest_matches": "🧩", "list_graphs": "🗂", "draft_graph": "📝", "draft_table": "📝"}
+              "chart_file": "📈", "suggest_matches": "🧩", "list_graphs": "🗂", "draft_graph": "📝", "draft_table": "📝",
+              "table_cells": "🔢", "graph_values": "🔢", "show_graph": "📈", "forecast": "✦", "track_category": "📊", "data_quality": "◎",
+              "list_my_files": "🗀", "save_chart": "🗀", "open_my_file": "🗀", "build_report": "⎙", "remove_graph": "📝",
+              "draft_typed_table": "📝", "add_year": "📝", "correct_cells": "📝", "my_requests": "⇄", "submit_request": "⇄",
+              "withdraw_request": "⇄", "delete_request": "⇄"}
 
 
 def _render(m: dict, working: bool = False) -> html.Div:

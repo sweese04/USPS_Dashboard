@@ -47,6 +47,7 @@ class Provider:
     """Base class and the "none" provider (AI turned off). Subclasses implement status() and complete_json()."""
     name = "none"
     label = "No AI"
+    compact = False  # True for small local models: the agent then shows them less text at a time (ai/agent.py Limits)
 
     def __init__(self, model: str = "", base_url: str = "", api_key: str = "", timeout: float = 600.0, auto_model: bool = False):
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
@@ -90,6 +91,7 @@ class Provider:
 class OllamaProvider(Provider):
     """A model served by Ollama (local or remote), via its HTTP API."""
     name, label = "ollama", "Ollama"
+    compact = True  # usually a small model on a laptop, with an 8k-token window
 
     def _installed(self) -> list[str]:
         return [m.get("name", "") for m in self._get(f"{self.base_url}/api/tags").get("models", [])]
@@ -128,7 +130,8 @@ class OllamaProvider(Provider):
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "format": schema,  # Ollama constrains the answer to this JSON schema
             "stream": False,
-            "options": {"temperature": 0.2, "num_ctx": 8192},  # room for a topic's numbers; the default window is smaller
+            # Room for a topic's numbers (Ollama's default window is smaller); AI_NUM_CTX raises it for a big model on a server.
+            "options": {"temperature": 0.2, "num_ctx": _int_env("AI_NUM_CTX", 8192)},
         })
         return parse_json(reply.get("message", {}).get("content", ""), self.label)
 
@@ -270,3 +273,11 @@ def use_provider(provider: Optional[Provider]) -> None:
     """Swap the provider (tests; or None to re-read the environment)."""
     global _current
     _current = provider
+
+
+def _int_env(key: str, default: int) -> int:
+    """An integer setting from the environment, or `default` when it's unset or not a number."""
+    try:
+        return int(os.environ.get(key) or default)
+    except ValueError:
+        return default

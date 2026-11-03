@@ -57,6 +57,31 @@ def layout(**_kwargs) -> html.Div:
                     "administrator and root accounts, and nobody can change their own account here, so no one can raise their own access.",
                 ],
             ),
+            panel(
+                "Locked by the AI safeguard",
+                html.Div(
+                    [
+                        html.Div(_locked_view(), id="users-locked"),
+                        html.Div(
+                            [
+                                html.Div(_field("Locked account", dcc.Dropdown(id="users-locked-pick", options=_locked_options(),
+                                                                                 placeholder="Pick a locked account to unlock")),
+                                         className="audit-session-pick"),
+                                dcc.ConfirmDialogProvider(html.Button("Unlock account", className="btn btn-primary"), id="users-unlock",
+                                                          message="Unlock this account? Only do this once you're satisfied the person didn't "
+                                                                  "plant the text themselves. They can sign in again straight away."),
+                            ],
+                            className="filter-actions audit-session-actions",
+                        ),
+                        html.Div(id="users-unlock-msg"),
+                    ],
+                    className="form-stack",
+                ),
+                subtitle="When the AI assistant reads data that tries to give it instructions (a prompt injection), it stops, signs the "
+                         "person out and locks their account. Each lock below shows the exact text that was found, where it came from and "
+                         "what the person had actually asked, so you can decide whether to unlock the account. The text may have been "
+                         "planted by someone else, for example in a shared file or a published table, so check where it came from too.",
+            ),
             html.Div([_role_card(r) for r in reversed(ROLES)], className="role-cards"),
             panel("Accounts", data_table("users-table"),
                   subtitle="Every account that can sign in, with its role, whether it is enabled, and when its owner last signed in. Select a "
@@ -133,10 +158,14 @@ def register_callbacks(app: Dash, repo) -> None:
         Output("users-edit-msg", "children"),
         Output("users-new-password", "value"),
         Output("users-reset-password", "value"),
+        Output("users-locked", "children"),
+        Output("users-locked-pick", "options"),
+        Output("users-unlock-msg", "children"),
         Input("users-create", "n_clicks"),
         Input("users-save", "n_clicks"),
         Input("users-reset", "n_clicks"),
         Input("users-delete", "submit_n_clicks"),
+        Input("users-unlock", "submit_n_clicks"),
         State("users-new-username", "value"),
         State("users-new-name", "value"),
         State("users-new-password", "value"),
@@ -147,14 +176,17 @@ def register_callbacks(app: Dash, repo) -> None:
         State("users-reset-password", "value"),
         State("users-new-email", "value"),
         State("users-edit-email", "value"),
+        State("users-locked-pick", "value"),
     )
-    def manage(create_n, save_n, reset_n, delete_n, new_username, new_name, new_password, new_role, pick, edit_role, edit_active, reset_password,
-               new_email=None, edit_email=None):
-        """Add / Save / Reset / Delete -> do it if this administrator manages that role; then refresh the list."""
+    def manage(create_n, save_n, reset_n, delete_n, unlock_n, new_username, new_name, new_password, new_role, pick, edit_role, edit_active,
+               reset_password, new_email=None, edit_email=None, locked_pick=None):
+        """Add / Save / Reset / Delete / Unlock -> do it if this administrator manages that role; then refresh the lists."""
         store, me = user_store(), current_user()
-        clicks = {"users-create": create_n, "users-save": save_n, "users-reset": reset_n, "users-delete": delete_n}
+        clicks = {"users-create": create_n, "users-save": save_n, "users-reset": reset_n, "users-delete": delete_n, "users-unlock": unlock_n}
         action = ctx.triggered_id if clicks.get(ctx.triggered_id) else None
-        create_msg = edit_msg = None
+        if action == "users-unlock":
+            pick = locked_pick
+        create_msg = edit_msg = unlock_msg = None
         clear_new = clear_reset = no_update
         allowed = assignable_roles(me)
         try:
@@ -196,17 +228,30 @@ def register_callbacks(app: Dash, repo) -> None:
                     store.delete(target.id)
                     audit("delete account", category="admin", target=target.username, detail={"role": target.role})
                     edit_msg = callout(f"The account {target.username} has been deleted.", tone="good")
+                elif action == "users-unlock":
+                    if not target.locked:
+                        raise UserError(f"{target.username} isn't locked.")
+                    store.unlock(target.id)
+                    audit("unlock account", category="admin", target=target.username,
+                          detail={"locked_at": target.locked_at, "evidence": target.lock_evidence})
+                    unlock_msg = callout(f"{target.username} has been unlocked and can sign in again. The lock and its evidence stay in "
+                                         "the Activity log.", tone="good")
         except UserError as exc:
             refused = isinstance(exc, _Refused)
             audit(ACTIONS.get(action, "manage accounts"), category="security" if refused else "admin",
                   target=(new_username if action == "users-create" else str(pick or "")), outcome="denied" if refused else "failed",
                   detail={"reason": str(exc)})
             msg = callout(str(exc), tone="warn")
-            create_msg, edit_msg = (msg, None) if action == "users-create" else (None, msg)
+            if action == "users-unlock":
+                unlock_msg = msg
+            else:
+                create_msg, edit_msg = (msg, None) if action == "users-create" else (None, msg)
 
         accounts = store.all()
-        options = [{"label": f"{u.username} · {u.role_label}{'' if u.active else ' (disabled)'}", "value": u.id} for u in accounts]
-        return [_row(u, me) for u in accounts], COLUMNS, options, create_msg, edit_msg, clear_new, clear_reset
+        options = [{"label": f"{u.username} · {u.role_label}{' (locked)' if u.locked else '' if u.active else ' (disabled)'}", "value": u.id}
+                   for u in accounts]
+        return ([_row(u, me) for u in accounts], COLUMNS, options, create_msg, edit_msg, clear_new, clear_reset,
+                _locked_view(accounts), _locked_options(accounts), unlock_msg)
 
     @app.callback(
         Output("users-edit-role", "value"),
@@ -220,7 +265,39 @@ def register_callbacks(app: Dash, repo) -> None:
         return (user.role, "on" if user.active else "off", user.email or "") if user else (None, "on", "")
 
 
-ACTIONS = {"users-create": "create account", "users-save": "change account", "users-reset": "reset password", "users-delete": "delete account"}
+ACTIONS = {"users-create": "create account", "users-save": "change account", "users-reset": "reset password", "users-delete": "delete account",
+           "users-unlock": "unlock account"}
+
+
+def _locked_options(accounts: Optional[list[User]] = None) -> list[dict]:
+    """The locked accounts, for the Unlock picker."""
+    accounts = user_store().all() if accounts is None else accounts
+    return [{"label": f"{u.username} · {u.role_label} · locked {_when(u.locked_at)}", "value": u.id} for u in accounts if u.locked]
+
+
+def _locked_view(accounts: Optional[list[User]] = None):
+    """One card per locked account: when, which tool and data, the exact lines found, and what the person had asked."""
+    locked = [u for u in (user_store().all() if accounts is None else accounts) if u.locked]
+    if not locked:
+        return callout("No accounts are locked. If the AI assistant ever reads text that tries to give it instructions, the account "
+                       "using it is locked and the evidence appears here.", tone="good")
+    return html.Div([_lock_card(u) for u in locked], className="stack-sm")
+
+
+def _lock_card(user: User) -> html.Div:
+    """The evidence for one lock (and any later attempts while it was locked)."""
+    records = [user.lock_evidence or {}] + list((user.lock_evidence or {}).get("later", []))
+    parts = [html.H3(f"{user.username} ({user.role_label}) · locked {_when(user.locked_at)}", className="guide-heading")]
+    for n, ev in enumerate(records):
+        if n:
+            parts.append(html.P(f"A later attempt, {_when(ev.get('at'))}:", className="guide-text"))
+        facts = [("What they asked", ev.get("request") or "—"), ("Tool", ev.get("tool") or "—"), ("Data it came from", ev.get("source") or "—"),
+                 ("Chat", ev.get("chat") or "—")]
+        parts.append(html.Dl([p for k, v in facts for p in (html.Dt(k), html.Dd(v))], className="facts"))
+        parts.append(html.P("The exact text that tried to instruct the assistant:", className="guide-text"))
+        parts.append(html.Ul([html.Li([html.Strong(f"{line.get('why', '')}: "), html.Code(line.get("line", ""), className="lock-line")])
+                              for line in ev.get("lines") or []], className="guide-list"))
+    return html.Div(parts, className="card lock-card")
 
 
 class _Refused(UserError):
@@ -251,7 +328,7 @@ def _row(user: User, me: Optional[User]) -> dict:
         "display_name": user.display_name,
         "email": (user.email or "") + (" ✓" if user.google_linked else ""),
         "role": user.role_label,
-        "status": "Enabled" if user.active else "Disabled",
+        "status": "Locked (AI safeguard)" if user.locked else "Enabled" if user.active else "Disabled",
         "last_login": _when(user.last_login),
         "created_at": _when(user.created_at),
     }

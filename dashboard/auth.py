@@ -44,6 +44,9 @@ from dashboard.config import Settings
 logger = logging.getLogger(__name__)
 
 # The Google routes are public because the sign-in starts (and Google returns) before anyone is signed in.
+LOCKED_MESSAGE = ("This account has been locked for your protection: the AI assistant read text that tried to give it instructions "
+                  "(a prompt injection), so the account was signed out and locked. An administrator has been shown exactly what "
+                  "happened and can unlock it. Please contact an administrator.")
 PUBLIC_PATHS = {"/login", "/logout", "/setup", "/healthz", "/_favicon.ico", "/auth/google/login", "/auth/google/callback"}
 PUBLIC_PREFIXES = ("/assets/",)  # the login page's stylesheets; nothing private is kept there
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
@@ -239,11 +242,15 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
                 for throttle, key in ((per_pair, (client, name)), (per_name, name), (per_client, client)):
                     throttle.fail(key)
                 known = store.find(username)
-                reason = "account disabled" if known and not known.active else "wrong password" if known else "unknown username"
+                # Say an account is locked only to someone who knows its password, so guessing can't find locked accounts.
+                locked = bool(known and known.locked and store.verify(known.id, request.form.get("password", "")))
+                reason = ("account locked by the AI safeguard" if locked else "account disabled" if known and not known.active
+                          else "wrong password" if known else "unknown username")
                 audit("sign in", category="auth", username=username or "anonymous", outcome="failed", detail={"reason": reason},
                       user=known)
                 logger.warning("Failed sign-in for %r from %s", username, request.remote_addr)
-                error = "That username and password don't match an enabled account. Check for typing mistakes and that Caps Lock is off."
+                error = (LOCKED_MESSAGE if locked else
+                         "That username and password don't match an enabled account. Check for typing mistakes and that Caps Lock is off.")
         return _render("login", cfg, error=error, notice=notice, username=username, next=target), 401 if error else 200
 
     @server.route("/setup", methods=["GET", "POST"])
@@ -296,8 +303,8 @@ def _session_user(store: UserStore, cfg: Settings, background: bool = False) -> 
         return None
     live = store.check_session(token, cfg.session_idle_minutes, touch=not background)
     user = store.get(user_id) if live and live.user_id == user_id else None
-    # A password reset or disabling the account changes its session key, which ends every session it had.
-    if user is None or not user.active or not hmac.compare_digest(user.session_key, session.get("key", "")):
+    # A password reset, disabling or locking the account changes its session key, which ends every session it had.
+    if user is None or not user.active or user.locked or not hmac.compare_digest(user.session_key, session.get("key", "")):
         if user_id and live is None and token:
             audit("session ended", category="auth", username=session.get("name", "unknown"), detail={"reason": "ended, expired or idle"})
         session.clear()

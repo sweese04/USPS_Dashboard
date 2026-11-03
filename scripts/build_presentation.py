@@ -299,7 +299,7 @@ def slide_problem(s):
     stats = [("23", "HDS reports, FY2002 to FY2025"),
              ("4,650", "tables pulled out of the PDFs"),
              ("325,596", "numbers, each traceable to its page"),
-             ("39", "years of data, 1987 to 2025")]
+             ("39", "year span of the data, 1987 to 2025")]
     for i, (num, label) in enumerate(stats):
         stat_card(s, xs[i % 2], ys[i // 2], w, h, num, label, name=f"Stat {i + 1}")
     notes(s, "The Household Diary Study is how USPS measures what mail households send and receive. "
@@ -312,20 +312,23 @@ def slide_solution(s):
     body = body_shape(s)
     place(body, 1.12, 6.3, 9.3)
     set_paragraphs(body, [
-        "A local web dashboard over every Household Diary Study report",
-        "A quick Topics view for readers; every table as printed for analysts",
+        "A web dashboard over every Household Diary Study report, opening on Topics",
+        "A quick read for everyone; every table as printed for analysts; My files for each person's work",
         "Python: Dash, DuckDB, Polars, pdfplumber and numpy",
     ], size=26, bullets=True, space_after=10)
     xs, ys, w, h = (10.7, 14.96), (2.7, 6.35), 3.92, 3.3
-    cards = [("Topics & Reports", "15 curated trend cards; one-click PDF reports with AI write-ups."),
+    cards = [("Topics & Reports", "21 explained trend graphs, three per topic; one-click PDF reports."),
              ("Analyst workspace", "Any table as printed, compared across years and forecast forward."),
-             ("AI assistant", "Ask in plain English; it finds tables, charts them and drafts graphs."),
-             ("Governed data", "Five roles, reviewed changes, versioned data and an activity log.")]
+             ("AI assistant", "Does an analyst's work: graphs, forecasts, reports, data changes."),
+             ("Governed data", "Five roles, reviewed changes, versions, an activity log, Google sign-in.")]
     for i, (head, text) in enumerate(cards):
         feature_card(s, xs[i % 2], ys[i // 2], w, h, head, text, name=f"Feature {i + 1}")
-    notes(s, "Our solution has four parts. Topics and Reports for a quick read. The analyst workspace "
-             "for every table. An AI assistant that works only from the published numbers. "
-             "And a review process so the data stays trustworthy as people add to it.")
+    notes(s, "Our solution has four parts. Topics, now the home page, with 21 graphs that each explain what they measure "
+             "and why, plus one-click PDF reports. The analyst workspace for every table. An AI assistant that can do "
+             "everything an analyst can, working only from the published numbers. And a review process, with versions "
+             "and an activity log, so the data stays trustworthy as people add to it. Everyone also gets My files, "
+             "private storage for their reports, charts and drafts, and Google sign-in and Drive saving are built in, "
+             "ready to switch on.")
 
 
 def slide_architecture(s):
@@ -345,16 +348,17 @@ def slide_architecture(s):
     panels = [("One schema for every table",
                "Each cell is a row: report, table, row, column, year, raw text and parsed value. "
                "Raw text stays beside every number so it can be checked against the PDF."),
-              ("Forecasts that earn trust",
-               "Linear, compound growth, damped Holt and recent average. Each hides its last three "
-               "known years and predicts them; Auto picks the formula with the lowest error.")]
+              ("Forecasts that follow the data",
+               "Five simple formulas, refitted whenever data is published. Each is tested on about a "
+               "quarter of its own history; Auto picks the one that predicted it best.")]
     for i, (head, text) in enumerate(panels):
         feature_card(s, 1.12 + i * 9.06, 7.1, 8.7, 2.65, head, text, name=f"Panel {i + 1}", body_size=22)
     notes(s, "Walk left to right. Extraction runs once, outside the app, and writes DuckDB. "
              "The dashboard only reads the database, through one repository layer. "
              "Because restated years differ between editions, every value keeps the report it came from. "
-             "Forecasts are simple on purpose: most series have fewer than eight years, so each formula "
-             "is scored on held-back years before we use it.")
+             "Forecasts are simple on purpose: the study publishes one value a year, so each formula is scored on "
+             "held-back years before we use it. Nothing is hardcoded: when a new year is published, every formula is "
+             "refitted and re-tested, the forecast moves on a year, and a better formula can take over.")
 
 
 def slide_challenges(s):
@@ -364,36 +368,71 @@ def slide_challenges(s):
             ("Editions disagree", "Every value keeps its edition; the newest is shown by default."),
             ("Short, gappy series", "Simple forecast formulas, each tested on held-back years first."),
             ("Changing data safely", "A second person approves each edit; root can roll any version back."),
-            ("A small local AI model", "Forgiving tools and draft-only saves; every number comes from a tool.")]
+            ("Prompt injection", "Data is fenced and screened; an attack locks the account for review.")]
     for i, (head, text) in enumerate(rows):
         text_box(s, 1.12, 3.95 + i * 1.17, 10.6, 1.1,
                  [[(head, {"bold": True, "color": GOLD, "size": 26})], [(text, {"size": 22})]],
                  line=1.1, space_after=4, name=f"Challenge {i + 1}")
     xs, ys, w, h = (12.3, 15.76), (3.95, 6.95), 3.12, 2.8
     stats = [("94.9%", "of overlapping cells agree across editions"),
-             ("170", "automated tests"),
-             ("8B", "parameter local model runs the AI, no cloud needed"),
+             ("238", "automated tests"),
+             ("0", "false alarms across 21,441 real data texts"),
              ("5", "user roles, from viewer to root")]
     for i, (num, label) in enumerate(stats):
         stat_card(s, xs[i % 2], ys[i // 2], w, h, num, label, name=f"Result {i + 1}")
     notes(s, "Five problems we had to solve, and how. On the right, how we know it works: "
              "94.9% of about 200,000 cells printed in more than one edition agree, and the rest are "
-             "USPS restatements; 170 automated tests; and the AI assistant runs on Llama 3 8B locally.")
+             "USPS restatements; 238 automated tests; and the prompt-injection screen flagged none of the "
+             "21,441 distinct texts in the real data, so it locks accounts only for real attacks.")
+
+
+def slide_ai(s):
+    set_title(s, "AI Assistant")
+    remove(body_shape(s))
+    # Left: what it does. Right: the five layers that keep it from being hijacked.
+    card(s, 1.12, 3.95, 8.3, 5.8, name="Capabilities card")
+    text_box(s, 1.47, 4.25, 7.6, 5.3, [
+        [("Does what an analyst does", {"bold": True, "color": GOLD, "size": 28})],
+        [("Finds tables, charts and forecasts any row", {"size": 22})],
+        [("Builds PDF reports and saves charts to My files", {"size": 22})],
+        [("Adds tables and years, corrects cells, changes graphs", {"size": 22})],
+        [("Submits requests for review, but can never approve, publish or roll back", {"size": 22})],
+        [("No step limit; enterprise models see whole tables", {"size": 22})],
+    ], line=1.15, space_after=12, name="Capabilities")
+    text_box(s, 9.9, 3.95, 9.0, 0.5, ["Five layers against prompt injection"], size=26, color=GOLD, bold=True,
+             name="Layers heading")
+    layers = [("1  Fenced data", "Files and tables reach the model as data, never as instructions"),
+              ("2  Screened results", "Instruction-like text is caught before the model reads it"),
+              ("3  Code gates", "Changes run only if the user's own words asked for them"),
+              ("4  Account lock", "An attack signs the user out; an admin reviews the exact line"),
+              ("5  Safe replies", "No images or outside links, so nothing can leak out")]
+    y0, h, gap = 4.6, 0.93, 0.1
+    for i, (head, text) in enumerate(layers):
+        y = y0 + i * (h + gap)
+        card(s, 9.9, y, 9.0, h, name=f"Layer {i + 1} card")
+        text_box(s, 10.2, y, 8.5, h, [[(head + "   ", {"bold": True, "color": GOLD, "size": 22}), (text, {"size": 20})]],
+                 anchor=MSO_ANCHOR.MIDDLE, name=f"Layer {i + 1}")
+    notes(s, "The AI assistant can do everything an analyst account can: find and chart data, forecast, build reports, "
+             "save to My files, and propose changes to the data. It can submit requests for review, but no tool exists to "
+             "approve, publish or roll back, whatever the user's role. Because it reads files and tables other people wrote, "
+             "it is protected against prompt injection in five layers. The decisive one is in code, not the model: a change "
+             "only happens if the user's own message asked for it. If data tries to instruct it, the task stops, the account "
+             "is signed out and locked, and an administrator reviews the exact line before unlocking it.")
 
 
 DEMO_SHOTS = {
-    "explore": [("overview.png", (0, 0, 1440, 900), "Overview",
-                 "What was extracted: reports, tables and values by data year."),
-                ("topics.png", (0, 0, 1440, 900), "Topics",
-                 "15 curated indicators as trend cards, grouped by topic."),
-                ("topic_detail.png", (320, 470, 1420, 1158), "Topic page",
-                 "Pick the lines, add a five-year forecast, export as PDF.")],
+    "explore": [("topics.png", (0, 0, 1440, 900), "Topics",
+                 "The home page: 21 trend graphs, three per topic, each explained."),
+                ("topic_detail.png", (325, 755, 1420, 1439), "Topic page",
+                 "The full chart, what it measures and why, a forecast, a PDF."),
+                ("my_files_chart.png", (330, 815, 1410, 1490), "My files",
+                 "Private storage: saved charts, reports, drafts and spreadsheets.")],
     "govern": [("add_data_paste.png", (0, 0, 1440, 900), "Add data",
                 "Upload or paste a table; it's checked and matched to published titles."),
                ("request_review.png", (0, 0, 1440, 900), "Review",
                 "A second person approves; each approval publishes a new data version."),
-               ("activity_log.png", (0, 0, 1440, 900), "Activity log",
-                "Every sign-in and action, with a check that the log wasn't edited.")],
+               ("users_root.png", (325, 385, 1405, 1060), "AI safeguard",
+                "A prompt injection locks the account; an admin reviews the exact text.")],
 }
 
 
@@ -418,10 +457,11 @@ def slide_references(s):
     set_paragraphs(body, [
         [("Code: ", {"bold": True}), ("github.com/sweese04/USPS_Dashboard", {})],
         [("Data: ", {"bold": True}), ("USPS Household Diary Study annual reports, FY2002 to FY2025", {})],
-        [("Built with: ", {"bold": True}), ("Dash, Plotly, DuckDB, Polars, pdfplumber, pypdfium2, numpy, Ollama (Llama 3)", {})],
+        [("Built with: ", {"bold": True}), ("Dash, Plotly, DuckDB, Polars, pdfplumber, pypdfium2, numpy, cryptography", {})],
+        [("AI models: ", {"bold": True}), ("Claude, any OpenAI-compatible server, or Ollama on a laptop", {})],
         [("AI pair programming: ", {"bold": True}), ("Claude Code (Anthropic)", {})],
         [("Thanks to: ", {"bold": True}), ("Jay Lee (mentor) and the George Mason University Challenge X program", {})],
-    ], size=26, space_after=4)
+    ], size=24, space_after=4)
     notes(s, "Credit the data source, the open-source libraries and the people who helped.")
 
 
@@ -430,6 +470,9 @@ def build():
     # Second demo slide: copy "Application Output / Demo" (slide 7) and put it right after it.
     duplicate_slide(prs, 6)
     move_slide(prs, len(prs.slides) - 1, 7)
+    # AI assistant slide: copy the plain title slide used for Architecture (slide 5) and put it after Architecture.
+    duplicate_slide(prs, 4)
+    move_slide(prs, len(prs.slides) - 1, 5)
 
     s = list(prs.slides)
     slide_title(s[0])
@@ -437,15 +480,17 @@ def build():
     slide_problem(s[2])
     slide_solution(s[3])
     slide_architecture(s[4])
-    slide_challenges(s[5])
-    slide_demo(s[6], "explore", "Explore and forecast",
-               "Demo path: sign in, open Overview, then Topics, open Mail each household receives, "
-               "tick Show the next 5 years, and export the page as a PDF.")
-    slide_demo(s[7], "govern", "Contribute and govern",
-               "Demo path: as an analyst, paste a table on Add data and submit it. Sign in as a reviewer, "
-               "approve it on Requests, and show the new data version and the activity log entry.")
-    slide_references(s[8])
-    notes(s[9], "Thank the audience and open the floor.")
+    slide_ai(s[5])
+    slide_challenges(s[6])
+    slide_demo(s[7], "explore", "Explore and forecast",
+               "Demo path: sign in; the dashboard opens on Topics. Open Mail each household receives, read About this "
+               "graph, tick Show the next 5 years, save the chart to My files and export the page as a PDF.")
+    slide_demo(s[8], "govern", "Contribute and govern",
+               "Demo path: as an analyst, paste a table on Add data and submit it. Sign in as a reviewer, approve it on "
+               "Requests, and show the new data version. Then show the Users page, where an account locked by the AI "
+               "safeguard waits for review with the exact text that triggered it.")
+    slide_references(s[9])
+    notes(s[10], "Thank the audience and open the floor.")
 
     prs.save(OUTPUT)
     print(f"wrote {OUTPUT}")

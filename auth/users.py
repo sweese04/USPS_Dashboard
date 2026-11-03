@@ -25,6 +25,7 @@ Command line (works while the app is running):
     python -m auth.users role <username> analyst
     python -m auth.users disable <username>      # or enable
     python -m auth.users delete <username>
+    python -m auth.users unlock <username>       # lift an AI-safeguard lock (e.g. when the only root account is locked)
     python -m auth.users link <username> <google-email>     # sign in with that Google account
     python -m auth.users create <username> --role root --email <google-email> --google-only
 
@@ -38,6 +39,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import hashlib
+import json
 import re
 import secrets
 import sqlite3
@@ -135,6 +137,13 @@ class User:
     last_login: Optional[str]
     email: Optional[str] = None       # the Google account (verified email) allowed to sign in as this account
     google_linked: bool = False       # whether a Google sign-in has happened and pinned Google's account id
+    locked_at: Optional[str] = None   # set when the AI safeguard locked the account (see `lock`); an administrator unlocks it
+    lock_evidence: Optional[dict] = None  # why: the exact text that tried to instruct the AI, where it came from, the user's request
+
+    @property
+    def locked(self) -> bool:
+        """Whether the account is locked pending an administrator's review (it can't sign in or do anything)."""
+        return self.locked_at is not None
 
     @property
     def name(self) -> str:
@@ -147,8 +156,8 @@ class User:
         return ROLE_LABELS.get(self.role, self.role)
 
     def can(self, permission: str) -> bool:
-        """Whether this account may do `permission` (disabled accounts may do nothing)."""
-        return self.active and role_can(self.role, permission)
+        """Whether this account may do `permission` (disabled and locked accounts may do nothing)."""
+        return self.active and not self.locked and role_can(self.role, permission)
 
 
 def role_can(role: str, permission: str) -> bool:
@@ -264,7 +273,7 @@ class UserStore:
         if row is None:
             check_password_hash(_DUMMY_HASH, password or "")  # same work either way, so timing doesn't reveal names
             return None
-        if not check_password_hash(row["password_hash"], password or "") or not row["active"]:
+        if not check_password_hash(row["password_hash"], password or "") or not row["active"] or row["locked_at"]:
             return None
         self._write("UPDATE users SET last_login = ? WHERE id = ?", _now(), row["id"])
         return self.get(row["id"])
@@ -357,6 +366,30 @@ class UserStore:
             self.end_sessions(user_id, "account disabled")
         elif role is not None and role != user.role:
             self.end_sessions(user_id, "role changed")  # sign in again with the new permissions
+        return self._require(user_id)
+
+    def lock(self, user_id: int, evidence: dict) -> User:
+        """Lock the account pending review, keep `evidence` for the administrator, and sign it out everywhere.
+
+        Used by the AI safeguard when the assistant read data that tried to instruct it (a prompt injection). Unlike
+        disabling, a lock records why, so an administrator can review it and decide (`unlock`). Locking an already
+        locked account keeps the first evidence and adds the new one to it.
+        """
+        user = self._require(user_id)
+        record = dict(user.lock_evidence or {})
+        if record:
+            record.setdefault("later", []).append(evidence)
+        else:
+            record = evidence
+        self._write("UPDATE users SET locked_at = COALESCE(locked_at, ?), lock_evidence = ?, session_key = ? WHERE id = ?",
+                    _now(), json.dumps(record, default=str)[:200_000], secrets.token_hex(16), user_id)
+        self.end_sessions(user_id, "locked by the AI safeguard")
+        return self._require(user_id)
+
+    def unlock(self, user_id: int) -> User:
+        """Lift a lock after review; the account signs in again as before (its evidence stays in the activity log)."""
+        self._require(user_id)
+        self._write("UPDATE users SET locked_at = NULL, lock_evidence = NULL WHERE id = ?", user_id)
         return self._require(user_id)
 
     def delete(self, user_id: int) -> None:
@@ -473,7 +506,17 @@ def _user(row: sqlite3.Row) -> User:
         id=row["id"], username=row["username"], display_name=row["display_name"], role=row["role"],
         active=bool(row["active"]), session_key=row["session_key"], created_at=row["created_at"], last_login=row["last_login"],
         email=row["email"], google_linked=bool(row["google_sub"]),
+        locked_at=row["locked_at"], lock_evidence=_json(row["lock_evidence"]),
     )
+
+
+def _json(text: Optional[str]) -> Optional[dict]:
+    """Stored JSON as a dict (None when empty or unreadable)."""
+    try:
+        value = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}$")
@@ -490,9 +533,9 @@ def _clean_email(email: Optional[str]) -> Optional[str]:
 
 
 def _migrate(con: sqlite3.Connection) -> None:
-    """Add the Google sign-in columns to a users table made before them (safe to repeat)."""
+    """Add the Google sign-in and AI-lock columns to a users table made before them (safe to repeat)."""
     columns = {row[1] for row in con.execute("PRAGMA table_info(users)")}
-    for name in ("email", "google_sub"):
+    for name in ("email", "google_sub", "locked_at", "lock_evidence"):
         if name not in columns:
             con.execute(f"ALTER TABLE users ADD COLUMN {name} TEXT")  # fixed names, not input
     # Partial unique indexes: many accounts have no email / no Google link, but two can't share one.
@@ -531,7 +574,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     role = sub.add_parser("role")
     role.add_argument("username")
     role.add_argument("role", choices=ROLES)
-    for name in ("enable", "disable", "delete"):
+    for name in ("enable", "disable", "delete", "unlock"):
         sub.add_parser(name).add_argument("username")
     args = parser.parse_args(argv)
 
@@ -540,7 +583,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         if args.command == "list":
             for u in store.all():
-                print(f"{u.username:<20} {u.role_label:<14} {'enabled' if u.active else 'disabled':<9} last login {u.last_login or 'never'}")
+                state = "locked" if u.locked else "enabled" if u.active else "disabled"
+                print(f"{u.username:<20} {u.role_label:<14} {state:<9} last login {u.last_login or 'never'}")
             return 0
         if args.command == "create":
             user = store.create(args.username, None if args.google_only else _ask_password(), args.role, args.name, email=args.email)
@@ -561,6 +605,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             store.update(user.id, active=args.command == "enable")
         elif args.command == "delete":
             store.delete(user.id)
+        elif args.command == "unlock":
+            store.unlock(user.id)
         activity.record(f"command line: {args.command}", category="admin", username=f"cli:{getpass.getuser()}", target=user.username,
                         detail={"role": getattr(args, "role", None)})
         print("Done.")

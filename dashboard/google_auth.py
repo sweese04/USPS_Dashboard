@@ -127,6 +127,8 @@ def _finish_login(cfg: Settings, store: UserStore, flow: dict, identity: google.
         return _refuse(identity, f"No dashboard account uses {identity.email}. Please ask an administrator to add you, or to set this as your Google email.", "no account for that email")
     if not user.active:
         return _refuse(identity, "That account has been disabled. Please ask an administrator if you think this is a mistake.", "account disabled", user=user)
+    if user.locked:  # Google proved who this is, so it's safe to say why
+        return _refuse(identity, auth.LOCKED_MESSAGE, "account locked by the AI safeguard", user=user)
     user = store.link_google(user.id, identity.sub)
     auth._start_session(store, cfg, user)
     auth.audit("sign in", category="auth", user=user, detail={"method": "google", "email": identity.email})
