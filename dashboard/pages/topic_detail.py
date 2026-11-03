@@ -152,7 +152,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         if view is None:
             return iv.figure(iv.View(None, None, [])), None, [], [], None, None  # type: ignore[arg-type]
         if not view.chosen:
-            message = "Pick at least one line above to draw the chart" if not lines else "None of the chosen lines has data within the current filters"
+            message = "Pick at least one line above to draw the chart" if not lines else "None of the chosen lines has any published data yet"
             return iv.figure(view, empty_message=message), None, [], [], iv.sources(view.df), None
         caveats, notes = view.caveats, view.notes
         note_box = html.Div([callout(" ".join(caveats))] + ([callout(" ".join(notes), tone="warn")] if notes else []), className="stack") if caveats or notes else None
@@ -197,7 +197,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                                "need access.", tone="warn")
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None or not view.chosen:
-            return "", callout("There is nothing to write about yet. Pick at least one line that has data within the current filters, then try again.", tone="warn")
+            return "", callout("There is nothing to write about yet. Pick at least one line that has data, then try again.", tone="warn")
         provider = providers.get_provider()
         started = time.perf_counter()
         try:

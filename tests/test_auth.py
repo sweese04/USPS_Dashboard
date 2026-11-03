@@ -190,6 +190,12 @@ class RoleTest(unittest.TestCase):
         self.assertNotIn("/requests", links("admin"))  # IT doesn't propose or review data
         self.assertTrue({"/users", "/requests", "/builder", "/add-data", "/overview"} <= links("root"))
 
+    def test_sidebar_has_no_filters(self):
+        shell = json.dumps(self.clients["analyst"].get("/_dash-layout").get_json())
+        for gone in ("filter-reports", "filter-years", "filter-reset"):
+            self.assertNotIn(gone, shell)
+        self.assertIn("refresh-btn", shell)  # Refresh data moved to the top bar
+
     def test_the_dashboard_opens_on_topics_for_every_role(self):
         for role in ("viewer", "analyst", "admin", "root"):
             with self.subTest(role=role):

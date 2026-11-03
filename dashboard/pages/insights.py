@@ -64,7 +64,7 @@ def layout(**_kwargs) -> html.Div:
                     "related rows, such as every industry that sends bills, forecasts each one, and ranks them by how much they "
                     "are expected to change, so you can see at a glance which parts of a category are growing and which are shrinking.",
                     "Only tables with at least four years of data are offered, because a trend can't be judged from fewer points. "
-                    "The year filters in the sidebar limit which years the forecasts learn from.",
+                    "To make a forecast learn only from recent years, choose a starting year under \"Learn from years starting\".",
                 ],
             ),
             dcc.Store(id="fi-pick"),

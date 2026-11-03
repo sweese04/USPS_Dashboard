@@ -43,8 +43,7 @@ def layout(**_kwargs) -> html.Div:
                     "because later reports include the Postal Service's corrections.",
                     "Select any card to open its own page. There you can see the full chart and every number behind it, read "
                     "what the graph measures and why it was chosen, check exactly which report tables the numbers came from, "
-                    "add a five-year forecast, and export the page as a PDF. The filters in the sidebar apply here too: "
-                    "narrowing the years narrows every card.",
+                    "add a five-year forecast, and export the page as a PDF.",
                 ],
             ),
             html.Div(id="topics-sections", className="topics"),
@@ -106,7 +105,7 @@ def _card(indicator: ind.Indicator, df) -> dcc.Link:
             className="topic-keys",
         ))
     else:
-        body.append(html.Div("There is no data for this graph within the current filters. Try widening the year range in the sidebar.", className="topic-empty"))
+        body.append(html.Div("No data has been published for this graph yet.", className="topic-empty"))
     body.append(html.Span("Explore this graph →", className="topic-card-cta", **{"aria-hidden": "true"}))
     return dcc.Link(body, href=f"/topics/{indicator.id}", className="card topic-card")
 

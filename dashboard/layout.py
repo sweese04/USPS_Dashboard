@@ -1,4 +1,4 @@
-"""App shell: sidebar navigation, global filters, top bar and page container."""
+"""App shell: sidebar navigation, top bar (with Refresh data) and page container."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -15,17 +15,18 @@ from models.repository import AnalyticsRepository
 
 
 def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
-    """The page frame every page sits in: sidebar (nav + filters), top bar, version banner and the page container."""
+    """The page frame every page sits in: sidebar (navigation only), top bar, version banner and the page container."""
     options = repo.get_filter_options()
     version = data_service().version
     return html.Div(
         [
             dcc.Location(id="url"),
-            dcc.Store(id=FILTER_STORE, storage_type="session"),
+            # Pages still take the shared filter state, but nothing sets it any more: empty means every report and every year.
+            dcc.Store(id=FILTER_STORE, data={}),
             dcc.Store(id=REFRESH_STORE, data=0),
             dcc.Store(id=VERSION_STORE, data=version),
             dcc.Interval(id="version-poll", interval=30_000),
-            _sidebar(settings, options),
+            _sidebar(settings),
             html.Main(
                 [
                     html.Header(
@@ -43,6 +44,8 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
                                     dcc.Link(f"Data v{version}", id="version-chip", href="/versions", className="topbar-meta version-chip",
                                              title="The version of the data everyone is seeing now. Select it to see the full version history."),
                                     html.Span(id="last-refreshed", className="topbar-meta"),
+                                    html.Button("↻ Refresh data", id="refresh-btn", className="btn btn-ghost btn-small topbar-refresh", n_clicks=0,
+                                                title="Reload every page's numbers from the newest published version of the data"),
                                     _account_menu(),
                                 ],
                                 className="topbar-right",
@@ -69,23 +72,8 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
     )
 
 
-def _year_bounds(options: dict) -> tuple[int, int]:
-    lo, hi = options["min_year"], options["max_year"]
-    return (int(lo), int(hi)) if lo is not None and hi is not None else (2000, 2025)
-
-
-def _year_marks(lo: int, hi: int) -> list[int]:
-    step = max(1, (hi - lo) // 4)
-    marks = list(range(lo, hi + 1, step))
-    if hi - marks[-1] < step / 2:
-        marks[-1] = hi  # don't crowd the last label
-    else:
-        marks.append(hi)
-    return marks
-
-
-def _sidebar(settings: Settings, options: dict) -> html.Aside:
-    lo, hi = _year_bounds(options)
+def _sidebar(settings: Settings) -> html.Aside:
+    """The brand and the navigation links the account can open, grouped by section."""
     nav = []
     for name in SECTIONS:
         links = [
@@ -100,11 +88,6 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
         ]
         if links:  # a section the account can't open anything in isn't shown at all
             nav += [html.Div(name, className="nav-section"), *links]
-    actions = [
-        html.Button("Reset", id="filter-reset", className="btn btn-ghost", n_clicks=0, title="Go back to every report and the full range of years"),
-        html.Button("Refresh data", id="refresh-btn", className="btn btn-primary", n_clicks=0,
-                    title="Reload every page's numbers from the newest published version of the data"),
-    ]
     return html.Aside(
         [
             html.Div(
@@ -115,42 +98,6 @@ def _sidebar(settings: Settings, options: dict) -> html.Aside:
                 className="brand",
             ),
             html.Nav(nav, className="nav"),
-            html.Details(
-                [
-                    html.Summary("Filters", className="filters-summary"),
-                    html.Div(
-                        [
-                            html.P("These filters apply to every page.", className="filters-hint"),
-                            html.Label("Report editions", className="field-label"),
-                            dcc.Dropdown(
-                                id="filter-reports",
-                                options=options["reports"],
-                                multi=True,
-                                placeholder="Every report edition",
-                                persistence=True,
-                                persistence_type="session",
-                            ),
-                            html.Label("Data years", className="field-label"),
-                            dcc.RangeSlider(
-                                id="filter-years",
-                                min=lo,
-                                max=hi,
-                                step=1,
-                                value=[lo, hi],
-                                marks={y: str(y) for y in _year_marks(lo, hi)},
-                                tooltip={"placement": "bottom", "always_visible": False},
-                                allowCross=False,
-                                persistence=True,
-                                persistence_type="session",
-                            ),
-                            html.Div(actions, className="filter-actions"),
-                        ],
-                        className="filters-body",
-                    ),
-                ],
-                open=True,
-                className="filters",
-            ),
             html.Div("Mock data" if settings.use_mock_db else "United States Postal Service", className="sidebar-foot"),
         ],
         className="sidebar",
@@ -186,7 +133,7 @@ def _account_menu() -> html.Details:
 
 
 def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None:
-    """Callbacks for the shell itself: nav highlighting, filters, Refresh data and the new-version banner."""
+    """Callbacks for the shell itself: nav highlighting, Refresh data and the new-version banner."""
     @app.callback(
         Output({"type": "nav-link", "index": ALL}, "className"),
         Output("topbar-title", "children"),
@@ -199,26 +146,6 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
         active = getattr(page, "PARENT", page.PATH) if page else None
         classes = ["nav-link active" if link["index"] == active else "nav-link" for link in link_ids]
         return classes, page.NAME if page else "Not found"
-
-    @app.callback(
-        Output(FILTER_STORE, "data"),
-        Input("filter-reports", "value"),
-        Input("filter-years", "value"),
-    )
-    def sync_filters(reports, years):
-        """Sidebar filter controls -> the shared filter-state store every page reads."""
-        year_min, year_max = years or (None, None)
-        return {"reports": reports or [], "year_min": year_min, "year_max": year_max}
-
-    @app.callback(
-        Output("filter-reports", "value"),
-        Output("filter-years", "value"),
-        Input("filter-reset", "n_clicks"),
-        prevent_initial_call=True,
-    )
-    def reset_filters(_n):
-        """Reset button -> all reports and the full year range."""
-        return [], list(_year_bounds(repo.get_filter_options()))
 
     @app.callback(
         Output(REFRESH_STORE, "data"),

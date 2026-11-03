@@ -189,17 +189,7 @@ a { color: var(--navy-2); }
 .nav-icon { display: grid; place-items: center; width: 20px; flex: none; font-size: 14px; color: #c9a95f; }
 .nav-link.active .nav-icon { color: #4a3416; }
 
-/* Filters, engraved into the lower half of the plaque. */
-.filters { border-top: 3px double rgba(226, 196, 126, 0.45); padding-top: 14px; }
-.filters-summary {
-  cursor: pointer; list-style: none; padding: 0 6px 4px;
-  font-family: var(--font-display); font-size: 13px; font-weight: 700; letter-spacing: 0.12em;
-  color: var(--engraved); text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.6);
-}
-.filters-summary::-webkit-details-marker { display: none; }
-.filters-body { display: flex; flex-direction: column; gap: 6px; padding: 0 6px; }
 .field-label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-top: 10px; }
-.sidebar .field-label { color: #cdb27a; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.5); }
 
 .sidebar-foot {
   margin-top: 2px; padding: 12px 6px 0; border-top: 1px solid rgba(226, 196, 126, 0.25);
@@ -230,16 +220,9 @@ a { color: var(--navy-2); }
 }
 .btn-danger:hover { background: linear-gradient(180deg, #d24a43 0%, #ad2c31 100%); }
 
-/* On the plaque: Reset is an engraved outline, Refresh a brass plate. */
-.sidebar .btn-ghost { color: var(--engraved); background: rgba(0, 0, 0, 0.18); border-color: rgba(226, 196, 126, 0.45); box-shadow: none; }
-.sidebar .btn-ghost:hover { background: rgba(226, 196, 126, 0.1); }
-.sidebar .btn-primary {
-  color: #2a2017; background: var(--brass-plate); border-color: #6b4f22;
-  box-shadow: inset 0 1px 0 rgba(255, 250, 225, 0.75), 0 1px 2px rgba(0, 0, 0, 0.45);
-}
-.sidebar .btn-primary:hover { background: linear-gradient(180deg, #f7e2a8 0%, #dbb362 48%, #b38639 100%); }
 
 /* ---- Top bar ------------------------------------------------------------------- */
+.topbar-refresh { flex: none; }
 
 .main { min-width: 0; display: flex; flex-direction: column; }
 .topbar {
@@ -291,7 +274,6 @@ a { color: var(--navy-2); }
   letter-spacing: 0.03em; line-height: 1.12; color: var(--navy);
 }
 .page-subtitle { margin: 8px 0 0; color: var(--ink-2); font-size: 16px; line-height: 1.5; max-width: 84ch; }
-.filters-hint { margin: 0 0 4px; font-size: 12.5px; line-height: 1.45; color: #e3d2a8; }
 .page-intro { margin: 10px 0 0; color: var(--ink-2); font-size: 14.5px; line-height: 1.6; max-width: 96ch; }
 
 .section-title { display: flex; align-items: center; gap: 12px; margin: 18px 0 -2px; font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: 0.03em; color: var(--navy); }
@@ -476,12 +458,6 @@ a { color: var(--navy-2); }
 .Select-noresults { color: var(--ink-3) !important; padding: 12px 14px; }
 
 /* On the plaque, dropdowns are inset bronze fields. */
-.sidebar .Select-control { background: #2a2118 !important; border-color: rgba(226, 196, 126, 0.42) !important; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6) !important; }
-.sidebar .Select-placeholder { color: #b89b62 !important; }
-.sidebar .Select-value-label, .sidebar .Select-input > input { color: #f0dcae !important; }
-.sidebar .Select-arrow { border-top-color: #c9a95f !important; }
-.sidebar .Select--multi .Select-value { background: var(--brass-plate) !important; border-color: #6b4f22 !important; color: #2a2017 !important; }
-.sidebar .Select--multi .Select-value-label { color: #2a2017 !important; }
 
 /* ---- Sliders: a groove with a brass bar and a brass knob ------------------------------ */
 
@@ -505,11 +481,6 @@ a { color: var(--navy-2); }
   box-shadow: 0 6px 14px rgba(20, 20, 30, 0.3); padding: 5px 9px; height: auto; min-width: 0;
 }
 .rc-slider-tooltip-arrow { display: none; }
-.sidebar .rc-slider-rail { background: #1f1912; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(226, 196, 126, 0.15); }
-.sidebar .rc-slider-dot { border-color: #6e5536; background: #2a2118; }
-.sidebar .rc-slider-dot-active { border-color: var(--brass-light); }
-.sidebar .rc-slider-mark-text { color: #b89b62; }
-.sidebar .rc-slider-mark-text-active { color: var(--engraved); }
 
 /* ---- Checklists ------------------------------------------------------------------------ */
 
@@ -578,7 +549,6 @@ a { color: var(--navy-2); }
   .nav { flex-direction: row; overflow-x: auto; gap: 4px; }
   .nav-section { display: none; }
   .nav-link { white-space: nowrap; }
-  .filters-summary::after { content: " ▾"; }
   .sidebar-foot { display: none; }
   .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
   .span-2 { grid-column: auto; }

@@ -35,7 +35,7 @@ def unit_phrase(unit: str) -> str:
 class View:
     """An indicator computed for one set of choices (lines, forecast on/off, filters)."""
     indicator: ind.Indicator
-    df: pl.DataFrame                      # every line of the indicator, for the current filters
+    df: pl.DataFrame                      # every line of the indicator, for the filters given
     chosen: list[str]                     # lines shown, in the indicator's order, that have data
     results: dict[str, fc.ForecastResult] = field(default_factory=dict)  # history (+ forecast when on) per chosen line
     notes: list[str] = field(default_factory=list)                        # forecast warnings
@@ -79,7 +79,7 @@ def compute(repo: AnalyticsRepository, indicator: ind.Indicator, lines: Optional
     return view
 
 
-def figure(view: View, chart_type: Optional[str] = None, empty_message: str = "There is no data for the current filters"):
+def figure(view: View, chart_type: Optional[str] = None, empty_message: str = "There is no data to show for this graph"):
     """The indicator's chart (history, plus dashed forecasts and bands when on) in `chart_type`."""
     if view.indicator is None or not view.chosen:
         return empty_figure(empty_message)
@@ -122,7 +122,7 @@ def sources(df: pl.DataFrame) -> html.Div:
                    "in more than one report, because each report repeats some earlier years for comparison. When that happens, the "
                    "newest report's value is used, since later reports include any corrections the Postal Service made.",
                    className="guide-text"),
-            html.Ul(items, className="guide-list") if items else html.P("No values fall within the current filters.", className="guide-text"),
+            html.Ul(items, className="guide-list") if items else html.P("No values have been published for these lines yet.", className="guide-text"),
             html.P(["To see every row exactly as it was printed, open ", dcc.Link("Compare Across Years", href="/compare"),
                     " in the analyst workspace and pick the same table."], className="guide-text"),
         ]

@@ -31,7 +31,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `dashboard/config.py` | `Settings`: every env var. `.env.example` documents them |
 | `dashboard/security.py` | Headers, CSP (inline scripts by hash), cross-site refusal, size limit |
 | `dashboard/auth.py` | Sign-in routes, session check per request, `can()`, `PermissionGatedApp`, `audit()` |
-| `dashboard/layout.py` | Shell: sidebar, filters, top bar, version banner |
+| `dashboard/layout.py` | Shell: sidebar (navigation only), top bar with Refresh data, version banner |
 | `dashboard/pages/*.py` | One module per page; registered in `dashboard/pages/__init__.py:PAGES` |
 | `dashboard/state.py` | Store ids shared by pages, and accessors for server-side objects |
 | `dashboard/{indicator_view,charts,theme,components,report_pdf}.py` | Shared views, Plotly theme, PDF builder |
@@ -113,7 +113,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
    `register_callbacks(app, repo)`, and `PERMISSION` / `SECTION` as needed (see
    `dashboard/pages/__init__.py` for every option).
 2. Add it to `PAGES` (sidebar order) in `dashboard/pages/__init__.py`.
-3. Data-bound callbacks take `*STATE_INPUTS` (filters + refresh) from `dashboard/state.py`.
+3. Data-bound callbacks take `*STATE_INPUTS` (filter state + refresh) from `dashboard/state.py`. The sidebar filters were removed, so the
+   filter state is always `{}` (every report and year); keep taking it so filtering still works if it comes back on a page.
 4. Optional `warm(repo, filters)` pre-fills the cache at startup.
 5. Add a role test in `tests/test_auth.py` (page and callbacks refused below its permission).
 

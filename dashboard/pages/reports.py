@@ -1,7 +1,7 @@
 """Reports: build one PDF from any set of indicators, optionally with AI write-ups.
 
 Pick indicators (grouped by topic), a title, a chart type and what to include;
-the sidebar's filters set the years and report editions. Each indicator becomes
+every published report and year is used. Each indicator becomes
 a section exactly as its Topics page would show it with every line, followed by
 appendices. Each PDF built is also kept in My files unless that box is unticked. With AI write-ups on, each section is drafted by the configured
 model from its own numbers and checked; an executive summary is drafted from
@@ -72,8 +72,7 @@ def layout(**_kwargs) -> html.Div:
                 intro=[
                     "Choose which graphs to include, give the report a title, and tick the extras you want. Each graph gets its own "
                     "section with its chart, an explanation of what it measures, any caveats, and a list of the report tables its "
-                    "numbers came from, so readers can check them. The report uses the years and report editions currently set in "
-                    "the sidebar filters.",
+                    "numbers came from, so readers can check them. Every published report and year is included."
                     "AI write-ups are drafted only from the numbers in the report, and every number in them is checked against the "
                     "data; any number that can't be matched is highlighted in the PDF so readers know it wasn't confirmed.",
                 ],
@@ -101,7 +100,7 @@ def layout(**_kwargs) -> html.Div:
                     html.Div([html.Div(id="report-ai-status", className="ai-status"),
                               html.Button("⤓  Build PDF", id="report-build", className="btn btn-primary", n_clicks=0)], className="ai-bar"),
                     html.P(
-                        "The years and report editions in the report follow the filters in the sidebar. Building a report usually takes "
+                        "Building a report usually takes "
                         "a few seconds. With AI write-ups turned on, each graph is drafted in turn, which can take several minutes when "
                         "the AI model runs on this computer, so please keep this page open until the download starts.",
                         className="guide-text",

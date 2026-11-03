@@ -221,7 +221,7 @@ def alpha(hex_color: str, opacity: float) -> str:
     return f"rgba({r},{g},{b},{opacity})"
 
 
-def empty_figure(message: str = "There is no data for the current filters. Try widening the year range in the sidebar.") -> go.Figure:
+def empty_figure(message: str = "There is no data to show here yet.") -> go.Figure:
     """A blank figure with `message` in the middle, for "nothing to show" states (Plotly doesn't wrap text, so long messages are broken into lines)."""
     import textwrap
 

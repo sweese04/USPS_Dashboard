@@ -157,7 +157,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
 def _method(repo: AnalyticsRepository, title_key: str, rows: list[str], measure: str, df, filter_state, all_editions: bool) -> html.Div:
     """Nothing here is calculated; say which printed values were picked, and how many were passed over."""
     if df.is_empty():
-        return html.P("No values fall within the current filters. Try widening the year range in the sidebar.", className="guide-text")
+        return html.P("No values have been published for these rows yet.", className="guide-text")
     reports = sorted(df["report_id"].unique().to_list())
     lines = [
         html.Li(f"The chart shows {df.height:,} value{'s' if df.height != 1 else ''} for {df['series'].n_unique()} "

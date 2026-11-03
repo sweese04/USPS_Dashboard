@@ -96,14 +96,12 @@ def create_db(cfg: Settings) -> DuckDBManager:
 def warm_cache(repo: AnalyticsRepository) -> None:
     """Fill the query cache for every page's default view, so the first visitor doesn't wait on it.
 
-    Uses the filters the sidebar starts with (all reports, the full year range),
-    so the cache keys match the first callbacks exactly.
+    Uses the shell's fixed, empty filter state (every report and year: there are no filter
+    controls any more), so the cache keys match the callbacks exactly.
     """
     started = time.perf_counter()
     try:
-        options = repo.get_filter_options()
-        lo, hi = options["min_year"], options["max_year"]
-        filters = HdsFilters(year_min=int(lo) if lo is not None else None, year_max=int(hi) if hi is not None else None)
+        filters = HdsFilters.from_state({})  # what every page callback gets from the shell's empty filter store
         for page in PAGES:
             if hasattr(page, "warm"):
                 page.warm(repo, filters)

@@ -46,7 +46,7 @@ def layout(**_kwargs) -> html.Div:
                       "error, you can propose a correction on the Add data page so that a reviewer can approve the fix.",
             ),
             panel("Issue types", data_table("quality-summary"),
-                  subtitle="How many issues of each kind were found in the reports that match the filters, and what each kind means."),
+                  subtitle="How many issues of each kind were found across all the reports, and what each kind means."),
             panel(
                 "Issues",
                 subtitle="Each flagged issue with its report, table and page, so you can find it in the original PDF. Choose which "

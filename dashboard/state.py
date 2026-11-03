@@ -3,8 +3,10 @@
 Client-side state lives in two `dcc.Store`s in the app shell so it survives
 page navigation:
 
-- FILTER_STORE: the global filters (report editions, data-year range), derived
-  from the sidebar controls. Pages read it and turn it into `HdsFilters`.
+- FILTER_STORE: the global filters (report editions, data-year range). Pages read
+  it and turn it into `HdsFilters`. The sidebar filter controls were removed, so the
+  shell sets it to {} (every report, every year) and nothing changes it; it is kept
+  so the filtering plumbing still works if filters are ever added back on a page.
 - REFRESH_STORE: a counter bumped by "Refresh data" (or the "new data
   published" banner). Every page callback listening to it recomputes.
 - VERSION_STORE: the data version this browser last loaded, so the shell can

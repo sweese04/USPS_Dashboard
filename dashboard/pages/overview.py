@@ -33,8 +33,7 @@ def layout(**_kwargs) -> html.Div:
                 "tables and values the dashboard holds, and which years they describe.",
                 intro="This page is about the data itself rather than what it says about the mail. Use it to check how complete "
                       "the collection is, to see which years are well covered and which rely on a single report, and to find "
-                      "reports whose extraction flagged problems that may need a closer look. The filters in the sidebar change "
-                      "every number on this page.",
+                      "reports whose extraction flagged problems that may need a closer look.",
             ),
             html.Div(
                 [
@@ -54,7 +53,7 @@ def layout(**_kwargs) -> html.Div:
                 class_name="chart-stage",
             ),
             panel("Reports", data_table("overview-reports-table"), class_name="plane-tilt",
-                  subtitle="Every report edition that matches the filters, with how much was extracted from it and how many "
+                  subtitle="Every report edition, with how much was extracted from it and how many "
                            "extraction issues are waiting to be reviewed. Select a column heading to sort by it."),
             panel(
                 "How these numbers are counted",
@@ -142,7 +141,7 @@ def _years_svg(df) -> tuple[str, str]:
     if not df.is_empty():
         df = df.filter(~pl.col("data_year").is_in(HIDDEN_YEARS))
     if df.is_empty():
-        return crystal_chart.empty("There is no data for the current filters"), "There is no data for the current filters."
+        return crystal_chart.empty("No values have been extracted yet"), "No values have been extracted yet."
     years = df["data_year"].to_list()
     values = [int(v) for v in df["values"].to_list()]
     editions = df["editions"].to_list()

@@ -148,7 +148,7 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                   subtitle="Every line in the graph so far, with where it is read from. To remove a line, select the × at the start of its row."),
             panel("Preview", html.Div([graph("gb-preview", height=360), data_table("gb-preview-table"), html.Div(id="gb-problems")],
                                       className="stack-sm"),
-                  subtitle="The graph exactly as it will appear on its Topics page, using the filters currently set in the sidebar. Any "
+                  subtitle="The graph exactly as it will appear on its Topics page, drawn from every published report and year. Any "
                            "problems found, such as a line with no data, are listed underneath so you can fix them before submitting."),
             panel("Keep working later", html.Div([save_button("gb", "Save draft to My files")], className="stack-sm"),
                   subtitle="Saves the graph as it stands to your My files, without sending it for review. You can reopen it from My files "
