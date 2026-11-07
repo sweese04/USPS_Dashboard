@@ -106,6 +106,19 @@ class LiveDataTest(unittest.TestCase):
                 if indicator.percent:
                     self.assertTrue(first["value"].is_between(0, 100).all(), "shares stay within 0-100")
 
+    def test_national_totals_are_labelled_as_billions(self):
+        """E.1's household figures are national totals: packages in billions must agree with "All packages" in millions."""
+        def latest(graph_id: str, line: str) -> tuple[int, float]:
+            df = ind.load(self.repo, ind.BY_ID[graph_id]).filter(pl.col("line") == line).sort("data_year")
+            return df["data_year"][-1], df["value"][-1]
+
+        year, billions = latest("packages-received", "Packages")
+        same_year, millions = latest("packages-by-service", "All packages")
+        self.assertEqual(year, same_year)
+        self.assertAlmostEqual(billions, millions / 1000, delta=0.5)
+        for graph_id in ("mail-received", "periodicals-received", "packages-received"):
+            self.assertEqual(ind.BY_ID[graph_id].unit, "Billions of pieces")
+
     def test_no_line_jumps_tenfold(self):
         """A year-to-year jump of 10x usually means two editions printed different units under one name."""
         for indicator in ind.INDICATORS:

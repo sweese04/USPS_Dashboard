@@ -72,7 +72,7 @@ def layout(**_kwargs) -> html.Div:
                 intro=[
                     "Choose which graphs to include, give the report a title, and tick the extras you want. Each graph gets its own "
                     "section with its chart, an explanation of what it measures, any caveats, and a list of the report tables its "
-                    "numbers came from, so readers can check them. Every published report and year is included."
+                    "numbers came from, so readers can check them. Every published report and year is included. "
                     "AI write-ups are drafted only from the numbers in the report, and every number in them is checked against the "
                     "data; any number that can't be matched is highlighted in the PDF so readers know it wasn't confirmed.",
                 ],

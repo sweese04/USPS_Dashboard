@@ -117,6 +117,9 @@ _RPW_TOTALS = tuple(f"{p}FY {y} RPW Total{s}" for y in range(2026, 1999, -1) for
 _SECTOR_MEASURES = ("Volume (Millions of Pieces)",)
 _CORR_NET = ("correspondence mail received and sent by type of internet access",)
 _ADVERT_MEASURES = ("Pieces per HH per Week", "Pieces | per HH per Week", "Pieces | per Household | per Week")
+# E.1 and Table 1.5 print the same national totals in billions, but E.1 tables from FY2013 on are headed "Millions of Pieces".
+_E1_UNITS_NOTE = ("These are national totals for all households together, not an average for one household. Some reports head this table "
+                  "\"Millions of Pieces\", but the same figures appear under \"Billions of Pieces\" in Table 1.5 and add up to the total in billions.")
 
 INDICATORS: tuple[Indicator, ...] = (
     # -- Mail volume -------------------------------------------------------------------
@@ -138,9 +141,9 @@ INDICATORS: tuple[Indicator, ...] = (
              "billions of pieces, which can't be joined to the earlier totals, so every line on this graph ends at 2023.",
     ),
     Indicator(
-        "mail-received", "Mail volume", "Mail each household receives",
-        "The number of mail pieces a typical household receives in a year, broken down by the class of mail the Postal Service used to deliver it.",
-        "Pieces per household per year", _E1,
+        "mail-received", "Mail volume", "Mail households receive",
+        "The number of mail pieces all American households together receive in a year, in billions, broken down by the class of mail the Postal Service used to deliver it.",
+        "Billions of pieces", _E1,
         (
             Line("First-Class Mail", ("First-Class Mail", "First-Class:"), ("Received",)),
             Line("Marketing Mail (commercial)", ("Marketing Mail-Regular", "Standard Regular Mail"), ("Received",)),
@@ -150,7 +153,7 @@ INDICATORS: tuple[Indicator, ...] = (
                               "Package Services**", "Packages"), ("Received",)),
         ),
         note="The Postal Service renamed Standard Mail to Marketing Mail in 2017. The rows printed under each name are joined "
-             "into a single line, so the series runs unbroken across the change.",
+             "into a single line, so the series runs unbroken across the change. " + _E1_UNITS_NOTE,
     ),
     Indicator(
         "household-share-of-mail", "Mail volume", "How much mail involves households",
@@ -164,7 +167,7 @@ INDICATORS: tuple[Indicator, ...] = (
         ),
         note="The all-mail total is the Postal Service's own count of every piece it handled (its Revenue, Pieces and Weight "
              "report), printed in the Household Diary Study for comparison. The household total starts in 2007, the first year "
-             "the reports printed it in this form. The study skipped 2011 and 2021, so those years are missing from every line.",
+             "the reports printed it in this form. The reports loaded here don't print this table for 2011 or 2021, so those years are missing from every line.",
     ),
     # -- Correspondence ----------------------------------------------------------------
     Indicator(
@@ -302,10 +305,11 @@ INDICATORS: tuple[Indicator, ...] = (
     ),
     # -- Periodicals -------------------------------------------------------------------
     Indicator(
-        "periodicals-received", "Periodicals", "Periodicals each household receives",
-        "The number of magazines, newspapers and newsletters a typical household receives by mail in a year.",
-        "Pieces per household per year", _E1,
+        "periodicals-received", "Periodicals", "Periodicals households receive",
+        "The number of magazines, newspapers and newsletters all American households together receive by mail in a year, in billions of pieces.",
+        "Billions of pieces", _E1,
         (Line("Periodicals", ("Periodicals",), ("Received",)),),
+        note=_E1_UNITS_NOTE,
     ),
     Indicator(
         "periodicals-by-type", "Periodicals", "Magazines and newspapers by mail",
@@ -318,7 +322,7 @@ INDICATORS: tuple[Indicator, ...] = (
             Line("Newspapers", ("Newspapers", "Newspaper"), ("Volume (Billions)", "Volume (Billions) Volume")),
         ),
         note="Newsletters and unclassified periodicals make up the rest of the total. The table was first printed in the FY2007 "
-             "report, and the study skipped 2011, 2016 and 2021 for this table.",
+             "report, and the reports loaded here don't print it for 2011, 2016 or 2021.",
     ),
     Indicator(
         "periodicals-by-internet", "Periodicals", "Periodicals in online and offline homes",
@@ -335,11 +339,12 @@ INDICATORS: tuple[Indicator, ...] = (
     ),
     # -- Packages ----------------------------------------------------------------------
     Indicator(
-        "packages-received", "Packages", "Packages each household receives",
-        "The number of packages a typical household receives through the Postal Service in a year.",
-        "Pieces per household per year", _E1,
+        "packages-received", "Packages", "Packages households receive",
+        "The number of packages all American households together receive through the Postal Service in a year, in billions.",
+        "Billions of pieces", _E1,
         (Line("Packages", ("Package & Shipping Services", "Package & Shipping Services *", "Packages & Shipping Services*",
                            "Package Services**", "Packages"), ("Received",)),),
+        note=_E1_UNITS_NOTE,
     ),
     Indicator(
         "packages-by-service", "Packages", "Packages received by service",
@@ -395,7 +400,7 @@ INDICATORS: tuple[Indicator, ...] = (
             Line("No internet", ("Type of Internet Access › None", "Internet Access › None")),
         ),
         note="These are counts of households, not shares, so the broadband line rises partly because the number of households "
-             "grew. The study skipped 2011 and 2021, and the dial-up line ends in 2022, the last year it was printed.",
+             "grew. The reports loaded here don't print this table for 2011 or 2021, and the dial-up line ends in 2022, the last year it was printed.",
     ),
     Indicator(
         "online-shopping", "Households & technology", "Households shopping online",
@@ -426,14 +431,13 @@ ABOUT: dict[str, dict[str, str]] = {
                 "handling less of that kind of mail; it does not by itself say why.",
     },
     "mail-received": {
-        "what": "The average number of pieces a single household receives over a year, split by the class of mail the Postal Service "
-                "used to deliver them: First-Class Mail, commercial and nonprofit Marketing Mail, Periodicals, and packages.",
-        "why": "Totals for the whole country rise and fall partly because the number of households changes. Looking at one average "
-               "household removes that effect and shows what is actually arriving in a typical mailbox. Mail classes also matter "
-               "because each one has its own prices and rules, so this view connects household experience to how the Postal Service "
-               "itself counts mail.",
-        "read": "Each line is one class of mail, in pieces per household per year. A line near the top is the class households see "
-                "most often. Where lines cross, one class has overtaken another as a larger part of the typical household's mail.",
+        "what": "The total number of pieces all American households receive over a year, in billions, split by the class of mail the "
+                "Postal Service used to deliver them: First-Class Mail, commercial and nonprofit Marketing Mail, Periodicals, and packages.",
+        "why": "This shows what is arriving in the nation's mailboxes, class by class. Mail classes matter because each one has its "
+               "own prices and rules, so this view connects what households receive to how the Postal Service itself counts mail.",
+        "read": "Each line is one class of mail, in billions of pieces a year across all households. These are national totals, so "
+                "they rise and fall partly because the number of households changes. A line near the top is the class households "
+                "receive most. Where lines cross, one class has overtaken another as a larger part of household mail.",
     },
     "household-share-of-mail": {
         "what": "Three totals for each year, in billions of pieces: every piece of mail the Postal Service handled, the part of that "
@@ -538,11 +542,11 @@ ABOUT: dict[str, dict[str, str]] = {
                 "a response. Small year-to-year movements are normal for survey answers, so look for changes that last several years.",
     },
     "periodicals-received": {
-        "what": "The average number of magazines, newspapers and newsletters a household receives by mail in a year.",
+        "what": "The total number of magazines, newspapers and newsletters all American households receive by mail in a year, in billions of pieces.",
         "why": "Periodicals were once a staple of household mail. Their decline shows how reading has moved from print to websites, "
                "apps and digital subscriptions, and it affects the publishers and printers who depend on mailed copies.",
-        "read": "A single line in pieces per household per year. Follow its slope to see how fast mailed reading material is "
-                "declining, and compare it with the other classes on the \"Mail each household receives\" graph.",
+        "read": "A single line in billions of pieces a year across all households. Follow its slope to see how fast mailed reading "
+                "material is declining, and compare it with the other classes on the \"Mail households receive\" graph.",
     },
     "periodicals-by-type": {
         "what": "The total number of periodicals households receive by mail each year, in billions of pieces, along with the two "
@@ -562,12 +566,12 @@ ABOUT: dict[str, dict[str, str]] = {
                 "fewer periodicals by mail. Bear in mind that internet access also tracks age and income, which affect reading habits too.",
     },
     "packages-received": {
-        "what": "The average number of packages a household receives through the Postal Service in a year.",
+        "what": "The total number of packages all American households receive through the Postal Service in a year, in billions.",
         "why": "Packages are the part of household mail that has grown rather than shrunk, mainly because of online shopping. This "
-               "graph shows that growth for a typical household, so it can be compared directly with the decline of letters, bills "
+               "graph shows that growth across all households, so it can be compared directly with the decline of letters, bills "
                "and periodicals.",
-        "read": "A single line in packages per household per year. A rising line means more Postal Service deliveries reaching a "
-                "typical home. It counts only packages the Postal Service delivered, not those carried by private couriers.",
+        "read": "A single line in billions of packages a year across all households. A rising line means more Postal Service "
+                "deliveries reaching homes. It counts only packages the Postal Service delivered, not those carried by private couriers.",
     },
     "packages-by-service": {
         "what": "The total number of packages households receive through the Postal Service each year, in millions, along with two "

@@ -647,3 +647,11 @@ Per the project owner, every chart and computed table now shows how its numbers 
 - **Logo**: `assets/brand/emblem.svg`, an original seal (post horn under thirteen stars, gold on navy). `components.brand_logo()` shows the official USPS logo instead if `assets/brand/usps-logo.svg|png|webp` exists. The real logo isn't drawn from memory.
 - **Copy**: dropped ALL-CAPS eyebrow pills and "→" suffixes; "Enter the archive"; the Overview explains the stone shade.
 - **Checked**: `scripts/serve_check.py --live` (real data, throwaway history) and `scripts/screenshots.py` (now also login, welcome, Overview, Topics, a topic, Table Explorer, Compare and Reports). Fixes from the screenshots: a too-bright dark-marble floor, the palest columns vanishing into the floor, the duplicated page name in the top bar (removed; the chips then needed pinning right), and leftover "brightness" wording. 143 tests pass.
+
+## 2026-11-06 – Topics units corrected
+
+- **Units:** `mail-received`, `periodicals-received` and `packages-received` were labelled "pieces per household per year" and described a typical household, but they read E.1 / Table 1.5, which print national totals in billions of pieces. They are now "Mail households receive", "Periodicals households receive" and "Packages households receive", in billions, with reworded questions and About text. Ids are unchanged. Some E.1 tables are headed "Millions of Pieces" although their figures are billions, so each graph has a note saying so.
+- **Notes:** three graphs said "the study skipped" certain years, which the evidence didn't support (FY2021 has a PDF, and other series have those years). They now say the loaded reports don't print the table for those years.
+- **Reports page:** added a missing space in the intro.
+- **Docs:** `docs/DEMO_GUIDE.md` added: a presenter's guide to the demo, how each part works, and likely questions.
+- **Tests:** `tests/test_indicators.py` checks packages in billions against "All packages" in millions. 239 tests pass.

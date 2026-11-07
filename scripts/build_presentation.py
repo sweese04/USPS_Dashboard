@@ -375,14 +375,14 @@ def slide_challenges(s):
                  line=1.1, space_after=4, name=f"Challenge {i + 1}")
     xs, ys, w, h = (12.3, 15.76), (3.95, 6.95), 3.12, 2.8
     stats = [("94.9%", "of overlapping cells agree across editions"),
-             ("238", "automated tests"),
+             ("239", "automated tests"),
              ("0", "false alarms across 21,441 real data texts"),
              ("5", "user roles, from viewer to root")]
     for i, (num, label) in enumerate(stats):
         stat_card(s, xs[i % 2], ys[i // 2], w, h, num, label, name=f"Result {i + 1}")
     notes(s, "Five problems we had to solve, and how. On the right, how we know it works: "
              "94.9% of about 200,000 cells printed in more than one edition agree, and the rest are "
-             "USPS restatements; 238 automated tests; and the prompt-injection screen flagged none of the "
+             "USPS restatements; 239 automated tests; and the prompt-injection screen flagged none of the "
              "21,441 distinct texts in the real data, so it locks accounts only for real attacks.")
 
 
@@ -483,7 +483,7 @@ def build():
     slide_ai(s[5])
     slide_challenges(s[6])
     slide_demo(s[7], "explore", "Explore and forecast",
-               "Demo path: sign in; the dashboard opens on Topics. Open Mail each household receives, read About this "
+               "Demo path: sign in; the dashboard opens on Topics. Open Mail households receive, read About this "
                "graph, tick Show the next 5 years, save the chart to My files and export the page as a PDF.")
     slide_demo(s[8], "govern", "Contribute and govern",
                "Demo path: as an analyst, paste a table on Add data and submit it. Sign in as a reviewer, approve it on "
