@@ -47,9 +47,13 @@ logger = logging.getLogger(__name__)
 LOCKED_MESSAGE = ("This account has been locked for your protection: the AI assistant read text that tried to give it instructions "
                   "(a prompt injection), so the account was signed out and locked. An administrator has been shown exactly what "
                   "happened and can unlock it. Please contact an administrator.")
-PUBLIC_PATHS = {"/login", "/logout", "/setup", "/healthz", "/_favicon.ico", "/auth/google/login", "/auth/google/callback"}
+PUBLIC_PATHS = {"/login", "/logout", "/setup", "/privacy", "/healthz", "/_favicon.ico", "/auth/google/login", "/auth/google/callback"}
 PUBLIC_PREFIXES = ("/assets/",)  # the login page's stylesheets; nothing private is kept there
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
+CLEAR_SITE_DATA = '"cache", "storage"'  # sent by /logout
+SIGNIN_NOTICE = ("Use of this dashboard is monitored. Sign-ins, the pages you open and the actions you take are recorded with "
+                 "your network address and browser, so administrators can keep it secure. Requests you send to the AI assistant "
+                 "are recorded too.")
 PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded", "X-Forwarded-Host")
 # Callbacks within this many seconds of a page opening are the page filling itself in, not the person.
 LOAD_SECONDS = 2.5
@@ -131,15 +135,29 @@ def guard_layout(layout: Callable, permission: str) -> Callable:
     return guarded
 
 
+CALLBACK_PERMISSIONS = "cx_callback_permissions"  # app.server.extensions key: callback output id -> the permission it needs
+
+
 class PermissionGatedApp:
     """Stands in for the Dash app while a page registers its callbacks: each server callback
-    refuses (no update) unless the caller has `permission`. Clientside callbacks pass through."""
+    refuses (no update) unless the caller has `permission`.
+
+    It also notes which callbacks belong to the page (by their output id), so `/_dash-dependencies` (the callback
+    map Dash sends every browser) leaves out pages the account can't open. Clientside callbacks run in the browser,
+    so they need no server check, but they're noted the same way so their component ids stay hidden too."""
 
     def __init__(self, app: Dash, permission: str):
         self._app, self._permission = app, permission
 
+    def _note_new(self, before: int) -> None:
+        """Record the permission of every callback Dash registered since its list had `before` entries."""
+        owned = self._app.server.extensions.setdefault(CALLBACK_PERMISSIONS, {})
+        for spec in self._app._callback_list[before:]:
+            owned[spec["output"]] = self._permission
+
     def callback(self, *args, **kwargs):
         """Like `Dash.callback`, but the registered function refuses (PreventUpdate) without the page's permission."""
+        before = len(self._app._callback_list)
         register = self._app.callback(*args, **kwargs)
         permission = self._permission
 
@@ -153,9 +171,18 @@ class PermissionGatedApp:
                     raise PreventUpdate
                 return func(*a, **kw)
 
-            return register(gated)
+            registered = register(gated)
+            self._note_new(before)
+            return registered
 
         return decorator
+
+    def clientside_callback(self, *args, **kwargs):
+        """Like `Dash.clientside_callback`, noting the page's permission so the callback map hides it from other roles."""
+        before = len(self._app._callback_list)
+        result = self._app.clientside_callback(*args, **kwargs)
+        self._note_new(before)
+        return result
 
     def __getattr__(self, name):
         return getattr(self._app, name)
@@ -177,7 +204,7 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
     server.extensions["cx_settings"] = cfg
     server.secret_key = app_secret(cfg)
     server.config.update(
-        SESSION_COOKIE_NAME="cx_session",
+        SESSION_COOKIE_NAME=cfg.session_cookie_name,  # "__Host-cx_session" over HTTPS
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=cfg.secure_cookies,
@@ -206,6 +233,27 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
         if path.startswith("/_"):  # Dash's layout, callback and script requests: answer, don't redirect
             return Response("Signed out", status=401, mimetype="text/plain")
         return redirect(f"/login?next={quote(request.full_path.rstrip('?'))}")
+
+    @server.after_request
+    def hide_unreachable_callbacks(resp: Response) -> Response:
+        """Trim Dash's callback map (`/_dash-dependencies`) to the pages this account can open.
+
+        Without this, every signed-in account receives the component ids and callbacks of every page, administrator
+        pages included: no data, but a map of the app. Dropping callbacks of pages the account can't open changes
+        nothing it can use, since those pages render "No access" for it (and their callbacks refuse it anyway).
+        """
+        if request.path != "/_dash-dependencies" or resp.status_code != 200 or resp.direct_passthrough:
+            return resp
+        owned = server.extensions.get(CALLBACK_PERMISSIONS) or {}
+        try:
+            specs = json.loads(resp.get_data())
+        except ValueError:
+            return resp
+        if isinstance(specs, list):
+            allowed = {perm: can(perm) for perm in set(owned.values())}
+            kept = [s for s in specs if not isinstance(s, dict) or allowed.get(owned.get(s.get("output")), True)]
+            resp.set_data(json.dumps(kept))
+        return resp
 
     @server.route("/login", methods=["GET", "POST"])
     def login():
@@ -294,7 +342,12 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
             store.end_session(g.session_ref, "signed out")
             audit("sign out", category="auth")
         session.clear()
-        return redirect("/login?signed_out=1")
+        resp = redirect("/login?signed_out=1")
+        # Tell the browser to drop this site's cached pages and stored page state (the AI chat in session storage, ...),
+        # so the next person at this computer can't read them. Browsers honour it over HTTPS and on localhost; elsewhere
+        # the sign-in page's assets/signin.js clears session storage instead.
+        resp.headers["Clear-Site-Data"] = CLEAR_SITE_DATA
+        return resp
 
 
 def _session_user(store: UserStore, cfg: Settings, background: bool = False) -> Optional[User]:
@@ -316,7 +369,9 @@ def _session_user(store: UserStore, cfg: Settings, background: bool = False) -> 
 def _start_session(store: UserStore, cfg: Settings, user: User) -> Session:
     token, live = store.start_session(user, cfg.session_hours, request.remote_addr or "", (request.user_agent.string or "")[:200])
     session.clear()  # a fresh cookie, so a session id planted before sign-in is worthless
-    session.permanent = True
+    # SESSION_REMEMBER=false (default): no expiry on the cookie, so it ends when the browser closes. The server-side
+    # session still ends after SESSION_HOURS (or SESSION_IDLE_MINUTES idle) either way.
+    session.permanent = cfg.session_remember
     session["uid"] = user.id
     session["key"] = user.session_key
     session["sid"] = token
@@ -470,7 +525,7 @@ def _render(kind: str, cfg: Settings, **context) -> str:
     logo, logo_alt = brand_logo_src()
     return render_template_string(PAGE, kind=kind, app_name=cfg.app_name, csrf=_csrf_token(), min_password=MIN_PASSWORD, font_css=FONT_CSS,
                                   google=cfg.google_login, password=cfg.password_login, google_drive=cfg.google_configured,
-                                  logo=logo, logo_alt=logo_alt, **context)
+                                  logo=logo, logo_alt=logo_alt, signin_notice=cfg.signin_notice or SIGNIN_NOTICE, **context)
 
 
 PAGE = """<!doctype html>
@@ -483,8 +538,9 @@ PAGE = """<!doctype html>
   <link rel="stylesheet" href="{{ font_css }}">
   <link rel="stylesheet" href="/assets/styles.css">
   <link rel="stylesheet" href="/assets/auth.css">
+  <script src="/assets/signin.js" defer></script>
 </head>
-<body class="auth-body">
+<body class="auth-body"{% if kind == 'login' %} data-clear-storage{% endif %}>
   <main class="auth-wrap">
     <div class="auth-brand">
       <img class="auth-mark" src="{{ logo }}" alt="{{ logo_alt }}">
@@ -517,6 +573,7 @@ PAGE = """<!doctype html>
       </form>
       <p class="auth-foot">Forgot your password? Ask an administrator to reset it for you. You can then choose a new one under My account.</p>
       {% endif %}
+      <p class="auth-notice" role="note">{{ signin_notice }} <a href="/privacy">Read the privacy notice</a>.</p>
     {% else %}
       <h1 class="auth-title">Create the root account</h1>
       {% if local %}
@@ -550,6 +607,7 @@ PAGE = """<!doctype html>
       {% endif %}
     {% endif %}
     </section>
+    <a class="auth-privacy-link" href="/privacy">Privacy notice</a>
   </main>
 </body>
 </html>

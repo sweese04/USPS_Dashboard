@@ -222,7 +222,7 @@ def register_callbacks(app: Dash, repo) -> None:
         if intact:
             return callout(f"All {checked:,} entries check out: none has been changed, added or removed since it was written.", tone="good")
         return callout(f"Entry {bad} doesn't match its seal, which means the log file was changed at or before that entry (the "
-                       f"{checked:,} entries before it are intact). Compare it with the copy of the log in logs/app.out.log and "
+                       f"{checked:,} entries before it are intact). Compare it with the text copy of the log (logs/audit.log, or AUDIT_TEXT_LOG) and "
                        "report it to whoever looks after the dashboard's security.", tone="warn")
 
     @app.callback(

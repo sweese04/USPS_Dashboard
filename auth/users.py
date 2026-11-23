@@ -84,6 +84,7 @@ PERMISSION_LABELS = {
     "audit": "an Administrator or Root account",
 }
 MIN_PASSWORD = 10
+SESSION_KEEP_DAYS = 30  # ended sessions (address, browser) are deleted after this many days
 # Passwords attackers try first (MITRE ATT&CK T1110, Brute Force); compared ignoring case and digits/symbols at the ends.
 COMMON_PASSWORDS = frozenset("""
 password passw0rd letmein welcome qwerty qwertyuiop asdfghjkl iloveyou admin administrator root changeme default
@@ -444,12 +445,19 @@ class UserStore:
         """End every open session of one account; returns how many."""
         return self._write("UPDATE sessions SET ended_at = ?, end_reason = ? WHERE user_id = ? AND ended_at IS NULL", _now(), reason, user_id)
 
-    def sessions(self) -> list[Session]:
-        """Every session that's still open, newest first (expired ones are tidied away)."""
+    def prune_sessions(self, keep_days: int = SESSION_KEEP_DAYS) -> int:
+        """Mark expired sessions ended, and delete sessions (their address and browser) ended over `keep_days` ago.
+
+        Run at start-up and whenever the open sessions are listed, so the privacy notice's "30 days after the session ends" holds.
+        """
         now = _now()
         self._write("UPDATE sessions SET ended_at = ?, end_reason = 'expired' WHERE ended_at IS NULL AND expires_at <= ?", now, now)
-        self._write("DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
-                    (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds"))
+        return self._write("DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
+                           (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(timespec="seconds"))
+
+    def sessions(self) -> list[Session]:
+        """Every session that's still open, newest first (expired ones are tidied away)."""
+        self.prune_sessions()
         with closing(self._connect()) as con:
             rows = con.execute(
                 "SELECT s.*, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.ended_at IS NULL ORDER BY s.last_seen DESC"
@@ -605,6 +613,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             store.update(user.id, active=args.command == "enable")
         elif args.command == "delete":
             store.delete(user.id)
+            _purge_account_data(settings, store, user.id)
         elif args.command == "unlock":
             store.unlock(user.id)
         activity.record(f"command line: {args.command}", category="admin", username=f"cli:{getpass.getuser()}", target=user.username,
@@ -618,11 +627,29 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
 
 
+def _purge_account_data(settings, store: UserStore, user_id: int) -> None:
+    """After `delete`: remove what was only that account's (My files, AI attachments, Drive connection), as the Users page does."""
+    from auth.google import DriveTokens
+    from dashboard.auth import app_secret
+    from dashboard.factory import data_paths
+    from models.library import LibraryStore
+    from models.retention import purge_account
+
+    if settings.use_mock_db:  # mock data lives in a throwaway folder per boot; nothing to clean here
+        return
+    paths = data_paths(settings)
+    drive = DriveTokens(store.path, app_secret(settings)) if settings.google_configured else None
+    removed = purge_account(user_id, library=LibraryStore(paths.workspace, paths.uploads / "library"), uploads_dir=paths.uploads,
+                            drive_tokens=drive)
+    print(f"Removed the account's own data: {removed}")
+
+
 def _cli_audit(settings):
     """The app's activity log, so account changes made here show up there too."""
-    from auth.audit import AuditLog
+    from auth.audit import AuditLog, attach_text_log
     from dashboard.auth import app_secret
 
+    attach_text_log(settings.audit_text_log, settings.audit_retention_days)  # the same text copy the app appends to
     return AuditLog(settings.audit_db_path, app_secret(settings))
 
 

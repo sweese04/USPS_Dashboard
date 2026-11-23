@@ -19,6 +19,7 @@ change requests (models/requests.py). Every change is written to the activity lo
 from __future__ import annotations  # needed: the store's `list` method would shadow `list[...]` in later annotations
 
 import json
+import shutil
 import sqlite3
 import uuid
 from contextlib import closing
@@ -280,6 +281,20 @@ class LibraryStore:
             self._blob_path(user.id, blob).unlink(missing_ok=True)
         self._log("delete file", user, item, {"items": len(ids)})
         return len(ids)
+
+    def delete_owner(self, owner_id: int) -> int:
+        """Delete every item of a **deleted** account, and its folder of file bytes. Returns how many items were removed.
+
+        The one method that doesn't take the acting `User`: it's for the account-deletion clean-up
+        (models/retention.py:purge_account), after the account itself is gone, when there's no owner left to act.
+        """
+        owner_id = int(owner_id)
+        with closing(self._connect()) as con, con:
+            removed = con.execute("DELETE FROM library_items WHERE owner_id = ?", (owner_id,)).rowcount
+        folder = self.files_dir / str(owner_id)
+        if folder.is_dir() and folder.resolve().parent == self.files_dir.resolve():
+            shutil.rmtree(folder, ignore_errors=True)
+        return removed
 
     # --- helpers -----------------------------------------------------------------
 

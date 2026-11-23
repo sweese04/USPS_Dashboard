@@ -9,7 +9,9 @@ with the app's secret key. Changing, inserting or deleting a row in the file
 breaks the chain from that point, and `verify()` reports where (MITRE ATT&CK
 T1070, Indicator Removal). Someone who also holds the secret key could rebuild
 the chain, so ship the log to a separate store too: every entry is also written
-to the `cx.audit` Python logger, i.e. logs/app.out.log.
+to the `cx.audit` Python logger, and `attach_text_log` gives that logger its own
+file (AUDIT_TEXT_LOG, default logs/audit.log): appended to, never overwritten when
+the app restarts, rotated at midnight and kept for AUDIT_RETENTION_DAYS days.
 
 Who, from where, and which session are filled in from the Flask request when
 there is one; background work (the AI assistant's tool calls) passes them in.
@@ -26,12 +28,15 @@ import re
 import sqlite3
 import threading
 from contextlib import closing
+from logging.handlers import TimedRotatingFileHandler
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 logger = logging.getLogger("cx.audit")
+_text_logs: dict[str, logging.Handler] = {}  # resolved path -> its handler, so building the app twice doesn't double every line
+_text_logs_lock = threading.Lock()
 
 CATEGORIES = {
     "auth": "Sign-in",
@@ -122,6 +127,30 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 def _one_line(value: Any) -> str:
     """`value` as text with control characters (newlines, tabs, ANSI escapes) shown as \\xNN, for the text log."""
     return _CONTROL_CHARS.sub(lambda m: f"\\x{ord(m.group()):02x}", str(value))
+
+
+def attach_text_log(path: str | Path, retention_days: int = 365) -> Optional[logging.Handler]:
+    """Append every activity-log entry to the text file `path` too: the out-of-band copy of the HMAC-chained table.
+
+    Appended (a restart never truncates it), rotated at midnight into `path.YYYY-MM-DD`, with `retention_days` old files
+    kept (0 keeps them all), matching AUDIT_RETENTION_DAYS. Attaching the same path again returns the existing handler.
+    Several processes can append to one file; only rotation may fail on Windows while another process holds it open,
+    in which case logging carries on in the current file. Returns None (no copy) when `path` is empty.
+    """
+    if not path:
+        return None
+    target = Path(path).resolve()
+    with _text_logs_lock:
+        if str(target) in _text_logs:
+            return _text_logs[str(target)]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        handler = TimedRotatingFileHandler(target, when="midnight", backupCount=max(int(retention_days), 0), encoding="utf-8", delay=True)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        handler.setLevel(logging.INFO)
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)  # entries are INFO; don't let a quieter root logger (tests, scripts) drop them
+        _text_logs[str(target)] = handler
+        return handler
 
 
 class AuditLog:

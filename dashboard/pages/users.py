@@ -15,8 +15,11 @@ from typing import Optional
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserError, assignable_roles
+from dashboard import google_auth
 from dashboard.auth import audit, current_user, user_store
 from dashboard.components import callout, data_table, page_header, panel
+from dashboard.state import library, uploads_dir
+from models import retention
 
 PATH = "/users"
 NAME = "Users"
@@ -226,7 +229,10 @@ def register_callbacks(app: Dash, repo) -> None:
                                      f"{'enabled' if user.active else 'disabled'}. The change applies on their next click.", tone="good")
                 elif action == "users-delete":
                     store.delete(target.id)
-                    audit("delete account", category="admin", target=target.username, detail={"role": target.role})
+                    # What was only theirs goes too: My files, AI attachments, the Google Drive connection (privacy notice).
+                    purged = retention.purge_account(target.id, library=library(), uploads_dir=uploads_dir(),
+                                                     drive_tokens=google_auth.drive_tokens())
+                    audit("delete account", category="admin", target=target.username, detail={"role": target.role, "deleted": purged})
                     edit_msg = callout(f"The account {target.username} has been deleted.", tone="good")
                 elif action == "users-unlock":
                     if not target.locked:

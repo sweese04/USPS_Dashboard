@@ -746,7 +746,7 @@ Every store method takes the acting user and refuses other people's ids, so a gu
 - **What's stored for controls:** which one, never what was typed, so passwords can't reach the log.
 - **AI prompts:** the first 2,000 characters are stored.
 - **Tamper evidence:** each entry has an HMAC over its contents and the previous entry's HMAC. *Measured:* `verify()` passed over the rehearsal's log.
-- **Limit:** someone with both the database and the secret key could rebuild the chain, so each entry is also written to `logs/app.out.log`.
+- **Limit:** someone with both the database and the secret key could rebuild the chain, so each entry is also appended to `logs/audit.log` (rotated daily, kept as long as the log, never overwritten by a restart).
 - **Retention:** 365 days by default. Reading and exporting the log are logged too.
 
 ## 4.13 Security summary

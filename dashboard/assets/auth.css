@@ -118,3 +118,23 @@
 }
 .auth-or { display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; color: #8a8f98; font-size: 13px; }
 .auth-or::before, .auth-or::after { content: ""; flex: 1; border-top: 1px solid #e1dcd2; }
+
+/* The monitoring notice on the sign-in card, and the privacy notice link under it */
+.auth-notice { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid rgba(226, 196, 126, 0.3); font-size: 12.5px; line-height: 1.5; color: #c4a970; }
+.auth-notice a, .auth-privacy-link { color: var(--brass-light); text-decoration: underline; text-underline-offset: 2px; }
+.auth-privacy-link { font-size: 13px; color: var(--bronze-ink); }
+
+/* The privacy notice page (/privacy): a wider, readable marble sheet */
+.privacy-wrap { max-width: 760px; }
+.privacy-card { width: 100%; padding: 30px 34px; border-radius: 6px; background: #fbfaf7; color: #2a2620; line-height: 1.6;
+  box-shadow: inset 0 0 0 1px #d9d2c4, 0 24px 40px -24px rgba(30, 22, 12, 0.45); }
+.privacy-card h1 { margin: 0 0 4px; font-family: var(--font-display); font-size: 26px; letter-spacing: 0.05em; color: var(--navy); }
+.privacy-card h2 { margin: 26px 0 8px; font-size: 17px; color: var(--navy); }
+.privacy-card p, .privacy-card li { font-size: 14.5px; }
+.privacy-card ul { padding-left: 20px; }
+.privacy-card table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 8px 0; }
+.privacy-card th, .privacy-card td { text-align: left; vertical-align: top; padding: 7px 8px; border-bottom: 1px solid #e3ddd1; }
+.privacy-card th { font-weight: 600; color: #4a4236; }
+.privacy-meta { color: #6b6255; font-size: 13px; margin: 0 0 14px; }
+.privacy-back { display: inline-block; margin-top: 22px; color: var(--navy); font-weight: 600; }
+@media (max-width: 560px) { .privacy-card { padding: 22px 18px; } .privacy-card table { font-size: 12.5px; } }

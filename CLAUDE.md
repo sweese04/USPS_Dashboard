@@ -3,8 +3,16 @@
 A Dash (Flask) dashboard over the USPS Household Diary Study (HDS) reports: tables
 extracted from the PDFs into DuckDB, explored through Topics, analyst pages, an AI
 assistant, PDF reports, and a review workflow for changing the data. README.md is
-the operator's guide; docs/SECURITY.md is the security design. This file is the
-map for changing the code.
+the operator's guide. This file is the map for changing the code; the long versions are:
+
+- `docs/SECURITY_MODEL.md`: every security step the app takes, open gaps, and a change log (living document)
+- `docs/AI_ASSISTANT.md`: the AI features, tools, safeguards, how to extend them, and the improvement roadmap
+- `docs/DEVELOPMENT.md`: architecture, plug-and-play extension points, impact map, recipes, checklists
+- `docs/SECURITY.md`: the dated 2026-10-28 audit (CWE/ATT&CK mapping); a snapshot, not updated
+
+**Keep them current:** a change to how security is handled updates `docs/SECURITY_MODEL.md` (the relevant section
+and a change-log line) in the same commit; a change to an AI feature, tool, provider or limit updates
+`docs/AI_ASSISTANT.md`; a new extension point or gotcha updates `docs/DEVELOPMENT.md`.
 
 ## Run and test
 
@@ -12,7 +20,7 @@ The venv is a **Windows** venv (`.venv/Scripts/python.exe`). From WSL, call it d
 WSL's own `python3` doesn't have the dependencies.
 
 ```bash
-.venv/Scripts/python.exe -m unittest discover -s tests      # ~40 s, 170+ tests, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # ~60 s, 250+ tests, must stay green
 USE_MOCK_DB=true .venv/Scripts/python.exe app.py           # synthetic data, http://localhost:8050
 .venv/Scripts/python.exe scripts/serve_check.py            # mock data + throwaway accounts (password check-pass-1) on :8061
 .venv/Scripts/python.exe scripts/docstring_check.py        # public code without a docstring
@@ -32,6 +40,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `dashboard/security.py` | Headers, CSP (inline scripts by hash), cross-site refusal, size limit |
 | `dashboard/auth.py` | Sign-in routes, session check per request, `can()`, `PermissionGatedApp`, `audit()` |
 | `dashboard/layout.py` | Shell: sidebar (navigation only), top bar with Refresh data, version banner |
+| `dashboard/privacy.py` | The public privacy notice at `/privacy`, built from the running settings |
 | `dashboard/pages/*.py` | One module per page; registered in `dashboard/pages/__init__.py:PAGES` |
 | `dashboard/state.py` | Store ids shared by pages, and accessors for server-side objects |
 | `dashboard/{indicator_view,charts,theme,components,report_pdf}.py` | Shared views, Plotly theme, PDF builder |
@@ -45,6 +54,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/forecast.py` | Pure-numpy forecasting formulas and back-testing |
 | `models/tabular.py`, `matching.py` | Reading uploads/pastes into a grid; matching to published tables |
 | `models/library.py` | **My files**: each user's private Drive-style storage (folders, reports, charts, graph drafts, sheets) |
+| `models/retention.py` | What goes when an account is deleted (`purge_account`), and pruning old uploads (`prune_uploads`) |
 | `dashboard/library_view.py` | The "Save to My files" button for charts; `dashboard/pages/files.py` is the page |
 | `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic), agent loop, write-ups, sheet scan |
 | `utils/db.py` | `DuckDBManager` (per-thread cursors, `switch()`), `QueryCache` |
@@ -91,6 +101,14 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   `AUTH_MODE=google` turns password sign-in off: keep `Settings.password_login` the single switch for that.
 - **My files are owner-only.** Every `LibraryStore` method takes the acting `User` and refuses other people's
   ids; never read `library_items` without `owner_id`. File bytes are stored under random names, never the user's.
+  (One exception: `delete_owner`, for clean-up after an account is deleted.)
+- **Privacy:** the privacy notice (`dashboard/privacy.py`) states what is collected, how long it's kept and where it goes.
+  Anything that changes one of those (a new logged field, a new store of personal data, a retention period, a new
+  external service) updates the notice's template and `docs/SECURITY_MODEL.md` section 12 in the same change. Nothing may
+  load from another site (fonts are self-hosted; the CSP names only `'self'`). Personal data a page keeps in the browser
+  goes in session storage (cleared at sign-out), never local storage.
+- **Register page callbacks through the `app` the page is given** (`PermissionGatedApp`): that's what gates them and
+  what hides them from the callback map (`/_dash-dependencies`) for accounts that can't open the page.
 - **AI assistant**: only the user's message is an instruction; tool results are data. A new tool that *changes* anything must call
   `self._require(<action>, ...)` (`dashboard/assistant.py`, actions in `ai/guard.py:ACTIONS`) before acting, return text that the
   agent fences (never build prompts by hand), and never approve, reject, publish or roll back. A "lock" pattern in `guard._PATTERNS`
@@ -133,3 +151,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 - `etl.load_hds` refuses to run once `data/versions/CURRENT` exists (`--force` overrides).
 - Background work (AI scans, assistant runs) uses `utils/jobs.py`'s in-process pool (2 workers);
   results are only readable by their `owner`.
+- Dash loads **every** `.js` in `dashboard/assets/` on every Dash page. A script meant for one page (like
+  `signin.js`, which clears session storage) must check a marker on that page before acting.
+- The activity log's text copy is `logs/audit.log` (appended, rotated daily). `logs/app.*.log` are console output and are
+  overwritten on each `start.bat`. Tests point `AUDIT_TEXT_LOG` at a temp folder (`tests/support.py:MOCK`).
+- Start-up deletes upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS` (default 365; My files are never touched).

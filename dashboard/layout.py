@@ -122,6 +122,8 @@ def _account_menu() -> html.Details:
                 [
                     dcc.Link("My files", href="/files", className="account-item"),
                     dcc.Link("My account", href="/account", className="account-item"),
+                    # Full page loads (Flask routes, not Dash pages).
+                    html.A("Privacy notice", href="/privacy", className="account-item"),
                     # A full page load, not a Dash link: /logout is a Flask route.
                     html.A("Sign out", href="/logout", className="account-item account-signout"),
                 ],

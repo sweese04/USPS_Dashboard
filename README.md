@@ -60,7 +60,7 @@ python app.py
 .\restart.bat        :: stop then start (pass mock for synthetic data)
 ```
 
-The server keeps running after the terminal is closed. Output goes to `logs\app.out.log` and `logs\app.err.log`; the running process ID is kept in `app.pid`. Set `PORT` before `start.bat` to use another port. Type the `.\` prefix: a bare `start` runs the shell's built-in `start` command instead.
+The server keeps running after the terminal is closed. Output goes to `logs\app.out.log` and `logs\app.err.log` (overwritten on each start; the activity log's own copy is the appended `logs\audit.log`); the running process ID is kept in `app.pid`. Set `PORT` before `start.bat` to use another port. Type the `.\` prefix: a bare `start` runs the shell's built-in `start` command instead.
 
 ## Loading the report data
 
@@ -102,13 +102,17 @@ python -m auth.users list                          # also: role <user> <role>, e
 python scripts/seed_accounts.py                    # one account per role, sign-ins written to accounts.txt (gitignored)
 ```
 
-Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Passwords need at least 10 characters and can't be a common password or contain the username. Five wrong passwords for one username from one address lock it for five minutes (also 20 for a name from anywhere, or 30 from one address, in 15 minutes). Sessions are kept on the server: signing out ends one for good, an hour without a click ends it (`SESSION_IDLE_MINUTES`), and resetting a password, changing a role or disabling an account signs that account out everywhere. The last active root account can't be demoted, disabled or deleted.
+Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Passwords need at least 10 characters and can't be a common password or contain the username. Five wrong passwords for one username from one address lock it for five minutes (also 20 for a name from anywhere, or 30 from one address, in 15 minutes). Sessions are kept on the server: signing out ends one for good (and tells the browser to clear what the dashboard stored in it, such as the AI chat), an hour without a click ends it (`SESSION_IDLE_MINUTES`), closing the browser ends it unless `SESSION_REMEMBER=true`, and resetting a password, changing a role or disabling an account signs that account out everywhere. The last active root account can't be demoted, disabled or deleted.
 
 ### Activity log and security
 
-**Activity log** (`/audit`, Administrator and Root) lists every sign-in (and failed attempt, with the reason), page visit, control used (which one, never what was typed), data change, account change, AI prompt and tool call, report download and refused action, with the address, browser and session. Filter by person, kind, outcome and period, search, and export CSV. **Check the log hasn't been edited** verifies the entries' HMAC chain. **Signed in now** lists open sessions and ends any of them (administrators: viewer, analyst and reviewer sessions; root: any). The log is `data/audit.db` (kept `AUDIT_RETENTION_DAYS`, default 365), with a copy of each entry in `logs/app.out.log`.
+**Activity log** (`/audit`, Administrator and Root) lists every sign-in (and failed attempt, with the reason), page visit, control used (which one, never what was typed), data change, account change, AI prompt and tool call, report download and refused action, with the address, browser and session. Filter by person, kind, outcome and period, search, and export CSV. **Check the log hasn't been edited** verifies the entries' HMAC chain. **Signed in now** lists open sessions and ends any of them (administrators: viewer, analyst and reviewer sessions; root: any). The log is `data/audit.db` (kept `AUDIT_RETENTION_DAYS`, default 365), with a copy of each entry appended to `logs/audit.log` (`AUDIT_TEXT_LOG`; rotated daily, kept as long, never overwritten by a restart).
 
 The server also sends security headers (a hash-based Content-Security-Policy, no framing), refuses cross-site POSTs and requests over `MAX_REQUEST_MB`, and won't run the debugger on a network address. `docs/SECURITY.md` has the full audit, the mapping to MITRE's CWE Top 25 and ATT&CK, and what to set when deploying (HTTPS, `BEHIND_PROXY`, `HOST`). `python scripts/csp_check.py` (with `serve_check.py` running) opens every page in headless Chrome and reports any policy violation.
+
+### Privacy
+
+**Privacy notice** (`/privacy`, public, linked from the sign-in page and the account menu) tells people what the dashboard records about them, why, for how long and who sees it. It's built from the running settings (retention periods, cookie lifetime, whether Google or an external AI service is used), so it stays accurate; set `PRIVACY_CONTACT` to name who to contact. The sign-in page shows a short monitoring notice (`SIGNIN_NOTICE` replaces it, for example with an official system-use banner). There's one cookie (the sign-in), no analytics or tracking, and pages load nothing from other sites (the fonts are self-hosted in `dashboard/assets/fonts/`, made by `python scripts/fetch_fonts.py`). Deleting an account also deletes its My files, AI attachments and Google Drive connection; upload copies and AI attachments are pruned after `UPLOADS_RETENTION_DAYS`.
 
 ## AI assistant
 
@@ -170,16 +174,20 @@ All versions are kept; set `DATA_VERSIONS_KEEP` to keep only the newest N. Each 
 | `SECRET_KEY` | generated, in `data/.secret_key` | Signs the session cookie; set the same value on every worker |
 | `SESSION_HOURS` | `12` | How long a sign-in lasts |
 | `SESSION_IDLE_MINUTES` | `60` | Minutes without a click before a sign-in ends; `0` turns it off |
+| `SESSION_REMEMBER` | `false` | `false`: the sign-in cookie ends when the browser closes; `true`: kept for `SESSION_HOURS` |
 | `AUDIT_DB_PATH` | `data/audit.db` | Activity log |
 | `AUDIT_RETENTION_DAYS` | `365` | Days of activity kept; `0` keeps everything |
+| `AUDIT_TEXT_LOG` | `logs/audit.log` | Text copy of the activity log (appended, rotated daily, kept `AUDIT_RETENTION_DAYS`); empty turns it off |
 | `MAX_REQUEST_MB` | `32` | Largest request accepted (uploads arrive base64-encoded) |
 | `BEHIND_PROXY` | `false` | `true` behind your own HTTPS proxy: client addresses from X-Forwarded-For, `/setup` refused |
 | `SESSION_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS |
 | `VERSIONS_DIR` | `data/versions` | Published data versions |
 | `DATA_VERSIONS_KEEP` | `0` (all) | How many versions stay on disk |
 | `WORKSPACE_DB_PATH` / `UPLOADS_DIR` | `data/workspace.db` / `data/uploads` | Requests; copies of uploaded files |
+| `UPLOADS_RETENTION_DAYS` | `365` | Days to keep upload copies and AI assistant attachments (not My files); `0` keeps all |
+| `PRIVACY_CONTACT` / `SIGNIN_NOTICE` | empty | Who to contact about personal data (shown on `/privacy`); replacement text for the sign-in page's monitoring notice |
 
-Health check: `GET /healthz` (no sign-in needed) returns database, table, and cache status.
+Health check: `GET /healthz` (no sign-in needed) returns `{"ok": ...}`; administrators also see database, table, and cache status.
 
 ## PDF reports and AI write-ups
 

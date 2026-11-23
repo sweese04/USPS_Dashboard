@@ -76,6 +76,9 @@ class Settings:
     secure_cookies: bool = field(default_factory=lambda: _env_bool("SESSION_COOKIE_SECURE"))
     # Minutes without a click before a sign-in ends (background polling doesn't count); 0 turns it off.
     session_idle_minutes: int = field(default_factory=lambda: _env_int("SESSION_IDLE_MINUTES", 60))
+    # false (default): the sign-in cookie ends when the browser closes, so a shared computer doesn't stay signed in.
+    # true: the cookie is kept for SESSION_HOURS across browser restarts. The server ends the session after SESSION_HOURS either way.
+    session_remember: bool = field(default_factory=lambda: _env_bool("SESSION_REMEMBER"))
 
     # Google sign-in and Drive (auth/google.py, dashboard/google_auth.py; set-up steps in docs/GOOGLE_SETUP.md).
     # Nothing Google is switched on until both the client id and secret are set.
@@ -98,6 +101,18 @@ class Settings:
     audit_db_path: str = field(default_factory=lambda: os.getenv("AUDIT_DB_PATH", str(AUDIT_DB_PATH)))
     # Days of activity to keep; 0 keeps everything.
     audit_retention_days: int = field(default_factory=lambda: _env_int("AUDIT_RETENTION_DAYS", 365))
+    # The activity log's out-of-band text copy: appended to (never overwritten on restart), rotated daily, kept for
+    # AUDIT_RETENTION_DAYS days. Empty turns the copy off.
+    audit_text_log: str = field(default_factory=lambda: os.getenv("AUDIT_TEXT_LOG", str(ROOT_DIR / "logs" / "audit.log")))
+
+    # Privacy (dashboard/privacy.py): who people should contact about their data, shown on the privacy notice at /privacy;
+    # empty says "an administrator of this dashboard".
+    privacy_contact: str = field(default_factory=lambda: os.getenv("PRIVACY_CONTACT", "").strip())
+    # Replaces the short monitoring notice on the sign-in page, e.g. with your organization's official system-use banner.
+    signin_notice: str = field(default_factory=lambda: os.getenv("SIGNIN_NOTICE", "").strip())
+    # Days to keep copies of uploaded spreadsheets and AI assistant attachments (pruned at start-up); 0 keeps them all.
+    # My files are never pruned: people manage those themselves.
+    uploads_retention_days: int = field(default_factory=lambda: _env_int("UPLOADS_RETENTION_DAYS", 365))
 
     # Hardening (dashboard/security.py)
     # Largest request the server accepts, in MB (uploads arrive base64-encoded, a third bigger than the file).
@@ -120,6 +135,12 @@ class Settings:
     def password_login(self) -> bool:
         """Whether username + password sign-in is allowed (off only in AUTH_MODE=google with Google configured)."""
         return not (self.google_login and self.auth_mode == "google")
+
+    @property
+    def session_cookie_name(self) -> str:
+        """The sign-in cookie's name: `__Host-` prefixed over HTTPS, which tells the browser to accept it only when it's
+        Secure, for this exact host (no Domain) and the whole site (Path=/), so a sibling subdomain can't plant or read it."""
+        return "__Host-cx_session" if self.secure_cookies else "cx_session"
 
     @property
     def data_mode(self) -> str:

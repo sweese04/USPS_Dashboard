@@ -1,0 +1,376 @@
+# Developing ChallengeX Analytics
+
+A guide for anyone, human or AI agent, who changes this app: how it's put together, what each kind of change touches,
+which parts are plug-and-play, and the checklists that keep it secure and green. Written from the code on 2026-11-23.
+
+`CLAUDE.md` is the short map and the rules. This is the long version. `README.md` is for operators.
+`docs/SECURITY_MODEL.md` and `docs/AI_ASSISTANT.md` go deeper on security and AI.
+
+**Keep it current:** when you add an extension point, change what a change affects, or find a new gotcha, update this file
+in the same commit.
+
+---
+
+## Contents
+
+1. [Set up, run, test](#1-set-up-run-test)
+2. [Architecture in one picture](#2-architecture-in-one-picture)
+3. [The layers and their rules](#3-the-layers-and-their-rules)
+4. [Plug-and-play: what you can add without touching the core](#4-plug-and-play-what-you-can-add-without-touching-the-core)
+5. [Recipes](#5-recipes)
+6. [Impact map: if you change X, it affects Y](#6-impact-map-if-you-change-x-it-affects-y)
+7. [Data model and versions](#7-data-model-and-versions)
+8. [Conventions](#8-conventions)
+9. [Testing](#9-testing)
+10. [Gotchas](#10-gotchas)
+11. [Checklists](#11-checklists)
+12. [Notes for AI agents](#12-notes-for-ai-agents)
+
+---
+
+## 1. Set up, run, test
+
+The venv is a **Windows** venv. From WSL, call `.venv/Scripts/python.exe` directly: WSL's own `python3` doesn't have the
+dependencies.
+
+```bash
+# Windows, first time
+python -m venv .venv && .venv\Scripts\activate && pip install -r requirements.txt
+
+# Run
+USE_MOCK_DB=true .venv/Scripts/python.exe app.py            # synthetic data, http://localhost:8050
+.venv/Scripts/python.exe app.py                             # live data from data/versions/CURRENT
+.venv/Scripts/python.exe scripts/serve_check.py             # mock data + throwaway accounts (password check-pass-1) on :8061
+.\start.bat [mock] [nollm]  /  .\stop.bat  /  .\restart.bat # background server on Windows (logs/app.*.log)
+
+# Check
+.venv/Scripts/python.exe -m unittest discover -s tests      # 257 tests, ~60 s, must stay green
+.venv/Scripts/python.exe scripts/docstring_check.py         # public code without a docstring
+.venv/Scripts/python.exe scripts/csp_check.py               # with serve_check running: CSP, fonts, third-party requests, storage cleared at sign-out
+.venv/Scripts/python.exe scripts/browser_exposure_check.py  # what a browser receives: the decoded cookie, headers, the callback map
+.venv/Scripts/python.exe scripts/fetch_fonts.py             # re-download the self-hosted fonts (only to change weights)
+.venv/Scripts/python.exe scripts/screenshots.py             # with serve_check running: every page to screenshots/
+.venv/Scripts/python.exe scripts/assistant_trial.py         # the AI assistant against the configured model, on mock data
+```
+
+Expected test noise: "Failed sign-in for ..." lines from the throttle tests.
+
+Settings live in `.env` (copy `.env.example`); every one is a field on `dashboard/config.py:Settings`.
+
+---
+
+## 2. Architecture in one picture
+
+```
+Browser ──HTTP──► Flask (app.server) ─────────────────────────────────────────────────────────────┐
+                   │ before_request, in order:                                                    │
+                   │  1 security.refuse_cross_site (+ MAX_CONTENT_LENGTH)   dashboard/security.py  │
+                   │  2 auth.require_login → g.user from server-side session  dashboard/auth.py   │
+                   │  3 DataService.sync → switch DuckDB if CURRENT moved     models/publishing.py │
+                   ▼                                                                              │
+                 Dash: shell layout (dashboard/layout.py) + pages (dashboard/pages/*.py)          │
+                   │  layout  → guard_layout(page.layout, PERMISSION)                             │
+                   │  callbacks → PermissionGatedApp(app, PERMISSION)                             │
+                   ▼                                                                              │
+     ┌──────────── models/ (domain) ──────────────┐     ai/ (providers, agent, guard, writer)     │
+     │ repository.py  ← ALL SQL on HDS data       │     dashboard/assistant.py (AI tools)         │
+     │ indicators.py  Topics graph definitions    │                                               │
+     │ forecast.py    pure-numpy formulas         │     auth/ users.py (roles, sessions, SQLite)  │
+     │ changes.py / requests.py / publishing.py   │           audit.py (HMAC-chained log)         │
+     │ library.py     My files (owner-only)       │           google.py (OIDC, Drive)             │
+     │ tabular.py / matching.py  uploads          │                                               │
+     └────────────────────┬───────────────────────┘                                               │
+                          ▼                                                                       │
+     utils/ db.py (DuckDB, read-only, per-thread cursors, QueryCache)   versions.py (publish/rollback)
+            jobs.py (2-worker background pool)   chrome_pdf.py (headless Chrome)                  │
+                          ▼                                                                       │
+     data/ versions/vNNNN.duckdb + CURRENT · users.db · audit.db · workspace.db · uploads/        │
+                   ◄─────────────── after_request: security.headers (CSP by hash) ─────────────────┘
+```
+
+Start-up order (`dashboard/factory.py:create_app`) is deliberate: data → stores → security → sign-in → Google → pages →
+cache warm-up. Read its docstring before reordering anything.
+
+---
+
+## 3. The layers and their rules
+
+| Layer | Folder | May import | Must not | Notes |
+|---|---|---|---|---|
+| Entry | `app.py` | factory, config | — | waitress in production; debugger only on loopback |
+| Web shell & pages | `dashboard/`, `dashboard/pages/` | models, ai, auth, utils | Touch DuckDB; hold server state in module globals | One module per page; `dashboard/state.py` fetches server-side objects |
+| Shared views | `dashboard/{indicator_view,charts,theme,components,report_pdf,change_view,library_view,command_hub,forecast_explain}.py` | models | — | Reused by pages, PDFs and the assistant so they always match |
+| Domain | `models/` | utils, auth (for `User`), etl.normalize | Import Dash or Flask | Pure Python; testable without a server |
+| AI | `ai/` | models (writer, sheet scan) | Import Dash; build prompts from untrusted text without fencing | The assistant's tools live in `dashboard/assistant.py` because they need dashboard views |
+| Accounts & log | `auth/` | stdlib, werkzeug, cryptography | Import dashboard code (except the CLI helpers) | SQLite, one connection per call |
+| Infrastructure | `utils/` | duckdb, polars | Import models (except `versions.py` → `models.schema.migrate`) | |
+| Retired | `etl/` | — | Run once version history exists | `etl/normalize.py` is still used for parsing values and title keys |
+| Dev tools | `scripts/` | anything | Ship in the app | Screenshots, seeding, inventories, checks |
+
+**Server-side state** lives on objects in `app.server.extensions` (`cx_data`, `cx_repo`, `cx_users`, `cx_audit`,
+`cx_library`, `cx_uploads`, `cx_settings`, `cx_google`, `cx_drive`), never in module globals. Documented exceptions: the
+sign-in throttles, `_page_opened` (audit noise filter), the job pool (`utils/jobs.py`), assistant runs (`ai/agent.py:_runs`),
+the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
+
+---
+
+## 4. Plug-and-play: what you can add without touching the core
+
+"Plug-and-play" means: add an entry or a file in one place, and the rest of the app picks it up.
+
+| What | Effort | How | Picked up by |
+|---|---|---|---|
+| **A Topics graph (no code)** | None | Graph builder (`/builder`) → submit → a reviewer approves | Topics, topic pages, Reports, the assistant, PDFs |
+| **A new year or table of data (no code)** | None | Add data (`/add-data`) or the assistant → request → approval | Every page, after Refresh |
+| **A built-in Topics graph (code)** | Low | Add an `Indicator` to `INDICATORS` in `models/indicators.py` (and `ABOUT` text) | `catalog()` inserts code-only graphs after their topic's last graph until a reviewer edits or removes them |
+| **A page** | Low | New `dashboard/pages/<name>.py` + one entry in `PAGES` | Sidebar (filtered by permission), routing, permission gate on layout and every callback, activity log |
+| **A forecast formula** | Low | A `Formula(key, label, description, fit)` in `models/forecast.py:FORMULAS`, and its place in `_PREFERENCE` | "Auto" back-testing, Future Insights, Topics forecasts, the assistant's `forecast` tool, the forecast-working panel and PDF appendix |
+| **A chart type** | Low–Medium | An entry in `dashboard/theme.py:CHART_TYPES` and a branch in `restyle` | Every chart-type picker, PDFs |
+| **An AI provider** | Low | Subclass `Provider` in `ai/providers.py`, add to `PROVIDERS` and `DEFAULTS` | The assistant, write-ups and AI scans (all call `complete_json`) |
+| **An assistant tool** | Low–Medium | Method on `_Tools` + entry in `_tool_list` (`dashboard/assistant.py`); change tools also need `guard.ACTIONS` + `_require` | Screening, logging, the system prompt's tool list (automatic) |
+| **A permission** | Low | Add to `PERMISSIONS` and `PERMISSION_LABELS` (`auth/users.py`), use as a page's `PERMISSION` or `can("...")` | Gates, sidebar, No access page wording |
+| **A setting** | Low | Field on `Settings` + line in `.env.example` | Everywhere `settings` / `cfg` is passed |
+| **An activity-log category** | Low | Add to `auth/audit.py:CATEGORIES` | Activity log filters and labels (unknown categories are stored as `ui`) |
+| **The official logo** | None | Drop `usps-logo.svg` (or `.png`/`.webp`) in `dashboard/assets/brand/` | Sidebar, login, welcome, assistant |
+| **A stylesheet or script** | None | Drop a file in `dashboard/assets/` | Dash loads every asset automatically on **every** page (scripts stay CSP-safe because they're files); a page-specific script must check a marker before acting, as `signin.js` does |
+| **A font** | Low | Add it to `FAMILIES` in `scripts/fetch_fonts.py` and run it | `assets/fonts/fonts.css` (never link a font from another site: the CSP names only `'self'`) |
+| **Privacy notice wording** | None (settings) / Low (template) | `PRIVACY_CONTACT`, `SIGNIN_NOTICE`, retention settings fill it in; the template is `dashboard/privacy.py:PAGE` | `/privacy`, the sign-in page |
+| **The job backend** | Medium | Replace `utils/jobs.py` keeping `submit`, `status` (owner-checked) | AI scans, assistant runs |
+| **A dropdown → command hub** | Medium | `dashboard/command_hub.py` (trigger + stores; `catalog()`), read `Input(hub_id, "data")` | `assets/command_hub.js` overlay, Ctrl/Cmd+K |
+| **"Save to My files" on a chart** | Low | `library_view.save_button(prefix)` + `register_save_chart(...)` | My files (reopens as a live chart) |
+
+**Not plug-and-play** (touch several files and need care): a new change-request operation, a new My files kind, a new
+role, schema changes, anything in the request pipeline (security, auth, sync), the Topics stitching rules.
+
+---
+
+## 5. Recipes
+
+### 5.1 Add a page
+
+1. Create `dashboard/pages/<name>.py`:
+
+   ```python
+   """One-line purpose. Then: what each callback reacts to and updates ("Input -> what changes")."""
+   from dash import Dash, Input, Output, html
+   from dashboard.components import page_header, panel
+   from dashboard.state import STATE_INPUTS
+   from models.repository import AnalyticsRepository, HdsFilters
+
+   PATH = "/my-page"
+   NAME = "My page"
+   ICON = "◇"
+   SECTION = "Analyst workspace"   # Explore | AI | Analyst workspace | Data changes | Administration
+   PERMISSION = "workspace"        # explore | workspace | ai | contribute | review | manage_users | audit ...
+
+   def layout(**_kwargs) -> html.Div:
+       """What the page shows."""
+       return html.Div([page_header(NAME, "Subtitle"), panel("Title", html.Div(id="my-page-body"))], className="stack")
+
+   def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+       """Callbacks: filter state or refresh -> the body."""
+       @app.callback(Output("my-page-body", "children"), *STATE_INPUTS)
+       def body(filter_state, _refresh):
+           """Filters / Refresh data -> the body."""
+           filters = HdsFilters.from_state(filter_state)
+           ...
+   ```
+
+   Optional: `NAV = False` (no sidebar link), `PATH_TEMPLATE = "/x/<id>"`, `PARENT` (sidebar entry to highlight),
+   `warm(repo, filters)` (fill the cache at start-up).
+2. Add it to `PAGES` in `dashboard/pages/__init__.py` (sidebar order).
+3. Data-bound callbacks take `*STATE_INPUTS` (the filter state is always `{}` now; keep taking it).
+4. If one callback needs **more** than the page's permission, check `can("<permission>")` inside it and `audit(...)` the refusal.
+5. Add a role test in `tests/test_auth.py`: the page and its callbacks are refused below its permission.
+6. Run `scripts/csp_check.py` if the page has anything unusual in the browser.
+
+### 5.2 Add a query
+
+Add a method to `AnalyticsRepository` (`models/repository.py`): bind values with `?`, query `v_hds_values` for anything
+year-based, keep "newest edition wins" (`QUALIFY row_number() ... = 1`), return Polars. Results are cached by
+(SQL, params) and the cache clears on every version switch. Pages call the method; they never touch DuckDB.
+
+### 5.3 Add a setting
+
+Field on `Settings` with its env var and default (use `_env_bool` / `_env_int`), a commented line in `.env.example`, and a
+row in README's configuration table if operators need it. Tests build settings with `dataclasses.replace(Settings(), ...)`.
+
+### 5.4 Add a forecast formula
+
+Write `_my_formula(x, y) -> Fitted` next to the others in `models/forecast.py` (it must estimate its numbers from the
+series and explain them for the working panel), register `Formula("key", "Label", "One-line assumption.", _my_formula)`
+in `FORMULAS`, and add the key to `_PREFERENCE` (simpler formulas first, they win ties). Add tests in
+`tests/test_forecast.py`. Everything else (auto selection, back-test table, PDFs, the assistant) picks it up.
+
+### 5.5 Add an AI provider or assistant tool
+
+See `docs/AI_ASSISTANT.md` §10. A tool that changes anything needs an action in `guard.ACTIONS` and `self._require(...)`.
+
+### 5.6 Add a change-request operation (not plug-and-play)
+
+1. Builder function and docstring entry in `models/changes.py`; add to `OP_LABELS`.
+2. `describe`, `kind_of`, `table_id_of` if relevant.
+3. `check` / a `_check_*` function: what the author and reviewer should see; mark blocking problems.
+4. `apply` → an `_apply_*` that writes **only to the connection it's given** (the copy) and tags rows with `change_id`.
+5. Preview in `dashboard/change_view.py` so reviewers can see it.
+6. Tests in `tests/test_changes.py`: apply, conflict, check, publish and rollback.
+
+### 5.7 Add a schema change
+
+Add idempotent DDL to `VERSIONING_SQL` in `models/schema.py` (`CREATE ... IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`).
+It runs on the **copy** at the next publish (`DataVersions.publish` → `migrate`), not on the live read-only file. Until
+then, the repository must cope with the column or table being missing (or publish a change to carry the migration).
+Update `utils/mock_data.py` so mock mode has it too.
+
+---
+
+## 6. Impact map: if you change X, it affects Y
+
+| If you change… | It affects… | Watch out for |
+|---|---|---|
+| `auth/users.py:PERMISSIONS` | Every page gate, callback gate, sidebar, `assignable_roles`, assistant tools, README role table, `tests/test_auth.py` | Never compare role names in code; update `PERMISSION_LABELS` and `docs/SECURITY_MODEL.md` §5 |
+| A page's `PERMISSION` | Who can open it and run **all** its callbacks | Viewer-visible pages with AI or write actions need in-callback checks |
+| `dashboard/security.py` (CSP, headers) | Every page | Run `scripts/csp_check.py`; Plotly needs `'unsafe-eval'` |
+| Adding inline JS or `on*=` handlers | CSP blocks them | Put JS in `dashboard/assets/*.js` |
+| `dashboard/auth.py` (sessions, `require_login`, throttles) | Every request | Tests in `test_auth.py`, `test_security.py`; security doc |
+| `SECRET_KEY` | Cookies (everyone signed out), audit HMAC (verification breaks from the start), Drive tokens (unreadable) | Set it once per install; back it up |
+| `models/repository.py` queries | Pages, Topics, PDFs, assistant answers, cache keys, `warm()` | Keep `?` binding; "newest edition wins"; `_row_key` and its SQL must agree |
+| `models/indicators.py` `Indicator`/`Line` fields | Stored JSON in `hds_indicators` (every published graph) | `from_dict` raises on **unknown** fields and `catalog()` silently skips definitions it can't read: **adding** a field with a default is safe; **renaming or removing** one hides published graphs. Migrate stored definitions via a change request |
+| Seed `INDICATORS` text | Unedited built-in graphs follow the code; edited ones keep their published version | New seed graphs appear automatically until a reviewer edits or removes them |
+| `models/forecast.py` | Every forecast, back-test, the "auto" choice, PDFs, write-up facts, assistant numbers | `tests/test_forecast.py`, `test_forecast_explain.py` |
+| `models/changes.py` apply/check | What publishing writes; what reviewers see | Must write only to the copy; conflicts must raise `ChangeConflict` |
+| `models/schema.py` | Versions (migrated on next publish), mock data, ETL | See §5.7 |
+| `dashboard/theme.py` palette (`SERIES` order) | Every chart's colours | The order is validated for colour-blind separation: don't reorder casually |
+| `dashboard/indicator_view.py` | Topic pages, PDFs, write-up facts, the assistant's report tool | They're meant to match: change once here |
+| `ai/guard.py` lock patterns | Accounts get locked on a match | Check against every distinct text in the real data and every tool message (no match allowed); else use "warn" |
+| `ai/guard.py:ACTIONS` | Which assistant actions the user's words unlock | Tests in `test_guard.py`, `test_assistant.py` |
+| `dashboard/assistant.py:system_prompt` | Model behaviour | Enforce anything important in code too |
+| `auth/audit.py` fields or signing | Every existing entry's HMAC | Changing `FIELDS` or `_sign` breaks verification of old entries |
+| `utils/jobs.py` | AI scans, assistant runs | Keep owner checks |
+| `STATE_INPUTS` / `dashboard/state.py` store ids | Every data-bound callback | |
+| `requirements.txt` | Install, security posture | Pin exact versions; run `pip-audit` |
+| What's logged or stored about people, retention periods, or a new external service | The privacy notice and `docs/SECURITY_MODEL.md` §12 | Update `dashboard/privacy.py` in the same change: the notice must stay true |
+| Registering a page callback on the real `Dash` app instead of the `app` the page is given | It runs without the page's permission check **and** shows in every role's callback map | Always use the `app` passed to `register_callbacks` |
+| `UPLOADS_RETENTION_DAYS`, `models/retention.py` | Which files start-up deletes | Never touch `uploads/library/` (My files) |
+
+---
+
+## 7. Data model and versions
+
+- **HDS tables** (`models/schema.py`): `hds_reports`, `hds_tables`, `hds_values` (one row per cell, long form),
+  `hds_issues`, view `v_hds_values` (adds `data_year`). Version history adds `hds_changes`, `hds_value_history`,
+  `hds_indicators` (Topics graphs as JSON) and `change_id`/`source` columns.
+- **Identity:** a table is `<report_id>:<table_number>` (e.g. `FY2024:1.1`); its **title_key** links printings across
+  editions; a row's display key is `Group › Row`.
+- **Newest edition wins:** when several reports printed the same year, the highest fiscal year's value is used.
+- **Versions** (`utils/versions.py`): `data/analytics.duckdb` is version 0 (never modified); `data/versions/vNNNN.duckdb`
+  are published versions; `CURRENT` names the live one; `log.jsonl` records publishes and rollbacks. Publish = copy live
+  → migrate → apply → checkpoint → atomic rename → move `CURRENT`. A file lock serialises publishers across processes.
+- **Other stores (SQLite, WAL):** `users.db` (accounts, sessions, Drive tokens), `audit.db`, `workspace.db` (requests and
+  My files metadata). Uploaded bytes under `data/uploads/`.
+- **Mock mode** seeds a deterministic dataset into a fresh temp folder on every boot (versions and requests included).
+
+---
+
+## 8. Conventions
+
+- **Docstrings everywhere:** every module and public function. Pages document each callback as "Input -> what changes".
+  `scripts/docstring_check.py` lists what's missing.
+- **User-facing text:** plain, friendly English ("That table is no longer published."), shown with
+  `components.callout(text, tone="info"|"good"|"warn")`. Errors tell the person what to do next.
+- **Pages never touch DuckDB**; they call `AnalyticsRepository` or the models.
+- **Permissions:** ask `user.can("...")` / `can("...")`, never compare role names.
+- **Logging:** `dashboard.auth.audit(action, category=..., target=..., outcome=..., detail=...)` for anything a person does
+  or is refused. Log *which* control or file, never typed values or passwords.
+- **HTML outside Dash:** escape every interpolated value (`html.escape`, Jinja autoescape). Never `dangerously_allow_html`.
+- **Style:** long lines (~140 characters) and compact expressions; match the file you're in. Type hints on public
+  functions. `from __future__ import annotations` at the top of modules.
+- **Line endings:** a few files are CRLF (`etl/*.py`, `models/__init__.py`); keep each file's existing style.
+- **Dev artefacts** (scripts, screenshots) go in the repo (`scripts/`, `screenshots/`), never a temp folder.
+
+---
+
+## 9. Testing
+
+- **Framework:** stdlib `unittest`, discovered from `tests/`. Run the whole suite before committing; it must stay green.
+- **App fixture:** `tests/support.py:MOCK` (mock data, temp users and audit databases, fixed secret). `account(app, role)`
+  and `signed_in_client(app, role)` give signed-in test clients.
+- **Firing callbacks:** `tests/test_auth.py:_fire` posts to `/_dash-update-component` like the browser does. Use it for
+  permission tests: the refusal must hold when the callback is called directly.
+- **AI:** script a provider that returns predetermined steps (`tests/test_assistant.py`); never call a real model in tests.
+- **Google:** swap `auth.google.transport` for the fake in `tests/test_google.py`.
+- **Browser checks:** `scripts/serve_check.py` + `scripts/csp_check.py` / `scripts/screenshots.py`.
+
+| Test file | Area |
+|---|---|
+| `test_smoke.py` | Cache, DuckDB manager, repository queries, routes, every page layout builds, every callback executes |
+| `test_auth.py`, `test_security.py`, `test_google.py` | Sign-in, permissions, hardening, Google |
+| `test_assistant.py`, `test_ai_lock.py`, `test_guard.py`, `test_ai.py`, `test_reports.py` | AI |
+| `test_changes.py` | Requests, publishing, rollback, uploads, sheet scan |
+| `test_indicators.py`, `test_forecast.py`, `test_forecast_explain.py`, `test_chart_types.py` | Topics, forecasts, charts |
+| `test_library.py` | My files |
+| `test_privacy.py` | Privacy notice, cookie, storage clearing, audit text log, retention, fonts, callback map, `Server` header |
+| `test_command_hub.py`, `test_table_guide.py`, `test_etl.py` | Components, table guide, (retired) extraction |
+
+---
+
+## 10. Gotchas
+
+- **The served database is read-only.** Any write must be a change request applied at publish time.
+- **Schema changes reach the live data only at the next publish** (§5.7).
+- **Renaming an `Indicator` field hides published graphs** (§6).
+- **Callbacks are public endpoints** for any signed-in user: a disabled button protects nothing. Check permissions server-side.
+- **`dcc.Store` contents are client-editable** (session storage): validate types and ranges, and never trust a stored
+  "already running" or "allowed" flag.
+- **Mock mode uses a fresh temp folder per boot**: versions, requests and My files vanish on restart.
+- **SQLite WAL files** (`-wal`, `-shm`) appear next to `users.db`, `audit.db`, `workspace.db` (gitignored).
+- **`HOST` defaults to `0.0.0.0`** (shared on the network, by design). `DEBUG=true` is refused unless `HOST` is loopback.
+- **`etl.load_hds` refuses to run** once `data/versions/CURRENT` exists (`--force` overrides; it only rewrites version 0).
+- **Background work** shares a 2-worker pool (`utils/jobs.py`); long tasks there block each other.
+- **AI write-ups block a web thread** for as long as the model takes (waitress has 8).
+- **The app holds `data/` files open**: stop it (`.\stop.bat`) before replacing database files.
+- **Logs:** `logs/audit.log` is the activity log's appended text copy (rotated daily); `logs/app.*.log` are console output, overwritten on each start.
+- **Start-up deletes old files:** upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS`, and sessions ended over 30 days ago.
+- **The sign-in cookie** is `cx_session` over HTTP and `__Host-cx_session` with `SESSION_COOKIE_SECURE=true`; scripts that set it by hand (`screenshots.py`, `csp_check.py`) assume HTTP.
+- **Session storage is wiped at sign-out** (and on the sign-in page): don't keep anything there that must survive signing out.
+- **Windows venv from WSL:** call `.venv/Scripts/python.exe`; paths in output are Windows paths.
+
+---
+
+## 11. Checklists
+
+### Before any commit
+
+- [ ] Tests green (`-m unittest discover -s tests`).
+- [ ] Docstrings on new modules and public functions (`scripts/docstring_check.py`).
+- [ ] New user-facing text is plain and friendly; errors say what to do.
+- [ ] `CLAUDE.md`, this file, `docs/SECURITY_MODEL.md` or `docs/AI_ASSISTANT.md` updated if what they describe changed.
+
+### Security review for a change (from `CLAUDE.md`)
+
+- [ ] Every new page has the right `PERMISSION`; any callback needing more checks `can(...)` inside.
+- [ ] Every browser input is validated (types, ranges, sizes); upload limits re-checked on the server.
+- [ ] SQL binds values with `?`; only fixed fragments are formatted.
+- [ ] Nothing writes to the served database; data changes are change requests.
+- [ ] Actions and refusals are logged with `audit(...)`, without typed values.
+- [ ] HTML outside Dash is escaped; no inline scripts or handlers.
+- [ ] File paths from user input go through `safe_name` / `chat_folder` (or an allow-list) and are checked to stay in their folder.
+- [ ] My files access always carries the acting user (`owner_id`).
+- [ ] New assistant tools that change anything call `_require(...)` and never approve, reject, publish or roll back.
+- [ ] Google HTTP goes through `auth.google.transport`; ID tokens only via `verify_id_token`.
+- [ ] A test proves the refusal, not just the happy path.
+- [ ] A change-log line in `docs/SECURITY_MODEL.md`.
+
+---
+
+## 12. Notes for AI agents
+
+- Read `CLAUDE.md` first; it's loaded automatically and its rules override defaults. Then the docstring of any module you
+  edit; they're written to be the source of truth for that module.
+- Prefer the smallest change that fits the existing pattern; copy the nearest similar page, tool or test.
+- Don't add dependencies without pinning an exact version in `requirements.txt` and saying why in a comment there.
+- Never weaken a control to make a test pass. If a test encodes a security rule, the rule wins.
+- Don't touch real data in `data/`; use mock mode or `scripts/serve_check.py`.
+- Keep generated scripts and screenshots inside the repo (`scripts/`, `screenshots/`).
+- When you change how security or AI works, update `docs/SECURITY_MODEL.md` (and its change log) or
+  `docs/AI_ASSISTANT.md` in the same change.

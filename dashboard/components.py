@@ -16,7 +16,9 @@ LARGE_TABLE_PAGE = 100
 
 # Cinzel (engraved Roman capitals) for titles and plaques, Libre Franklin (Franklin Gothic, American
 # public signage) for everything read; the stylesheets fall back to system fonts if these can't load.
-FONT_CSS = "https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Libre+Franklin:wght@400;500;600;700;800&display=swap"
+# Self-hosted (scripts/fetch_fonts.py), so browsers never contact Google Fonts. Dash loads every stylesheet under
+# assets/ by itself; the sign-in and privacy pages (plain HTML, outside Dash) link this one.
+FONT_CSS = "/assets/fonts/fonts.css"
 BRAND_DIR = Path(__file__).resolve().parent / "assets" / "brand"
 OFFICIAL_LOGOS = ("usps-logo.svg", "usps-logo.png", "usps-logo.webp")
 

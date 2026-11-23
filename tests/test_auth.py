@@ -165,7 +165,9 @@ class RoleTest(unittest.TestCase):
         cls.app = create_app(MOCK)
         cls.app.server.config["PROPAGATE_EXCEPTIONS"] = True
         cls.clients = {role: signed_in_client(cls.app, role) for role in ("viewer", "analyst", "reviewer", "admin", "root")}
-        cls.deps = cls.clients["admin"].get("/_dash-dependencies").get_json()
+        # Root's map has every callback (other roles' maps leave out pages they can't open), so the tests can craft a
+        # direct call to any callback, as an attacker who read the source could, and check the server refuses it.
+        cls.deps = cls.clients["root"].get("/_dash-dependencies").get_json()
 
     @classmethod
     def tearDownClass(cls):

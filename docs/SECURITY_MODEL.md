@@ -1,0 +1,594 @@
+# Security model (living document)
+
+**What this is:** how ChallengeX Analytics protects itself, step by step, from the moment the server starts to the
+moment a response leaves it. It describes the code **as it is now** and is the place to record every change to
+how security is handled.
+
+**Keep it current.** Any change that adds, removes or weakens a control (a new route, a new permission, a new upload
+path, a new AI tool, a new setting, a new external service) updates the relevant section **and** adds a line to the
+[change log](#16-change-log) at the bottom, in the same commit. If a section stops matching the code, the code wins:
+fix the document.
+
+Related documents:
+
+- `docs/SECURITY.md`: the dated audit (2026-10-28): findings, fixes, and the MITRE CWE Top 25 / ATT&CK mapping. It's
+  a snapshot. This file is the running record.
+- `docs/AI_ASSISTANT.md`: the AI features in depth, including the prompt-injection defences summarised in section 9.
+- `docs/DEVELOPMENT.md`: how to change the app safely.
+- `CLAUDE.md`: the short "rules that keep it secure" for anyone, human or AI, editing the code.
+
+Last full review: **2026-11-23** (whole codebase, then cookies, browser exposure, privacy and data collection; see section 14).
+
+---
+
+## Contents
+
+1. [Threat model in one page](#1-threat-model-in-one-page)
+2. [Start-up](#2-start-up)
+3. [The life of a request](#3-the-life-of-a-request)
+4. [Authentication](#4-authentication-who-are-you)
+5. [Authorization](#5-authorization-what-may-you-do)
+6. [Data integrity: how the published data changes](#6-data-integrity-how-the-published-data-changes)
+7. [Untrusted input](#7-untrusted-input)
+8. [Output encoding](#8-output-encoding)
+9. [AI safeguards (summary)](#9-ai-safeguards-summary)
+10. [Secrets and data at rest](#10-secrets-and-data-at-rest)
+11. [Activity log (audit trail)](#11-activity-log-audit-trail)
+12. [Privacy, browser exposure and data leaving the server](#12-privacy-browser-exposure-and-data-leaving-the-server)
+13. [Deployment checklist](#13-deployment-checklist)
+14. [Known gaps and open items](#14-known-gaps-and-open-items)
+15. [How it's tested](#15-how-its-tested)
+16. [Change log](#16-change-log)
+
+---
+
+## 1. Threat model in one page
+
+**What's being protected**
+
+| Asset | Where | Why it matters |
+|---|---|---|
+| The published HDS data | `data/analytics.duckdb`, `data/versions/*.duckdb` | Official figures. A silent edit is the worst outcome |
+| Accounts and sessions | `data/users.db` | Whoever holds an admin or root session controls the dashboard |
+| The activity log | `data/audit.db`, `logs/audit.log` | The evidence of who did what |
+| The secret key | `SECRET_KEY` or `data/.secret_key` | Signs cookies, keys the log's HMAC chain, encrypts Drive tokens |
+| Each user's files | `data/uploads/library/<user id>/`, `data/workspace.db` | Private work (reports, sheets, charts) |
+| Personal data about staff | `data/users.db`, `data/audit.db`, `logs/audit.log`, `data/uploads/` | Names, emails, IP addresses, activity, AI prompts (section 12) |
+| Change requests and uploads | `data/workspace.db`, `data/uploads/` | Proposed data, which may be unpublished |
+| AI provider credentials | `.env` (`ANTHROPIC_API_KEY`, `AI_API_KEY`) | Spend and data egress |
+
+**Who the app defends against**
+
+- **Someone on the network without an account.** Everything except the sign-in pages and static assets needs a session.
+- **A signed-in user reaching above their role.** Every page and callback checks permissions on the server, not by hiding buttons.
+- **A malicious website the user also has open.** CSRF, clickjacking and cross-origin requests are refused.
+- **Hostile content inside data.** Uploaded files, published table text, request titles and file names can carry
+  formula injection, XSS payloads, decompression bombs or prompt injection aimed at the AI assistant.
+- **A rogue or compromised insider changing data.** No single person can publish a change (except root, see section 6),
+  every change is versioned and reversible, and the log is tamper-evident.
+
+**Not defended against (out of scope for the code):** someone with file-system access to `data/` on the server (they
+hold every database and the secret key), a compromised Python dependency or browser, and denial of service from a
+determined attacker on the network (only basic limits exist). Those are deployment concerns (section 13).
+
+---
+
+## 2. Start-up
+
+What happens before the first request is served (`app.py`, `dashboard/factory.py:create_app`):
+
+1. **Settings are read once** from the environment and `.env` into a frozen `Settings` (`dashboard/config.py`). Nothing
+   reads `os.environ` for security decisions later, except the AI provider settings (`ai/providers.py:from_env`).
+2. **The debugger guard.** `app.py:main` refuses `DEBUG=true` unless `HOST` is loopback (`127.0.0.1`, `localhost`, `::1`).
+   Werkzeug's debugger runs any Python typed into an error page, so it must never be reachable from the network. With
+   DEBUG off, the app is served by waitress (8 threads).
+3. **The data is opened read-only.** `create_data` opens the live version from `data/versions/CURRENT` with
+   `DuckDBManager(..., read_only=True)`. The app never writes to the database it serves (section 6).
+4. **The secret key is loaded or created.** `dashboard/auth.py:app_secret` uses `SECRET_KEY`, or creates
+   `data/.secret_key` (64 hex characters from `secrets.token_hex(32)`) with `O_CREAT | O_EXCL` and mode `0600` in one
+   step, so no other local user can read it mid-creation and two processes starting together agree on one key.
+5. **The stores open.** Users (SQLite, WAL), the activity log (SQLite, WAL, HMAC-keyed with the secret), change requests
+   and My files (SQLite). Retention runs: the activity log prunes entries older than `AUDIT_RETENTION_DAYS`; sessions
+   that ended over 30 days ago are deleted (`UserStore.prune_sessions`); upload copies and AI chat attachments older than
+   `UPLOADS_RETENTION_DAYS` are deleted (`models/retention.py:prune_uploads`; My files are never pruned). Each prune is logged.
+   The activity log's text copy is attached (`auth/audit.py:attach_text_log`, `AUDIT_TEXT_LOG`, section 11).
+6. **The hardening is installed in a fixed order** (`create_app`):
+   1. `security.init_app`: size limit, optional `ProxyFix`, cross-site refusal, 413 handler, response headers;
+   2. `auth.init_app`: cookie settings, sign-in throttles, `require_login`, `/login`, `/setup`, `/logout`;
+   3. `google_auth.init_app`: Google routes (404 unless configured); `privacy.init_app`: the public `/privacy` notice;
+   4. `data.sync` as a `before_request` hook;
+   5. each page registered with `guard_layout(page.layout, permission)` and its callbacks registered through
+      `PermissionGatedApp(app, permission)`.
+
+   Flask runs `before_request` hooks in registration order, so **an oversized or cross-site request is refused
+   before the session is even looked up**, and an unauthenticated request never reaches Dash.
+7. **A "server started" event** is written to the activity log, with the data mode and version.
+
+---
+
+## 3. The life of a request
+
+Every HTTP request passes these steps in order. Each step names where it lives.
+
+| # | Step | Where | Refusal |
+|---|---|---|---|
+| 1 | **Size limit.** Bodies over `MAX_REQUEST_MB` (default 32) are refused before being read into memory | `security.init_app` (`MAX_CONTENT_LENGTH`, `too_large`) | 413, logged `security / oversized request` |
+| 2 | **Client address.** With `BEHIND_PROXY=true`, `ProxyFix(x_for=1, x_proto=1, x_host=1)` takes the address from the proxy's header. Otherwise `X-Forwarded-For` is ignored, so it can't be spoofed to dodge throttles | `security.init_app` | |
+| 3 | **Cross-site refusal.** Any non-GET/HEAD/OPTIONS request whose `Origin` names another host, whose `Origin` is `null`, or which the browser marks `Sec-Fetch-Site: cross-site` | `security.refuse_cross_site` | 403, logged `security / cross-site request` |
+| 4 | **Public assets skip the session lookup.** `/assets/*` is served without loading a user (nothing private lives there) | `auth.require_login` | |
+| 5 | **Session check.** The cookie's token is hashed and looked up in `sessions`; the session must not be ended, expired or idle; the account must exist, be active, not locked, and its `session_key` must match the cookie's | `auth._session_user`, `UserStore.check_session` | Cookie cleared; logged `auth / session ended` |
+| 6 | **Not signed in.** Public paths (`/login`, `/logout`, `/setup`, `/privacy`, `/healthz`, `/_favicon.ico`, the two public Google routes) pass. Dash requests (`/_...`) get **401** (`assets/auth.js` turns that into a trip to `/login`); page requests redirect to `/login?next=...` | `auth.require_login` | 401 or 302 |
+| 7 | **Control audit.** For Dash callback requests from a signed-in user, the *names* of the controls the person used (clicks, value changes, uploads) are logged, never the values. Background polls (`n_intervals`) and the first 2.5 s after a page opens (the page filling itself in) aren't counted, and one click that fires several callbacks is logged once | `auth._audit_controls` | |
+| 8 | **Idle tracking.** Background polls don't refresh `last_seen`, so an open tab doesn't keep an idle session alive | `auth._background` | |
+| 9 | **Data version sync.** At most every 2 s, if `CURRENT` points at a different file (published or rolled back by another process), the read-only connection switches to it and the query cache clears | `DataService.sync` | |
+| 10 | **Page permission.** A page layout renders only if the user has the page's `PERMISSION`; otherwise the "No access" page. Both outcomes are logged | `auth.guard_layout` | Logged `security / open page / denied` |
+| 11 | **Callback permission.** Every server callback a page registers is wrapped: without the page's permission it raises `PreventUpdate` and logs the refusal. This is what stops someone calling a callback directly over HTTP | `auth.PermissionGatedApp` | Logged `security / run callback / denied` |
+| 12 | **Finer checks inside callbacks and models.** Where one action needs more than the page's permission (AI write-ups on viewer-visible pages, approving, rollback, user management, owner-only files), the callback or the model checks again (section 5) | various | Friendly message, logged |
+| 13 | **Callback map trimmed.** `/_dash-dependencies` (the list of every callback and component id Dash sends the browser) leaves out callbacks of pages the account can't open, so a viewer doesn't receive the Users or Activity log page's structure. `PermissionGatedApp` records each page callback's permission as it's registered | `auth.hide_unreachable_callbacks` | |
+| 14 | **Response headers** on every response, and a CSP on HTML (below) | `security.headers` | |
+
+### Response headers
+
+Set on every response by `security.headers`:
+
+| Header | Value | Defends against |
+|---|---|---|
+| `Content-Security-Policy` (HTML only) | `default-src 'self'`; `script-src 'self' 'unsafe-eval'` plus a `sha256` hash for each inline script **in that response**; `style-src 'self' 'unsafe-inline'`; `font-src 'self' data:` (fonts are self-hosted, so no other site is named); `img-src 'self' data: blob:`; `connect-src 'self'`; `worker-src 'self' blob:`; `object-src 'none'`; `base-uri 'self'`; `form-action 'self'`; `frame-ancestors 'none'` | XSS (an injected `<script>` or `onclick` won't run), data exfiltration (`connect-src`, `form-action`), clickjacking |
+| `X-Frame-Options` | `DENY` | Clickjacking in older browsers |
+| `X-Content-Type-Options` | `nosniff` | MIME sniffing of uploads or downloads |
+| `Referrer-Policy` | `same-origin` | Leaking URLs to other sites |
+| `Cross-Origin-Opener-Policy` / `-Resource-Policy` | `same-origin` | Cross-window attacks, other sites embedding responses |
+| `Permissions-Policy` | camera, microphone, geolocation, payment, usb, interest-cohort all off | Abuse of browser features |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains`, **only when `SESSION_COOKIE_SECURE=true`** | Downgrade to HTTP |
+| `Cache-Control: no-store`, `Pragma: no-cache` | everything except `/assets/`, `/_dash-component-suites/`, `/_favicon.ico` | Pages and data left in a shared computer's cache |
+| `Server` | none: removed by the app, and waitress runs with `ident=""` so it doesn't add `Server: waitress` (`app.py:SERVER_IDENT`) | Fingerprinting |
+| `Clear-Site-Data` | `"cache", "storage"` on `/logout` only | The next person at a shared computer reading what the last one left (section 12.2) |
+
+**How the CSP hash works.** The hash list is computed per response from the inline `<script>` blocks the server itself
+rendered (Dash's start-up config). Everything in those blocks comes from the server's template, so hashing them
+allows exactly those scripts and nothing an attacker injected later. **Rule:** never add inline scripts or `on*=`
+handlers to Dash output; put JavaScript in `dashboard/assets/*.js`. `scripts/csp_check.py` opens every page in headless
+Chrome and reports violations.
+
+**Known CSP compromises:** `'unsafe-eval'` (Plotly needs it) and `style-src 'unsafe-inline'` (the dropdowns inject
+`<style>` elements). Scripts are still allowed only from this server or by hash.
+
+---
+
+## 4. Authentication: who are you
+
+### 4.1 Password sign-in (`/login`, `dashboard/auth.py:login`)
+
+1. **No accounts yet:** redirect to `/setup` (4.4).
+2. **`AUTH_MODE=google`:** a crafted password POST is refused and logged; the form isn't shown.
+3. **CSRF token.** The form carries a random token kept in the session; it's compared with `hmac.compare_digest`. A stale
+   or missing token gives "The form expired" and a logged failure.
+4. **Three throttles (brute force, ATT&CK T1110)**, in memory (`_Throttle`):
+   - 5 failures per (address, username) per 5 minutes;
+   - 20 failures per username per 15 minutes, from anywhere (distributed guessing);
+   - 30 failures per address per 15 minutes, across names (password spraying).
+
+   A locked-out attempt is refused **before** the password is checked, and logged `security / locked out`. A success
+   clears only the (address, name) counter. Expired entries are dropped, so a spray of random names can't grow memory.
+5. **Password check** (`UserStore.authenticate`): Werkzeug salted hash. An unknown username is checked against a dummy
+   hash, so a miss takes as long as a hit (no username discovery by timing). Disabled and locked accounts never pass.
+6. **Same message for every failure** ("That username and password don't match an enabled account"), except: an account
+   locked by the AI safeguard is told why **only if the correct password was given**, so guessing can't find locked accounts.
+7. **Every failure is logged** with its real reason (wrong password, unknown username, disabled, locked, form expired).
+8. **The page shows a monitoring notice** (what is recorded, with a link to `/privacy`); `SIGNIN_NOTICE` replaces the text,
+   e.g. with an organization's official system-use banner.
+9. **Success starts a session** (4.3) and redirects to `next`, which `_safe_next` restricts to same-site paths: it must
+   start with `/`, not `//`, contain no `\`, have no scheme or host, and not point back at `/login`, `/logout` or `/setup`
+   (no open redirect).
+
+### 4.2 Password rules (`auth/users.py:check_password_rules`)
+
+At least 10 characters (at most 256); not a common password (a short built-in list, compared ignoring case and digits
+or symbols at the ends); at least 4 distinct characters; can't contain the username. Applied on create, reset and change.
+Existing passwords set under older rules still work. This is **not** a breached-password check.
+
+### 4.3 Sessions (server-side)
+
+- **Start** (`auth._start_session`): `session.clear()` first (no session fixation), then a new random token
+  (`secrets.token_urlsafe(32)`) is put in the cookie. The `sessions` table stores only its **SHA-256**, so a leaked
+  database can't sign anyone in. The cookie also carries the account's current `session_key`.
+- **Cookie:** `cx_session` (over HTTPS: `__Host-cx_session`, which browsers accept only with `Secure`, `Path=/` and no
+  `Domain`, so a sibling subdomain can't plant or read it), `HttpOnly`, `SameSite=Lax`, `Secure` when
+  `SESSION_COOKIE_SECURE=true`. By default it has **no expiry, so it ends when the browser closes**; `SESSION_REMEMBER=true`
+  keeps it for `SESSION_HOURS`. The server ends the session after `SESSION_HOURS` either way. It's Flask's signed (not
+  encrypted) cookie: its holder can read it (user id, username, the account's session key, the random token) but not alter it.
+- **Each request** (section 3, step 5): ended, expired (`SESSION_HOURS`) or idle (`SESSION_IDLE_MINUTES`, default 60;
+  0 turns it off) sessions are refused. `last_seen` is written at most once a minute.
+- **Ending sessions everywhere.** The account's `session_key` is rotated, which invalidates every cookie at once, on:
+  password change or reset, disabling, locking (AI safeguard), Google email change. Role changes and deletion end the
+  sessions in the table too.
+- **Sign-out** (`/logout`) ends the session in the table for good, clears the cookie, and sends `Clear-Site-Data` so the
+  browser drops the site's cache and storage. A copied cookie no longer works. Session storage is also cleared by the
+  sign-in page and when a timed-out session gets a 401 (section 12.2).
+- **Administrators end sessions** from the Activity log page: administrators can end viewer, analyst and reviewer
+  sessions; only root can end administrator or root sessions. Session references are matched by exact hex prefix
+  (at least 12 characters), never with `LIKE`, so a crafted reference can't end many sessions.
+- **Own password change** (My account) needs the current password; five wrong attempts end every session of that
+  account. The changing browser is signed back in (`refresh_session`).
+
+### 4.4 First run (`/setup`)
+
+Creates the root account when none exists. It answers **only requests from this machine**: the client address must be
+loopback, `BEHIND_PROXY` must be false, and none of `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `X-Forwarded-Host` may
+be present (behind a proxy every request looks local). From anywhere else it shows the CLI command instead and logs the
+refusal. CSRF-protected. In `AUTH_MODE=google` the root account gets no password and must sign in with the Google email given.
+
+### 4.5 Google sign-in (optional; `auth/google.py`, `dashboard/google_auth.py`)
+
+Off (routes 404) until `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. When on:
+
+1. **Start** (`/auth/google/login`): a single-use flow (`state`, `nonce`, PKCE `verifier`, start time) is kept in the
+   signed session; the browser goes to Google with an S256 code challenge.
+2. **Callback** (`/auth/google/callback`): the flow is popped (single use); `state` must match (`compare_digest`) and be
+   under 10 minutes old, else refused and logged. Errors go back through the session, never the URL.
+3. **Code exchange** server-to-server, with the PKCE verifier.
+4. **ID token verification** (`verify_id_token`): `alg` must be RS256; signature checked against Google's JWKS (cached
+   1 h, refetched once for an unknown key id); issuer, audience (our client id), expiry and issued-at (2 min skew), nonce,
+   `email_verified`; when `GOOGLE_ALLOWED_DOMAINS` is set, the `hd` claim must match (personal accounts have no `hd`).
+5. **Account matching**, in order: pinned Google id (`google_sub`) → verified email (refused if that account is already
+   pinned to a different Google id) → automatic sign-up with `GOOGLE_SIGNUP_ROLE` (**only** viewer, analyst or reviewer;
+   any other value is ignored with an error in the log) → refused. Disabled and locked accounts are refused.
+6. **All Google HTTP** goes through `auth.google.transport`, so tests use a fake Google with real signatures.
+
+`AUTH_MODE` (`password` / `both` / `google`) and `Settings.password_login` are the single switch for whether passwords work.
+
+### 4.6 Command line (`python -m auth.users`)
+
+Works while the app runs; for recovery (lost root password, the only root account locked). Every change is logged
+as `cli:<os user>`. Anyone who can run it already has file access to `data/users.db`.
+
+---
+
+## 5. Authorization: what may you do
+
+### 5.1 Roles and permissions (`auth/users.py:PERMISSIONS`)
+
+Code asks for a **permission**, never a role name (`user.can("review")`, `auth.can("ai")`). Disabled and locked
+accounts have no permissions at all (`User.can`).
+
+| Permission | viewer | analyst | reviewer | admin | root | Grants |
+|---|:-:|:-:|:-:|:-:|:-:|---|
+| `explore` | ✓ | ✓ | ✓ | ✓ | ✓ | Explore pages, My files, My account, Data versions (read) |
+| `workspace` | | ✓ | ✓ | ✓ | ✓ | Analyst workspace pages (default for any page) |
+| `ai` | | ✓ | ✓ | ✓ | ✓ | AI assistant, AI write-ups |
+| `contribute` | | ✓ | ✓ | | ✓ | Propose changes: Requests, Graph builder, Add data |
+| `review` | | | ✓ | | ✓ | Approve or reject other people's requests |
+| `manage_users` | | | | ✓ | ✓ | Users page; manage viewer, analyst, reviewer accounts |
+| `manage_admins` | | | | | ✓ | Create, change, remove admin and root accounts; approve own requests |
+| `rollback` | | | | | ✓ | Make an earlier data version live |
+| `audit` | | | | ✓ | ✓ | Activity log, end others' sessions, `/healthz` details |
+
+### 5.2 Page permissions (`PERMISSION` in each `dashboard/pages/*.py`)
+
+| Page | Path | Permission |
+|---|---|---|
+| Welcome, Topics, Topic detail, Reports, My files | `/`, `/topics`, `/topics/<id>`, `/reports`, `/files` | `explore` |
+| My account, Data versions | `/account`, `/versions` | `explore` |
+| AI assistant | `/assistant` | `ai` |
+| Overview, Table Explorer, Compare, Future Insights, Data Quality | `/overview`, `/tables`, `/compare`, `/insights`, `/quality` | `workspace` (default) |
+| Requests, Graph builder, Add data | `/requests`, `/builder`, `/add-data` | `contribute` |
+| Users | `/users` | `manage_users` |
+| Activity log | `/audit` | `audit` |
+
+The shell's own callbacks (nav highlight, Refresh data, the new-version banner) need only a signed-in session; they
+read the version pointer and change nothing.
+
+### 5.3 Checks beyond the page permission
+
+Callbacks can be fired directly over HTTP, so a disabled button is never the protection. These are checked in code:
+
+| Action | Check | Where |
+|---|---|---|
+| AI write-up on a Topic page or in Reports | `can("ai")` inside the callback (the pages are `explore`) | `pages/topic_detail.py:draft`, `pages/reports.py` |
+| Approve or reject | `can_review`: needs `review`, request must be `submitted`, and **not the author's own** unless the reviewer has `manage_admins` (root) | `models/requests.py:can_review`, `RequestStore._reviewable` |
+| Submit, withdraw, delete a request | Only the author; only in the right state (delete: drafts and rejected only) | `RequestStore._own`, `delete` |
+| Create any request | `contribute`, plus no blocking problems to submit | `RequestStore.create` |
+| Roll back | `rollback`, re-checked in the service | `DataService.rollback` |
+| Manage accounts | `assignable_roles`: root any role, admins only viewer/analyst/reviewer; can't act on own account from Users (use My account); the last active root can't be demoted, disabled or deleted | `pages/users.py:manage`, `UserStore.update/delete` |
+| Unlock an AI-locked account | Same role ceiling as any account change; not your own | `pages/users.py:manage` |
+| End a session | Admins: lower roles only; root: any | `pages/audit.py` |
+| My files | Every `LibraryStore` method takes the acting `User` and filters by `owner_id`; another user's id looks like "not found" | `models/library.py` |
+| Background job results | Only the job's `owner` can read it; anyone else gets `unknown` | `utils/jobs.py:status` |
+| Assistant runs | Polling checks `run.owner == current_user().id` | `pages/assistant.py:poll` |
+| Assistant tools | Each tool re-checks the user's permission (e.g. `contribute` to save requests) and the user's own words (section 9) | `dashboard/assistant.py` |
+| `/healthz` details | `can("audit")`; everyone else gets `{"ok": ...}` only | `factory.py:healthz` |
+| Callback map | Callbacks of pages the account can't open are left out of `/_dash-dependencies` | `auth.hide_unreachable_callbacks` |
+| Deleting an account | Also deletes that account's My files, AI attachments and Google Drive connection (revoked at Google) | `pages/users.py:manage`, `auth/users.py` CLI, `models/retention.py:purge_account` |
+
+---
+
+## 6. Data integrity: how the published data changes
+
+The data works like a git repository, and **the served database is never written in place**.
+
+1. **Read-only serving.** The live version is opened read-only. There is no code path that writes to it.
+2. **Propose.** A change (new table, new year, corrected cell, Topics graph, graph removal) is a list of operations
+   (`models/changes.py`) saved as a **request** in `data/workspace.db`. Automatic checks attach problems; blocking ones
+   prevent submitting.
+3. **Review.** A reviewer who isn't the author approves or rejects on the Requests page (a reason is required to
+   reject). **Root may approve its own requests**: a deliberate exception so a one-person install can work; it means the
+   two-person rule doesn't bind root.
+4. **Publish** (`DataService.approve` → `DataVersions.publish`): under a lock, the live file is **copied**, the operations
+   are applied to the copy (cell corrections record the old value in `hds_value_history` and fail with `ChangeConflict` if
+   the cell changed since the request was written), the change is recorded in `hds_changes`, and only then does
+   `CURRENT` move. A failure leaves the live data untouched and is logged.
+5. **Rollback** (root only) points `CURRENT` at an older file. Nothing is deleted, so a rollback can itself be undone.
+   Every publish and rollback is appended to `data/versions/log.jsonl` and the activity log.
+6. **Multiple processes** pick up a new `CURRENT` within 2 s (`DataService.sync`).
+7. **SQL injection.** Every query binds values with `?`. The only formatted SQL fragments are fixed strings
+   (`MEASURE_SQL`, `HdsFilters.where()` clauses, fixed column names in migrations, `?` placeholder lists, the keys of
+   `LibraryStore._update` which come from its own callers). **Rule:** all HDS SQL lives in `models/repository.py`.
+8. **The retired ETL** (`etl/load_hds.py`) refuses to run once `data/versions/CURRENT` exists (`--force` overrides),
+   so it can't overwrite the history.
+
+---
+
+## 7. Untrusted input
+
+Everything from the browser is untrusted: callback inputs, `dcc.Store` contents (session storage is editable by the
+user), slider values, file contents and file names. What the code does with each kind:
+
+| Input | Handling | Where |
+|---|---|---|
+| Request bodies | `MAX_REQUEST_MB` (default 32) | `security.init_app` |
+| Uploads (Add data, assistant, My files) | Size re-checked on the server (Add data and assistant 20 MB, My files 25 MB per file plus a per-user quota, `LIBRARY_QUOTA_MB`); extension allow-list (`.csv .txt .tsv .xlsx .xlsm`, plus `.pdf` in My files, which must start with `%PDF-`); malformed base64 refused | `pages/add_data.py`, `pages/assistant.py:attach`, `pages/files.py:_upload` |
+| Excel files | Zip checked **before** opening: unpacked size ≤ 200 MB and compression ratio ≤ 200 (decompression bombs); at most 50 sheets; `defusedxml` installed so openpyxl parses without entity expansion; grids capped at 2,000 rows × 60 columns | `models/tabular.py` |
+| File names | `safe_name`: base name only, `[A-Za-z0-9._ -]`, at most 100 characters; the resolved path must sit directly in the chat folder | `dashboard/assistant.py:safe_name`, `_Tools._path` |
+| Chat id (session storage) | Must be 32 hex characters; folder is `uploads/assistant/<user id>/<chat id>/` | `assistant.chat_folder` |
+| My files ids and names | Ids looked up with `owner_id`; names are labels only; bytes are stored under random names (`<user id>/<uuid>.bin`) | `models/library.py` |
+| Numbers that size work | Clamped server-side (forecast horizon 1–10, audit export ≤ 50,000 rows, grid caps) | `models/forecast.py`, `assistant._horizon`, `auth/audit.py:query` |
+| Audit log search text | `LIKE` wildcards escaped | `AuditLog.query` |
+| Session references | Hex only, exact prefix match | `UserStore.end_session` |
+| Usernames, emails, display names | Regex-validated; display names trimmed to 64 characters | `auth/users.py` |
+| Uploaded files are **never served back as web content**: downloads go through `dcc.send_bytes` as attachments, to their owner only. Files are never executed (an `.xlsm`'s macros are just bytes) | | |
+
+---
+
+## 8. Output encoding
+
+| Output | Protection | Where |
+|---|---|---|
+| Dash pages | React/Dash escape all text; `dcc.Markdown` doesn't render raw HTML; `dangerously_allow_html` is never used | everywhere |
+| Login and setup pages | Jinja autoescape via `render_template_string` | `dashboard/auth.py:PAGE` |
+| PDF reports | Every interpolated value HTML-escaped before headless Chrome renders it (matters because Chrome runs with `--allow-file-access-from-files`); Chrome gets an argument list, no shell, and fixed temp paths | `dashboard/report_pdf.py`, `utils/chrome_pdf.py` |
+| CSV export (activity log) | Cells starting with `= + - @` are escaped so Excel won't run them as formulas (CWE-1236) | `pages/audit.py` |
+| Text log (`logs/audit.log`) | Control characters escaped as `\xNN`, so a username with a newline can't forge log lines | `auth/audit.py:_one_line` |
+| AI assistant replies | Images removed, outside links turned into plain text (section 9) | `ai/guard.py:clean_reply` |
+| Error messages | Users see friendly text; stack traces go to the server log only (some AI provider errors pass upstream text through: see 14) | |
+
+---
+
+## 9. AI safeguards (summary)
+
+Full detail in `docs/AI_ASSISTANT.md`. In short, the assistant (`/assistant`, permission `ai`):
+
+1. **Acts as the user.** Tools run with the signed-in user's permissions and re-check them.
+2. **Can never approve, reject, publish or roll back.** There's no tool for it, whatever the user's role
+   (`tests/test_assistant.py:test_it_can_submit_but_never_approve`).
+3. **Fences data.** Tool results and the conversation record reach the model inside `<data ... id="...">` blocks with a
+   per-run random id; look-alike tags in data are neutralised (`guard.fence`).
+4. **Screens every tool result** for instruction-like text (`guard.screen`). A "lock" match stops the run before the model
+   reads it, **locks the account and signs it out everywhere**, and keeps the exact lines, tool, source and user request as
+   evidence for an administrator (`assistant._screened`, `UserStore.lock`). "Warn" matches only warn.
+5. **Decides what may change in code, from the user's own words** (`guard.Intent`, `_Tools._require`): each change tool
+   needs matching verbs in the user's message; submitting needs "submit" / "send for review"; withdraw and delete need a
+   request number the user named or one made in the same task. Refusals are logged.
+6. **Cleans replies** so nothing it writes can make the browser contact another site (`guard.clean_reply`).
+7. **Logs** every prompt (first 2,000 characters), attachment (with SHA-256) and tool call (arguments clipped to 300 characters).
+8. **The conversation is cleared from the browser at sign-out** (it lives in the tab's session storage; section 12.2).
+
+AI write-ups and "Scan with AI" can't act on anything: write-up numbers are checked against the data and mismatches are
+flagged; scanned values that aren't on the sheet are flagged as ungrounded.
+
+---
+
+## 10. Secrets and data at rest
+
+| File | Holds | Protection |
+|---|---|---|
+| `data/.secret_key` (or `SECRET_KEY`) | The app secret | Created `0600`, gitignored. **Used three ways:** Flask cookie signing, the activity log's HMAC key, and (through SHA-256 with a fixed prefix) the Fernet key for Drive tokens. Changing it signs everyone out, makes stored Drive tokens unreadable (users reconnect), and makes `verify()` report the log as broken from the first entry |
+| `data/users.db` | Accounts (Werkzeug password hashes), sessions (SHA-256 of tokens), lock evidence, Google Drive refresh tokens (Fernet-encrypted) | Gitignored. No plain-text secrets |
+| `data/audit.db` | Activity log | HMAC chain (section 11) |
+| `data/workspace.db` | Change requests (may hold unpublished data), My files metadata | Owner checks in code |
+| `data/uploads/` | Copies of uploaded spreadsheets, assistant attachments, My files bytes | Random file names for My files; never served as web content; upload copies and attachments pruned after `UPLOADS_RETENTION_DAYS` (default 365) |
+| `logs/audit.log` | Text copy of the activity log (includes usernames and IP addresses) | Appended, rotated at midnight, kept `AUDIT_RETENTION_DAYS` files |
+| `data/versions/` | Every published version | Read-only while served |
+| `.env` | AI keys, Google client secret | Gitignored; `.env.example` has no values |
+| `accounts.txt` | Seeded passwords in plain text (from `scripts/seed_accounts.py`) | Gitignored. **Delete after handing out passwords** |
+
+On Windows `chmod` does nothing: restrict `data/` with NTFS permissions (section 13).
+
+---
+
+## 11. Activity log (audit trail)
+
+`auth/audit.py:AuditLog`, viewed on `/audit` (permission `audit`).
+
+- **What's recorded:** time, user, role, category, action, target, outcome (`ok` / `denied` / `failed`), detail (JSON,
+  ≤ 4,000 characters), IP, browser, session reference. Categories (fixed list): `auth`, `page`, `ui`, `data`, `admin`,
+  `ai`, `report`, `files`, `security`.
+- **What's never recorded:** values typed into forms or passwords. Only the control's name is logged.
+  **Exception:** assistant prompts are logged (first 2,000 characters), because what was asked is the evidence for any
+  AI action and any lock.
+- **Tamper evidence (ATT&CK T1070):** each entry carries an HMAC-SHA256 over its fields and the previous entry's HMAC.
+  Writes take SQLite's write lock (`BEGIN IMMEDIATE`) before reading the last hash, so concurrent processes can't fork
+  the chain. "Check the log hasn't been edited" (`verify`) reports the first changed, inserted or removed entry.
+  Pruning keeps the chain checkable from the oldest kept entry.
+- **Second copy:** every entry also goes to the `cx.audit` logger, which `attach_text_log` writes to its own file
+  (`AUDIT_TEXT_LOG`, default `logs/audit.log`): **appended, never truncated by a restart**, rotated at midnight into
+  `audit.log.YYYY-MM-DD`, and kept for `AUDIT_RETENTION_DAYS` files. (Until 2026-11-23 the copy went to the console log,
+  which `start.bat` overwrote on every start.) The CLI appends to the same file. Anyone holding both the database and the
+  secret key could rebuild the chain, so ship `logs/audit.log` to another system if it matters.
+- **Never breaks the app:** `record` swallows its own errors (logged to the server log).
+- **Use it:** `dashboard.auth.audit(action, category=..., target=..., outcome=..., detail=...)` for anything a person does
+  or is refused. Background work passes `origin=` (captured with `current_origin()`), as the assistant does.
+
+---
+
+## 12. Privacy, browser exposure and data leaving the server
+
+The HDS figures are aggregate survey data. The personal data in the system is about the **staff who use it**.
+
+### 12.1 What's collected about people
+
+| What | Where | Kept for | Why |
+|---|---|---|---|
+| Account: username, display name, email, role, password hash, last sign-in, Google id | `data/users.db` | Until the account is deleted | Sign-in and permissions |
+| Sessions: IP address, browser, start and last use | `data/users.db` | 30 days after the session ends (`UserStore.prune_sessions`, at start-up and when sessions are listed) | Session security, ending sessions |
+| Activity: sign-ins, page visits, controls used (names only, never typed values), with IP, browser, session | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` (365) | Security and accountability |
+| AI prompts (first 2,000 characters), attachment names and SHA-256, tool arguments | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
+| AI-lock evidence | `data/users.db` | Until unlocked | Administrator review |
+| Upload copies (Add data) and AI attachments | `data/uploads/`, `data/uploads/assistant/<user>/` | `UPLOADS_RETENTION_DAYS` (365), pruned at start-up | Request provenance; the assistant reads them |
+| My files | `data/uploads/library/<user>/`, `data/workspace.db` | Until the user deletes them, or the account is deleted | The user's own storage |
+| Change requests | `data/workspace.db`, `hds_changes` | Permanent (the data's history); drafts/rejected until deleted by the author | Accountability for data changes |
+
+**Deleting an account** (Users page or `python -m auth.users delete`) also deletes its My files (rows and bytes), its AI
+attachments, and its Google Drive connection (the refresh token is revoked at Google, then forgotten)
+(`models/retention.py:purge_account`; the result is in the "delete account" log entry). Kept on purpose: its activity-log
+entries (evidence, for the retention period) and the change requests it wrote or reviewed. Account ids are never reused.
+
+### 12.2 Cookies and browser storage
+
+| Where | What | Cleared |
+|---|---|---|
+| Cookie `cx_session` / `__Host-cx_session` | Sign-in (section 4.3). The only cookie; strictly necessary; `HttpOnly`, `SameSite=Lax` | Sign-out; browser close (unless `SESSION_REMEMBER=true`) |
+| Session storage | Page state: the **AI assistant conversation** (prompts, step summaries, charts that may hold attached-file data), attachments pending, the open My files folder, command-hub picks, chart types, report options | Sign-out (`Clear-Site-Data`, over HTTPS or on localhost), the sign-in page (`assets/signin.js`, which acts only on `<body data-clear-storage>`), a 401 from a timed-out session (`assets/auth.js`), closing the tab |
+| Local storage | `cx-hub-sound`: the command hub's sound on/off | Never (not personal) |
+
+No analytics, advertising or tracking cookies or scripts, and no third-party requests from pages.
+
+**What a user sees with the browser's developer tools:** every response their own account receives (nothing secret: no
+keys, file paths or other people's data reach the browser), the self-hosted scripts, the callback map trimmed to pages
+they can open (section 3, step 13), and their own session storage, which they can edit. Editing it, or crafting callback
+requests by hand, gets nothing extra: every callback checks permissions and ownership on the server (section 5).
+
+### 12.3 The privacy notice (`/privacy`)
+
+Public, linked from the sign-in page (with a short monitoring notice) and the account menu. Built from the running
+settings by `dashboard/privacy.py`, so retention periods, the cookie's lifetime, whether Google sign-in or Drive is on, and
+where AI requests go are always current (internal AI server addresses are never named). `PRIVACY_CONTACT` names who to
+contact; `SIGNIN_NOTICE` replaces the sign-in page's notice. **Rule:** a change to what's collected, how long it's kept, or
+where it goes updates the notice's template and this section together.
+
+### 12.4 External services: what leaves the server
+
+| Service | When | What leaves | Controls |
+|---|---|---|---|
+| **AI provider** | `AI_PROVIDER` is `anthropic`, or `openai` / `ollama` pointed at another machine | System prompt (includes the user's **display name and role**), the user's prompt, earlier turns, **tool results: published table values, attached file contents, My files names, request titles**; facts sheets for write-ups; sheet contents for AI scans | Server address and key come only from environment settings, never from users (no SSRF). With the default local Ollama, nothing leaves the machine. Stated on the privacy notice. **Check the data-handling terms before pointing it at an external API** |
+| Google OAuth / Drive | Only when Google is configured | Sign-in round trip; files a user explicitly saves to Drive (`drive.file` scope: only files the dashboard creates) | Section 4.5; refresh tokens encrypted, revoked on disconnect and on account deletion |
+| Headless Chrome | PDF builds, local process | Nothing leaves the machine | Argument list, no shell, temp profile |
+| ~~Google Fonts~~ | Removed 2026-11-23 | Nothing: the fonts are self-hosted in `dashboard/assets/fonts/` (SIL OFL; `scripts/fetch_fonts.py`) | CSP names only `'self'` |
+
+---
+
+## 13. Deployment checklist
+
+Before anyone other than the developer uses it:
+
+- [ ] **HTTPS** via a reverse proxy (IIS, nginx, Caddy). Then `SESSION_COOKIE_SECURE=true` (also enables HSTS) and `BEHIND_PROXY=true`.
+- [ ] **`HOST`**: the default `0.0.0.0` shares the dashboard on the network. Use `127.0.0.1` for this computer only, or bind behind the proxy.
+- [ ] **`DEBUG`** off (it's refused on non-loopback hosts anyway).
+- [ ] **`SECRET_KEY`**: set the same value on every worker; back it up with `data/` (losing it breaks log verification and Drive tokens).
+- [ ] **Restrict `data/`** (and `logs/`, `.env`) with NTFS permissions to the service account.
+- [ ] **Delete `accounts.txt`** once seeded passwords are handed out.
+- [ ] **Ship `logs/audit.log`** to a separate system if the audit trail must survive a server compromise.
+- [ ] **Privacy:** set `PRIVACY_CONTACT`; replace the sign-in notice with your organization's official wording (`SIGNIN_NOTICE`) if one is required (for a federal system, the NIST SP 800-53 AC-8 system-use notification); check `/privacy` reads correctly; review `AUDIT_RETENTION_DAYS` and `UPLOADS_RETENTION_DAYS` against your records policy.
+- [ ] **Shared computers:** leave `SESSION_REMEMBER=false`; serve over HTTPS so `Clear-Site-Data` is honoured everywhere.
+- [ ] **AI provider:** decide whether an external API may receive HDS data, user names and uploads (section 12). Set `AI_MAX_STEPS` with a paid API (section 14).
+- [ ] **Google:** set `GOOGLE_ALLOWED_DOMAINS` and `GOOGLE_REDIRECT_BASE` if enabled; leave `GOOGLE_SIGNUP_ROLE` empty unless self-sign-up is wanted.
+- [ ] **Dependencies:** `pip install pip-audit && pip-audit -r requirements.txt`, and keep Chrome patched.
+- [ ] **Several processes:** sign-in throttles and the job pool are per process (section 14).
+
+---
+
+## 14. Known gaps and open items
+
+Status of each item: **open** (not addressed), **accepted** (deliberate, with reasons), **fixed** (move it to the change
+log when fixed). Severity is for this app's setting: an internal dashboard on a trusted network.
+
+### From the 2026-11-23 review
+
+| # | Item | Severity | Status | Notes / suggested fix |
+|---|---|---|---|---|
+| 1 | **One user can occupy the AI workers.** The "already running" check in `pages/assistant.py:send` reads `ai-run` from the browser's own store, so clearing it (or opening several tabs) starts more runs. Runs, AI sheet scans and anything else on `utils/jobs.py` share **2 workers**, so one user can block AI for everyone | Medium (availability) | open | Track active runs per user on the server (e.g. a dict in `ai/agent.py` keyed by owner) and refuse a second run; consider a separate pool for assistant runs |
+| 2 | **No step or cost cap by default.** `AI_MAX_STEPS` is unset, so a run continues until the model replies or repeats a call twice. With a paid API a confused model can spend a lot | Medium (cost) | open | Default `AI_MAX_STEPS` (e.g. 40) for `anthropic`/`openai`, and/or a per-run token or time budget |
+| 3 | **AI write-ups run inside web request threads.** `pages/topic_detail.py:draft` and `pages/reports.py` call the model synchronously; waitress has 8 threads and the model can take minutes, so a few concurrent write-ups can stall the whole server | Low–Medium (availability) | open | Move write-ups onto `utils/jobs.py` with polling, as Add data's AI scan does |
+| 4 | **Confirmations widen intent from client-held history.** A short "yes" pulls the previous user message **and the assistant's last reply** (from session storage) into `guard.Intent`. That reply may have been shaped by data, so injected text could get the model to *ask* for an action the user then confirms | Low | open | Build the confirmation context from a server-side copy of the last turn, and only from the user's own earlier message plus an action summary generated in code |
+| 5 | **Write-ups and AI scans skip the injection screen.** `ai/writer.py` and `ai/sheet_scan.py` send data (graph titles, line names, sheet cells) to the model without `guard.fence`/`screen`. Neither can act (numbers are checked, scanned values flagged), so the impact is misleading text | Low | open | Fence and screen their inputs too (warn-only) |
+| 6 | **Upstream error text reaches users.** Provider errors include up to 300 characters of the HTTP response body and the server address; the agent shows `Something went wrong: {exc}` for unexpected errors (CWE-209) | Low | open | Show a generic message; log the detail server-side |
+| 7 | **Prompt size isn't capped.** A prompt can be up to `MAX_REQUEST_MB`; it is logged clipped but sent to the model in full | Low | open | Cap the prompt (e.g. 20,000 characters) in `send` |
+| 8 | **`/logout` is a GET.** A link on another site can sign a user out (a nuisance, not a takeover: `SameSite=Lax` stops it from image or script tags) | Low | accepted | Make it a POST with the CSRF token if this matters |
+| 9 | **Assistant prompts are kept in the activity log** (first 2,000 characters), so anything pasted into a prompt is readable by administrators for `AUDIT_RETENTION_DAYS` | Info | accepted | Needed as evidence for AI actions and locks; tell users |
+
+### From the 2026-11-23 cookies, browser and privacy review
+
+| # | Item | Severity | Status | Fix |
+|---|---|---|---|---|
+| 18 | The activity log's text copy went to the console log (`logs/app.err.log`, not `app.out.log` as documented), which `start.bat` overwrites on every start | Medium | **fixed** | Own appended file, rotated daily, kept `AUDIT_RETENTION_DAYS` (`attach_text_log`, `AUDIT_TEXT_LOG`) |
+| 19 | The AI chat stayed in the tab's session storage after sign-out: readable in developer tools, and shown to the next person signing in to that tab | Medium | **fixed** | `Clear-Site-Data` on `/logout`; `assets/signin.js` on the sign-in page; `assets/auth.js` on a 401 |
+| 20 | No privacy notice or monitoring notice | Medium | **fixed** | `/privacy` built from settings; monitoring notice on the sign-in page (`SIGNIN_NOTICE`, `PRIVACY_CONTACT`) |
+| 21 | `Server: waitress` sent in production despite the app removing the header | Low | **fixed** | `serve(..., ident="")` |
+| 22 | Deleting an account left its My files, AI attachments and Drive refresh token (not revoked) | Low | **fixed** | `models/retention.py:purge_account` from the Users page and the CLI |
+| 23 | Upload copies and AI attachments kept forever | Low | **fixed** | `UPLOADS_RETENTION_DAYS` (default 365), pruned at start-up |
+| 24 | The sign-in cookie outlived the browser (12 h) | Low | **fixed** | Browser-session cookie by default (`SESSION_REMEMBER`); `__Host-` prefix over HTTPS |
+| 25 | Google Fonts received every visitor's IP and browser, before sign-in too | Low | **fixed** | Fonts self-hosted; Google removed from the CSP |
+| 26 | Every signed-in account received the whole callback map, admin pages included | Info | **fixed** | `/_dash-dependencies` trimmed by permission |
+| 27 | Ended sessions (IP, browser) were deleted only when an admin opened the Activity log | Low | **fixed** | `prune_sessions` also at start-up |
+| 28 | Dash's script URLs carry library version numbers (`?v=...`) | Info | accepted | Cache-busting Dash needs; versions are also public in `requirements.txt` |
+
+### Carried over from the 2026-10-28 audit
+
+| # | Item | Severity | Status | Notes |
+|---|---|---|---|---|
+| 10 | Root can approve its own requests (no two-person rule for root) | Info | accepted | Needed for single-person installs; every approval is logged |
+| 11 | CSP needs `'unsafe-eval'` (Plotly) and inline styles (dropdowns) | Low | accepted | Scripts are still restricted to this server and per-response hashes |
+| 12 | Sign-in throttles are in memory and per process | Low | accepted | Reset on restart; use a shared store (Redis) if scaled out |
+| 13 | No multi-factor sign-in | Medium | open | Use Google sign-in with Workspace MFA (`AUTH_MODE=google`), or add TOTP for admin and root |
+| 14 | No breached-password check | Low | open | Only a short common-password list |
+| 15 | Dependency vulnerability scan not automated | Medium | open | Run `pip-audit` in CI or before each release |
+| 16 | HTTP by default, `HOST=0.0.0.0` | Medium (deployment) | accepted | By design for the local install; see section 13 |
+| 17 | The secret key does three jobs (cookies, log HMAC, Drive token key) | Low | accepted | Domain-separated for Drive; rotating it has the effects listed in section 10 |
+
+---
+
+## 15. How it's tested
+
+```bash
+.venv/Scripts/python.exe -m unittest discover -s tests     # whole suite (about 40 s), must stay green
+.venv/Scripts/python.exe scripts/serve_check.py            # mock data and throwaway accounts on :8061; then, in another terminal:
+.venv/Scripts/python.exe scripts/csp_check.py              # every page in headless Chrome: CSP violations, rendering, charts
+```
+
+| Area | Tests |
+|---|---|
+| Headers, CSP hashes, cross-site refusal, size limit, `/setup` behind a proxy, spraying, sessions, log integrity, log forgery, admin rules, `/healthz`, job ownership, decompression bombs | `tests/test_security.py` |
+| Password hashing and rules, permissions, role ceilings, last root, sign-in/out, `next=`, throttles, page and callback role checks, AI write-up refusal for viewers, `/setup` locality | `tests/test_auth.py` |
+| Google: state, nonce, PKCE, signatures, claims, domains, account matching, Drive tokens | `tests/test_google.py` (fake Google, real RSA signatures) |
+| Prompt-injection patterns, fencing, intent, reply cleaning | `tests/test_guard.py` |
+| Assistant permissions, can't approve, injection can't trigger actions, request numbers, chat ids, viewers refused | `tests/test_assistant.py` |
+| Lock on injection, locked sign-in, admin review and unlock, role ceilings for unlock, own words never lock | `tests/test_ai_lock.py` |
+| My files owner isolation, quota | `tests/test_library.py` |
+| Cookie lifetime and `__Host-` name, `Clear-Site-Data` and storage clearing, monitoring notice, `/privacy` content and escaping, no third-party requests, trimmed callback map, audit text log appended across restarts, account clean-up, upload and session retention, no `Server` header | `tests/test_privacy.py` |
+| Change requests: author/reviewer rules, conflicts, publish and rollback | `tests/test_changes.py` |
+
+**When adding a control:** add a test that proves the refusal (call the callback directly over HTTP with
+`tests/test_auth.py:_fire`, using a role that should be refused), not just that the happy path works.
+
+---
+
+## 16. Change log
+
+Newest first. One line per change to how security is handled: date, what changed, where.
+
+| Date | Change | Where |
+|---|---|---|
+| 2026-11-23 | Privacy and browser fixes (section 14, items 18–27): audit text copy in its own appended, rotated `logs/audit.log`; browser storage cleared at sign-out (`Clear-Site-Data`, `signin.js`, `auth.js`); public `/privacy` notice and sign-in monitoring notice; no `Server` header; account deletion removes My files, AI attachments and the Drive connection; `UPLOADS_RETENTION_DAYS`; browser-session cookie by default and `__Host-` over HTTPS; self-hosted fonts and a CSP naming only `'self'`; callback map trimmed by permission; ended sessions pruned at start-up. Section 12 rewritten | `auth/audit.py`, `dashboard/auth.py`, `dashboard/privacy.py`, `dashboard/security.py`, `models/retention.py`, `app.py`, `tests/test_privacy.py` |
+| 2026-11-23 | Living security model written from a full code review; new findings recorded in section 14 (items 1–9) | `docs/SECURITY_MODEL.md` |
+| 2026-11 | AI assistant safeguards expanded: per-run fences, screening with account lock and admin review/unlock, intent checks in code, reply cleaning | `ai/guard.py`, `dashboard/assistant.py`, `auth/users.py:lock` (commit 8557c9b) |
+| 2026-11 | Google sign-in (OIDC + PKCE) and Drive (`drive.file`, encrypted refresh tokens); private My files with owner checks | `auth/google.py`, `dashboard/google_auth.py`, `models/library.py` (commit 7957187) |
+| 2026-10-28 | Audit and hardening: activity log with HMAC chain, server-side sessions and idle timeout, security headers and hashed CSP, size limit, three-way throttles, password rules, `/setup` proxy check, debugger guard, decompression-bomb guard, `/healthz` trimmed, job ownership, cross-site refusal, CSV formula escaping | see `docs/SECURITY.md` |

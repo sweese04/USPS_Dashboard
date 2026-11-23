@@ -12,6 +12,7 @@
 - MAX_REQUEST_MB: bigger requests are refused before they're read into memory
   (the upload widgets' size limits only run in the browser).
 - Pages and data are marked no-store, so a shared computer's cache doesn't keep them.
+- Nothing is loaded from other sites: fonts are self-hosted (assets/fonts/), so the CSP names only 'self'.
 """
 from __future__ import annotations
 
@@ -32,8 +33,8 @@ INLINE_SCRIPT = re.compile(rb"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script>", re
 CSP = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-eval' {hashes}; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-    "font-src 'self' https://fonts.gstatic.com data:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "font-src 'self' data:; "
     "img-src 'self' data: blob:; "
     "connect-src 'self'; "
     "worker-src 'self' blob:; "

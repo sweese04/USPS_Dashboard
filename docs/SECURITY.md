@@ -1,5 +1,8 @@
 # Security audit and hardening
 
+> **Snapshot from 2026-10-28.** For how security works now, open gaps and the change log, see
+> [SECURITY_MODEL.md](SECURITY_MODEL.md), which is kept up to date.
+
 Audit of ChallengeX Analytics (Dash and Flask, SQLite accounts, DuckDB data, optional AI), 2026-10-28.
 It covers what was found, what was changed, how the app stands against MITRE's 2025 CWE Top 25 and the
 ATT&CK techniques that apply to a web dashboard, and what's left for whoever deploys it.

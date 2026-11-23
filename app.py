@@ -18,6 +18,7 @@ server = app.server
 
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+SERVER_IDENT = ""  # waitress's Server header: empty sends none, so responses don't name the server software
 
 
 def main() -> None:
@@ -36,7 +37,9 @@ def main() -> None:
             # Production server (gunicorn doesn't run on Windows); 8 threads serve a page's parallel callbacks.
             logging.getLogger(__name__).info("Serving on http://%s:%s (waitress)", settings.host, settings.port)
             # channel_timeout: a PDF with AI write-ups from a local model can take minutes to answer.
-            serve(server, host=settings.host, port=settings.port, threads=8, channel_timeout=900)
+            # ident="": no "Server: waitress" header (waitress adds one whenever the app doesn't, so removing the
+            # header in dashboard/security.py alone isn't enough).
+            serve(server, host=settings.host, port=settings.port, threads=8, channel_timeout=900, ident=SERVER_IDENT)
             return
     app.run(host=settings.host, port=settings.port, debug=debug)
 

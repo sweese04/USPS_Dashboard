@@ -25,16 +25,16 @@ import dash
 import duckdb
 from dash import Dash, html
 
-from auth.audit import AuditLog
+from auth.audit import AuditLog, attach_text_log
 from auth.users import UserStore
-from dashboard import auth, google_auth, security, theme  # noqa: F401  (theme registers the Plotly template)
-from dashboard.components import FONT_CSS
+from dashboard import auth, google_auth, privacy, security, theme  # noqa: F401  (theme registers the Plotly template)
 from dashboard.config import DATA_DIR, Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
 from dashboard.pages import PAGES, required_permission
 from models.publishing import DataService, start_history
 from models.repository import AnalyticsRepository, HdsFilters
 from models.library import LibraryStore
+from models.retention import prune_uploads
 from models.requests import RequestStore
 from models.schema import ensure_schema
 from utils.db import DuckDBManager, QueryCache
@@ -118,10 +118,16 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     atexit.register(db.close)
     repo = AnalyticsRepository(db)
     users = users or UserStore(cfg.users_db_path)
+    users.prune_sessions()  # ended sessions' addresses and browsers are kept 30 days
     activity = AuditLog(cfg.audit_db_path, auth.app_secret(cfg))
     activity.prune(cfg.audit_retention_days)
+    attach_text_log(cfg.audit_text_log, cfg.audit_retention_days)  # the log's out-of-band copy, appended across restarts
     data = DataService(db, versions, RequestStore(paths.workspace, audit=activity), repo, audit=activity)
     library = LibraryStore(paths.workspace, paths.uploads / "library", quota_bytes=cfg.library_quota_mb * 1024 * 1024, audit=activity)
+    pruned = prune_uploads(paths.uploads, cfg.uploads_retention_days)  # old upload copies and AI chat attachments (not My files)
+    if pruned:
+        activity.record("uploads pruned", category="security", username="system",
+                        detail={**pruned, "older_than_days": cfg.uploads_retention_days})
 
     app = Dash(
         __name__,
@@ -129,7 +135,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
         use_pages=True,
         pages_folder="",
         assets_folder=str(PACKAGE_DIR / "assets"),
-        external_stylesheets=[FONT_CSS],
+        # Fonts are self-hosted in assets/fonts/, which Dash loads with the other assets (no external stylesheets).
         suppress_callback_exceptions=True,  # page components mount after the shell
         meta_tags=[{"name": "viewport", "content": "width=device-width, initial-scale=1"}],
     )
@@ -137,6 +143,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     security.init_app(app.server, cfg)  # first, so cross-site and oversized requests are refused before anything else runs
     auth.init_app(app, cfg, users, activity)
     google_auth.init_app(app, cfg, users)  # Google sign-in and Drive; inert until GOOGLE_CLIENT_ID/SECRET are set
+    privacy.init_app(app, cfg)  # the public privacy notice at /privacy
     app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads, cx_library=library)
     app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
