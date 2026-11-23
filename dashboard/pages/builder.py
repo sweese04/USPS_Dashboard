@@ -16,8 +16,9 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from dashboard import change_view as cv
 from dashboard import indicator_view as iv
 from dashboard.auth import current_user
-from dashboard.components import callout, data_table, graph, page_header, panel
+from dashboard.components import Subpage, about_card, callout, data_table, graph, page_header, panel, step_nav, subpages
 from dashboard.library_view import save_button, saved_message
+from dashboard.sources_view import source_library
 from dashboard.state import FILTER_STORE, current_repo, library
 from models import changes, matching
 from models import indicators as ind
@@ -44,8 +45,8 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
     return html.Div([html.Label(label, className="field-label"), control], className=class_name)
 
 
-def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
-    """Start-from picker, the graph's details, add-a-line and combine panels, the lines table, preview and commit.
+def layout(file: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:
+    """Numbered steps: 1 Start (start from, the graph's details), 2 Lines (add and combine), 3 Preview & submit; About.
 
     `?file=<id>` reopens a graph draft saved in My files (only the signed-in user's own; anything else is ignored).
     """
@@ -63,27 +64,7 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
     graphs = [{"label": "A new graph", "value": NEW}] + [{"label": f"{i.topic} · {i.title}", "value": i.id} for i in ind.catalog(repo)]
     titles = [{"label": f"{t['title']} ({t['table_number']}, {t['reports']} editions)", "value": t["title_key"]}
               for t in repo.get_title_catalog().iter_rows(named=True)]
-    return html.Div(
-        [
-            page_header(
-                NAME,
-                "Build a new graph or table for the Topics page from data that is already published, or change one of the existing graphs.",
-                eyebrow="Data changes",
-                intro=[
-                    "A graph is made of lines, and each line is read from one row of one table. Because the Postal Service sometimes "
-                    "renamed tables and rows between reports, you can list the other names a table was printed under, and the line "
-                    "will join them into one series. You can also add combined lines, such as one line as a share of another, which "
-                    "are worked out year by year.",
-                    "Nothing you build here appears on the Topics page straight away. When you submit it, it becomes a change request "
-                    "that a reviewer checks; once they approve it, it is published in a new version of the data for everyone to see. "
-                    "To keep working on a graph later without submitting it, save a draft to My files.",
-                ],
-            ),
-            dcc.Store(id="gb-lines", data=[]),
-            dcc.Store(id="gb-id"),
-            dcc.Store(id="gb-draft", data=draft),                              # a draft opened from My files (?file=)
-            dcc.Store(id="gb-file", data=draft["file_id"] if draft else None),  # the My files item Save updates
-            draft_msg,
+    start = [
             panel("Start from", dcc.Dropdown(id="gb-load", options=graphs, value=NEW, clearable=False),
                   subtitle="Start with a blank graph, or pick a published graph to change it. Changes to a published graph are reviewed "
                            "in the same way as new graphs, and the current version stays on the Topics page until the change is approved."),
@@ -105,6 +86,9 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                     className="grid-3",
                 ),
             ),
+        step_nav("builder", "start", next_="lines"),
+    ]
+    lines = [
             html.Div(
                 [
                     panel(
@@ -137,7 +121,7 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                             ],
                             className="form-stack",
                         ),
-                        subtitle="Make a new line by adding, subtracting, dividing or taking shares of the lines above, worked out year by "
+                        subtitle="Make a new line by adding, subtracting, dividing or taking shares of the lines in the graph, worked out year by "
                                  "year. Only years that every chosen line has are included. You can hide the original lines if only the "
                                  "result should be drawn.",
                     ),
@@ -146,7 +130,12 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
             ),
             panel("Lines", html.Div([data_table("gb-lines-table"), html.Div(id="gb-lines-msg")], className="stack-sm"),
                   subtitle="Every line in the graph so far, with where it is read from. To remove a line, select the × at the start of its row."),
-            panel("Preview", html.Div([graph("gb-preview", height=360), data_table("gb-preview-table"), html.Div(id="gb-problems")],
+        step_nav("builder", "lines", back="start", next_="preview"),
+    ]
+    preview = [
+            panel("Preview", html.Div([graph("gb-preview", height=360), data_table("gb-preview-table"), html.Div(id="gb-problems"),
+                                       html.Details([html.Summary("Show the sources: the printed tables and their pages", className="details-summary"),
+                                                     html.Div(id="gb-sources")], className="details-box")],
                                       className="stack-sm"),
                   subtitle="The graph exactly as it will appear on its Topics page, drawn from every published report and year. Any "
                            "problems found, such as a line with no data, are listed underneath so you can fix them before submitting."),
@@ -155,6 +144,33 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                            "at any time and carry on where you left off."),
             cv.commit_panel("gb", extra_buttons=[html.Button("Request removal of this graph", id="gb-remove", className="btn btn-danger", n_clicks=0,
                                                              hidden=True)]),
+        step_nav("builder", "preview", back="lines"),
+    ]
+    info = [
+        about_card("About the Graph builder", [
+            "Build a new graph or table for the Topics page from data that is already published, or change one of the existing graphs.",
+            "A graph is made of lines, and each line is read from one row of one table. Because the Postal Service sometimes renamed "
+            "tables and rows between reports, you can list the other names a table was printed under, and the line will join them "
+            "into one series. You can also add combined lines, such as one line as a share of another, which are worked out year by year.",
+            "Nothing you build here appears on the Topics page straight away. When you submit it, it becomes a change request that a "
+            "reviewer checks; once they approve it, it is published in a new version of the data for everyone to see. To keep "
+            "working on a graph later without submitting it, save a draft to My files.",
+        ]),
+    ]
+    return html.Div(
+        [
+            page_header(NAME, "Build a new Topics graph or table from published data, or change an existing one.", eyebrow="Data changes"),
+            dcc.Store(id="gb-lines", data=[]),
+            dcc.Store(id="gb-id"),
+            dcc.Store(id="gb-draft", data=draft),                              # a draft opened from My files (?file=)
+            dcc.Store(id="gb-file", data=draft["file_id"] if draft else None),  # the My files item Save updates
+            draft_msg,
+            subpages("builder", [
+                Subpage("start", "Start", start),
+                Subpage("lines", "Lines", lines),
+                Subpage("preview", "Preview & submit", preview),
+                Subpage("about", "About", info),
+            ], tab, steps=True, label="Steps"),
         ],
         className="stack",
     )
@@ -331,6 +347,7 @@ def register_callbacks(app: Dash, repo) -> None:
         Output("gb-preview-table", "data"),
         Output("gb-preview-table", "columns"),
         Output("gb-problems", "children"),
+        Output("gb-sources", "children"),
         Input("gb-lines", "data"),
         Input("gb-title", "value"),
         Input("gb-topic", "value"),
@@ -343,14 +360,14 @@ def register_callbacks(app: Dash, repo) -> None:
         State("gb-note", "value"),
     )
     def preview(lines, title, topic, unit, percent, filter_state, graph_id, question, display, note):
-        """Any change -> the graph drawn as the Topics page will draw it, and its checks."""
+        """Any change -> the graph drawn as the Topics page will draw it, its checks, and the printed tables it reads from."""
         indicator = _indicator(lines, graph_id, title, topic, question, unit, percent, display, note)
         if indicator is None:
-            return iv.figure(iv.View(None, None, [])), [], [], callout("Add a line above and the preview will appear here.", tone="info")
+            return iv.figure(iv.View(None, None, [])), [], [], callout("Add a line in step 2 and the preview will appear here.", tone="info"), None
         view = iv.compute(repo, indicator, None, False, HdsFilters.from_state(filter_state))
         rows, columns = iv.table(view)
         problems = changes.check(repo, [changes.put_indicator(indicator)])
-        return iv.figure(view), rows, columns, cv.problems_view(problems)
+        return iv.figure(view), rows, columns, cv.problems_view(problems), iv.sources(view, source_library().available())
 
     @app.callback(
         Output("gb-result", "children"),

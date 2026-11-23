@@ -20,7 +20,7 @@ The venv is a **Windows** venv (`.venv/Scripts/python.exe`). From WSL, call it d
 WSL's own `python3` doesn't have the dependencies.
 
 ```bash
-.venv/Scripts/python.exe -m unittest discover -s tests      # ~60 s, 250+ tests, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # ~60 s, 270+ tests, must stay green
 USE_MOCK_DB=true .venv/Scripts/python.exe app.py           # synthetic data, http://localhost:8050
 .venv/Scripts/python.exe scripts/serve_check.py            # mock data + throwaway accounts (password check-pass-1) on :8061
 .venv/Scripts/python.exe scripts/docstring_check.py        # public code without a docstring
@@ -55,6 +55,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/tabular.py`, `matching.py` | Reading uploads/pastes into a grid; matching to published tables |
 | `models/library.py` | **My files**: each user's private Drive-style storage (folders, reports, charts, graph drafts, sheets) |
 | `models/retention.py` | What goes when an account is deleted (`purge_account`), and pruning old uploads (`prune_uploads`) |
+| `models/sources.py`, `dashboard/sources_view.py` | Which printed tables (report, PDF pages) a view's numbers came from; the report-PDF library and `/source-pdf/<report>`; source lists and links |
 | `dashboard/library_view.py` | The "Save to My files" button for charts; `dashboard/pages/files.py` is the page |
 | `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic), agent loop, write-ups, sheet scan |
 | `utils/db.py` | `DuckDBManager` (per-thread cursors, `switch()`), `QueryCache` |
@@ -107,6 +108,9 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   external service) updates the notice's template and `docs/SECURITY_MODEL.md` section 12 in the same change. Nothing may
   load from another site (fonts are self-hosted; the CSP names only `'self'`). Personal data a page keeps in the browser
   goes in session storage (cleared at sign-out), never local storage.
+- **Sources:** every view of table data shows where its numbers were printed (`models.sources` + `sources_view.sources_list` /
+  `source_line`; `docs/DEVELOPMENT.md` §5.9). Link PDFs only with `sources_view.pdf_href` (report id + page); report PDFs are found
+  by the file name recorded at extraction, never from browser input.
 - **Register page callbacks through the `app` the page is given** (`PermissionGatedApp`): that's what gates them and
   what hides them from the callback map (`/_dash-dependencies`) for accounts that can't open the page.
 - **AI assistant**: only the user's message is an instruction; tool results are data. A new tool that *changes* anything must call
@@ -132,14 +136,16 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 
 ## Adding a page
 
-1. Create `dashboard/pages/<name>.py` with `PATH`, `NAME`, `ICON`, `layout(**kwargs)`,
+1. Create `dashboard/pages/<name>.py` with `PATH`, `NAME`, `ICON`, `layout(tab="", **kwargs)`,
    `register_callbacks(app, repo)`, and `PERMISSION` / `SECTION` as needed (see
-   `dashboard/pages/__init__.py` for every option).
+   `dashboard/pages/__init__.py` for every option). Lay it out with `components.subpages`: a one-sentence header, the
+   working view as the first tab, explanation in an About tab last (`docs/DEVELOPMENT.md` §5.8 has the rules).
 2. Add it to `PAGES` (sidebar order) in `dashboard/pages/__init__.py`.
 3. Data-bound callbacks take `*STATE_INPUTS` (filter state + refresh) from `dashboard/state.py`. The sidebar filters were removed, so the
    filter state is always `{}` (every report and year); keep taking it so filtering still works if it comes back on a page.
 4. Optional `warm(repo, filters)` pre-fills the cache at startup.
-5. Add a role test in `tests/test_auth.py` (page and callbacks refused below its permission).
+5. Add a role test in `tests/test_auth.py` (page and callbacks refused below its permission), and the page's tabs to
+   `tests/test_subpages.py:ROOT_TABS` and `scripts/subpages_check.py:PAGES`.
 
 ## Gotchas
 
@@ -156,3 +162,9 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 - The activity log's text copy is `logs/audit.log` (appended, rotated daily). `logs/app.*.log` are console output and are
   overwritten on each `start.bat`. Tests point `AUDIT_TEXT_LOG` at a temp folder (`tests/support.py:MOCK`).
 - Start-up deletes upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS` (default 365; My files are never touched).
+- Source page numbers are positions in the PDF file (1-based, what `#page=N` opens), not the printed page numbers. Mock mode
+  writes stand-in PDFs so source links work there.
+- **Tabs:** every tab's content is in the page from the start (only hidden), so ids and callbacks don't change between tabs.
+  `?tab=` is untrusted (unknown keys open the first tab). A tab a role can't use is left out with `None`; if a callback
+  outputs into it, give other roles a hidden placeholder with the same id. Dash logs "Circular Dependencies" on every page;
+  it predates the tabs and is harmless.

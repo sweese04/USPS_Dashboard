@@ -462,6 +462,85 @@ class AnalyticsRepository:
             [title_keys, *params, measures, rows, rows, measures, title_keys],
         )
 
+    # -- sources: which printed tables supplied a view's numbers, and the report PDFs -----------
+
+    def get_report_documents(self) -> pl.DataFrame:
+        """One row per report edition: its PDF's file name, page count and fingerprint (SHA-256) as extracted."""
+        return self.db.query(
+            """
+            SELECT r.report_id, r.fiscal_year, r.title, r.source_file, r.page_count, r.sha256,
+                   (SELECT COUNT(*) FROM hds_tables t WHERE t.report_id = r.report_id) AS tables
+            FROM hds_reports r
+            ORDER BY r.fiscal_year, r.report_id
+            """
+        )
+
+    def get_table_sources(self, table_ids: list[str]) -> pl.DataFrame:
+        """Where each table was printed (report, number, title, pages, PDF file), and for tables added later through a change
+        request, which request and version (no PDF pages then)."""
+        if not table_ids:
+            return pl.DataFrame(schema={"table_id": pl.Utf8})
+        select = """
+            SELECT t.table_id, t.report_id, r.fiscal_year, t.table_number, t.part, t.title, t.page_start, t.page_end,
+                   r.source_file, r.page_count, t.source, t.change_id{change_cols}
+            FROM hds_tables t JOIN hds_reports r USING (report_id){change_join}
+            WHERE list_contains(?::VARCHAR[], t.table_id)
+            ORDER BY r.fiscal_year, t.report_id, t.page_start, t.table_id
+        """
+        try:
+            return self.db.query(select.format(change_cols=", c.request_id, c.version",
+                                               change_join=" LEFT JOIN hds_changes c ON c.change_id = t.change_id"), [list(table_ids)])
+        except duckdb.Error:  # a database made before version history (no hds_changes or change_id yet)
+            return self.db.query(select.replace(", t.source, t.change_id", "").format(change_cols="", change_join=""), [list(table_ids)])
+
+    def get_series_tables(self, title_key: str, row_keys: list[str], measure: str, filters: HdsFilters = NO_FILTERS, *,
+                          all_editions: bool = False) -> pl.DataFrame:
+        """The printed tables behind `get_compare_series` (same choice of values), with the years each one supplied."""
+        if not row_keys:
+            return pl.DataFrame(schema={"table_id": pl.Utf8, "y0": pl.Int32, "y1": pl.Int32})
+        where, params = filters.where()
+        latest = "" if all_editions else "QUALIFY row_number() OVER (PARTITION BY series, data_year ORDER BY fiscal_year DESC, table_id) = 1"
+        return self.db.query(
+            f"""
+            SELECT table_id, MIN(data_year) AS y0, MAX(data_year) AS y1
+            FROM (
+                SELECT data_year, table_id
+                FROM (
+                    SELECT data_year, fiscal_year, table_id,
+                        CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series
+                    FROM v_hds_values
+                    WHERE title_key = ? AND {MEASURE_SQL} = ? AND {where} AND value IS NOT NULL
+                )
+                WHERE list_contains(?::VARCHAR[], series)
+                {latest}
+            )
+            GROUP BY table_id
+            """,
+            [title_key, measure, *params, row_keys],
+        )
+
+    def get_category_tables(self, title_key: str, measure: str, filters: HdsFilters = NO_FILTERS) -> pl.DataFrame:
+        """Every printed table of `title_key` that has values in `measure`, with the years each covers (the Category tracker's sources)."""
+        where, params = filters.where()
+        return self.db.query(
+            f"""
+            SELECT table_id, MIN(data_year) AS y0, MAX(data_year) AS y1
+            FROM v_hds_values
+            WHERE title_key = ? AND {MEASURE_SQL} = ? AND {where} AND value IS NOT NULL
+            GROUP BY table_id
+            """,
+            [title_key, measure, *params],
+        )
+
+    def get_tables_by_number(self, pairs: list[str]) -> pl.DataFrame:
+        """Tables named as "report_id|table_number" (how the Topics graphs record their values' sources), every part of each."""
+        if not pairs:
+            return pl.DataFrame(schema={"table_id": pl.Utf8, "report_id": pl.Utf8, "table_number": pl.Utf8})
+        return self.db.query(
+            "SELECT table_id, report_id, table_number FROM hds_tables WHERE list_contains(?::VARCHAR[], report_id || '|' || table_number)",
+            [list(pairs)],
+        )
+
     # -- published graphs and change history ------------------------------------
 
     def get_indicator_definitions(self) -> list[tuple[str, Optional[str]]]:

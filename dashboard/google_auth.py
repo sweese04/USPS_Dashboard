@@ -40,6 +40,7 @@ LOGIN_PATH, DRIVE_PATH, CALLBACK_PATH = "/auth/google/login", "/auth/google/driv
 PUBLIC_PATHS = (LOGIN_PATH, CALLBACK_PATH)
 FLOW_SECONDS = 600
 SIGNUP_ROLES = ("viewer", "analyst", "reviewer")
+FILES_DRIVE_TAB = "/files?tab=drive"  # where a Drive connection (or its failure) lands: My files, Google Drive tab
 
 
 def google_config(cfg: Settings) -> google.GoogleConfig:
@@ -150,7 +151,7 @@ def _finish_drive(flow: dict, identity: google.Identity, tokens: dict):
     current_app.extensions["cx_drive"].save(user.id, refresh, identity.email)
     auth.audit("connect google drive", category="files", detail={"google_account": identity.email})
     session["files_notice"] = f"Google Drive is connected to {identity.email}. To save a copy there, select a report or spreadsheet below and choose Save to Google Drive."
-    return redirect("/files")
+    return redirect(FILES_DRIVE_TAB)
 
 
 def _refuse(identity: google.Identity, message: str, reason: str, user=None):
@@ -163,7 +164,7 @@ def _fail(purpose: str, message: str):
     """Back to where the person started, with `message` shown there (kept in the signed session, not the URL)."""
     if purpose == "drive":
         session["files_notice"] = message
-        return redirect("/files")
+        return redirect(FILES_DRIVE_TAB)
     session["google_error"] = message
     return redirect("/login")
 

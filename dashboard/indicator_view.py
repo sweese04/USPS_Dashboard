@@ -13,11 +13,13 @@ import polars as pl
 from dash import dcc, html
 
 from dashboard.components import table_columns
+from dashboard.sources_view import sources_list
 from dashboard.charts import forecast_figure
 from dashboard.theme import empty_figure, restyle
 from models import forecast as fc
 from models import indicators as ind
 from models.repository import AnalyticsRepository, HdsFilters
+from models.sources import stitched_sources
 
 HORIZON = 5
 FORECAST_CAVEAT = ("Forecasts are drawn as dashed lines, with a shaded band showing the range the value is 80% likely to fall within. "
@@ -40,6 +42,7 @@ class View:
     results: dict[str, fc.ForecastResult] = field(default_factory=dict)  # history (+ forecast when on) per chosen line
     notes: list[str] = field(default_factory=list)                        # forecast warnings
     forecast: bool = False
+    sources: list = field(default_factory=list)                           # models.sources.Source: the printed tables behind the chosen lines
 
     @property
     def caveats(self) -> list[str]:
@@ -64,6 +67,7 @@ def compute(repo: AnalyticsRepository, indicator: ind.Indicator, lines: Optional
     wanted = lines if lines is not None else [line.name for line in indicator.shown_lines]
     chosen = [n for n in wanted if n in by_line]
     view = View(indicator, df, chosen, forecast=forecast)
+    view.sources = stitched_sources(repo, df.filter(pl.col("line").is_in(chosen))) if chosen else []
     latest = repo.get_latest_data_year() if forecast else None
     for name in chosen:
         part = by_line[name]
@@ -110,19 +114,15 @@ def source_rows(df: pl.DataFrame) -> list[tuple[str, int, int, list[str]]]:
     return [tuple(row) for row in by_table.sort("y0").iter_rows()]
 
 
-def sources(df: pl.DataFrame) -> html.Div:
-    """Which report tables supplied the numbers, so anyone can check them in the analyst pages."""
-    items = []
-    for number, y0, y1, reports in source_rows(df):
-        span = f"{reports[0]}" if len(reports) == 1 else f"{reports[0]}–{reports[-1]} ({len(reports)} reports)"
-        items.append(html.Li([html.Strong(f"Table {number}"), f": years {y0}–{y1}, from {span}"]))
+def sources(view: View, available: set[str]) -> html.Div:
+    """Which printed tables supplied the numbers shown, with their pages and links to open each report's PDF there."""
     return html.Div(
         [
-            html.P("These numbers are joined together from the Household Diary Study tables listed below. Most years were printed "
-                   "in more than one report, because each report repeats some earlier years for comparison. When that happens, the "
-                   "newest report's value is used, since later reports include any corrections the Postal Service made.",
-                   className="guide-text"),
-            html.Ul(items, className="guide-list") if items else html.P("No values have been published for these lines yet.", className="guide-text"),
+            sources_list(view.sources, available, empty="No values have been published for these lines yet.", intro=(
+                "These numbers are joined together from the Household Diary Study tables listed below, one entry for each report "
+                "that supplied a year. Most years were printed in more than one report, because each report repeats some earlier "
+                "years for comparison; the newest report's value is used, since later reports include any corrections the Postal "
+                "Service made. Open a report at the table's page to check any number against the original.")),
             html.P(["To see every row exactly as it was printed, open ", dcc.Link("Compare Across Years", href="/compare"),
                     " in the analyst workspace and pick the same table."], className="guide-text"),
         ]

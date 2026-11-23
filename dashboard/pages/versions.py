@@ -4,7 +4,7 @@ from __future__ import annotations
 from dash import Dash, Input, Output, State, dcc, html, no_update
 
 from dashboard.auth import current_user
-from dashboard.components import callout, data_table, page_header, panel
+from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
 from dashboard.state import data_service
 from models.requests import RequestError
 from utils.versions import VersionError
@@ -27,26 +27,16 @@ COLUMNS = [
 ]
 
 
-def layout(**_kwargs) -> html.Div:
-    """Version history, plus the roll-back panel for root."""
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: History, Roll back (root only: the tab isn't drawn for anyone else), About."""
     user = current_user()
-    parts = [
-        page_header(
-            NAME,
-            "A complete history of the data. Every time a reviewer approves a change request, a new version of the data is "
-            "published, and every earlier version is kept.",
-            eyebrow="Data changes",
-            intro="Nobody edits the live data directly. Each change is written as a request, checked by a reviewer, and then "
-                  "published as a whole new version, which keeps a permanent record of who changed what and when. Because old "
-                  "versions are never deleted, any mistake can be undone by switching back to an earlier version.",
-        ),
-        dcc.Store(id="ver-changed", data=0),
+    history = [
         panel("History", data_table("ver-table", page_size=25),
               subtitle="Every published version, newest first, with who wrote the change, who approved it, and a summary of what changed. "
                        "The version marked live is the one everyone is currently seeing."),
     ]
-    if user and user.can("rollback"):
-        parts.append(panel(
+    rollback = [
+        panel(
             "Roll back",
             html.Div(
                 [
@@ -60,8 +50,29 @@ def layout(**_kwargs) -> html.Div:
                 ],
                 className="form-stack",
             ),
-        ))
-    return html.Div(parts, className="stack")
+        ),
+    ]
+    info = [
+        about_card("About Data versions", [
+            "A complete history of the data. Every time a reviewer approves a change request, a new version of the data is "
+            "published, and every earlier version is kept.",
+            "Nobody edits the live data directly. Each change is written as a request, checked by a reviewer, and then published as "
+            "a whole new version, which keeps a permanent record of who changed what and when. Because old versions are never "
+            "deleted, any mistake can be undone by switching back to an earlier version (the root account does this under Roll back).",
+        ]),
+    ]
+    return html.Div(
+        [
+            page_header(NAME, "Every published version of the data, who changed it and who approved it.", eyebrow="Data changes"),
+            dcc.Store(id="ver-changed", data=0),
+            subpages("versions", [
+                Subpage("history", "History", history),
+                Subpage("rollback", "Roll back", rollback) if user and user.can("rollback") else None,
+                Subpage("about", "About", info),
+            ], tab),
+        ],
+        className="stack",
+    )
 
 
 def register_callbacks(app: Dash, repo) -> None:

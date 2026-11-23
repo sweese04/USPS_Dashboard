@@ -27,7 +27,7 @@ from flask import current_app, session
 
 from auth import google
 from dashboard.auth import audit, can, current_user
-from dashboard.components import callout, data_table, page_header, panel
+from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
 from dashboard.google_auth import drive_tokens
 from dashboard.library_view import clean_figure
 from dashboard.state import library
@@ -52,77 +52,82 @@ COLUMNS = [
 ]
 
 
-def layout(**_kwargs) -> html.Div:
-    """Toolbar (path, view, new folder, upload), the item list, and the selected item's panel."""
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Files (toolbar, list and the selected item's panel), Google Drive (when Google is set up), About."""
     table = data_table("files-table", page_size=50)
     table.style_cell_conditional = [{"if": {"column_id": "name"}, "fontWeight": "600"}]
+    drive = _drive_panel()
+    files = [
+        html.Section(
+            [
+                html.Div([html.Nav(id="files-crumbs", className="files-crumbs", **{"aria-label": "Folder path"}),
+                          html.Span(id="files-usage", className="topbar-meta files-usage")], className="files-bar"),
+                dcc.RadioItems(id="files-view", options=VIEWS, value="browse", inline=True, className="chart-types"),
+                html.Div(
+                    [
+                        dcc.Input(id="files-folder-name", className="text-input", placeholder="Name for a new folder", debounce=False),
+                        html.Button("New folder", id="files-new-folder", className="btn btn-ghost", n_clicks=0),
+                        dcc.Upload(html.Button("⤒  Upload", className="btn btn-primary", type="button"), id="files-upload", multiple=True,
+                                   max_size=MAX_FILE, accept=",".join(SHEET_SUFFIXES + (".pdf",))),
+                    ],
+                    className="filter-actions files-tools",
+                ),
+                html.P(f"Upload spreadsheets (CSV or Excel) and PDFs up to {MAX_FILE // 2**20} MB each into the open folder. Select a "
+                       "folder to open it, or any other item to see it and rename, move, download or delete it.", className="guide-text"),
+                html.Div(id="files-msg"),
+                table,
+            ],
+            className="card panel stack-sm",
+        ),
+        html.Section(
+            [
+                html.Div(id="files-detail"),
+                html.Div(
+                    [
+                        html.Div([html.Button("⤓ Download", id="files-download-btn", className="btn btn-primary", n_clicks=0, hidden=True),
+                                  html.Button("Save to Google Drive", id="files-drive-save", className="btn btn-ghost", n_clicks=0, hidden=True)],
+                                 className="filter-actions"),
+                        dcc.Loading(html.Div(id="files-drive-msg"), type="dot"),
+                        html.Div([html.Label("Rename", className="field-label", htmlFor="files-rename-to"),
+                                  dcc.Input(id="files-rename-to", className="text-input"),
+                                  html.Button("Rename", id="files-rename", className="btn btn-ghost", n_clicks=0)], className="files-manage-row"),
+                        html.Div([html.Label("Move to", className="field-label", htmlFor="files-move-to"),
+                                  dcc.Dropdown(id="files-move-to", clearable=False),
+                                  html.Button("Move", id="files-move", className="btn btn-ghost", n_clicks=0)], className="files-manage-row"),
+                        dcc.ConfirmDialogProvider(html.Button("Delete", className="btn btn-danger"), id="files-delete",
+                                                  message="Delete this permanently? Deleting a folder also deletes everything inside it. This can't be undone."),
+                    ],
+                    className="form-stack",
+                ),
+            ],
+            # The controls stay in the page (hidden until something is picked) so the callbacks that read them always can.
+            id="files-detail-card", className="card panel stack-sm", hidden=True,
+        ),
+    ]
+    info = [
+        about_card("About My files", [
+            "Your own private space for the work you do in the dashboard: PDF reports, saved charts, graph drafts and spreadsheets. "
+            "Everything here is kept with your account, so it is still here the next time you sign in.",
+            "Work arrives here in several ways. The Reports page keeps a copy of each report you build, the \"Save to My files\" "
+            "button beside charts on Topics, Compare and Future Insights keeps a chart exactly as you had it, and the Graph builder "
+            "can save a draft to finish later. You can also upload your own spreadsheets and PDFs.",
+            "Only you can see your files; not even administrators can open them from the dashboard. Organize them into folders, or "
+            "use the buttons above the list to see every report, chart, draft or spreadsheet at once wherever it is filed.",
+        ]),
+    ]
     return html.Div(
         [
-            page_header(
-                NAME,
-                "Your own private space for the work you do in the dashboard: PDF reports, saved charts, graph drafts and "
-                "spreadsheets. Everything here is kept with your account, so it is still here the next time you sign in.",
-                eyebrow="Explore",
-                intro=[
-                    "Work arrives here in several ways. The Reports page keeps a copy of each report you build, the \"Save to My "
-                    "files\" button beside charts on Topics, Compare and Future Insights keeps a chart exactly as you had it, and the "
-                    "Graph builder can save a draft to finish later. You can also upload your own spreadsheets and PDFs.",
-                    "Only you can see your files; not even administrators can open them from the dashboard. Organize them into "
-                    "folders, or use the tabs to see every report, chart, draft or spreadsheet at once wherever it is filed.",
-                ],
-            ),
+            page_header(NAME, "Your private space for reports, saved charts, graph drafts and spreadsheets.", eyebrow="Explore"),
             _notice(),
-            _drive_panel(),
             dcc.Store(id="files-folder", storage_type="session"),  # open folder id (None: top level)
             dcc.Store(id="files-selected"),                        # selected item id
             dcc.Store(id="files-changed", data=0),
             dcc.Download(id="files-download"),
-            html.Section(
-                [
-                    html.Div([html.Nav(id="files-crumbs", className="files-crumbs", **{"aria-label": "Folder path"}),
-                              html.Span(id="files-usage", className="topbar-meta files-usage")], className="files-bar"),
-                    dcc.RadioItems(id="files-view", options=VIEWS, value="browse", inline=True, className="chart-types"),
-                    html.Div(
-                        [
-                            dcc.Input(id="files-folder-name", className="text-input", placeholder="Name for a new folder", debounce=False),
-                            html.Button("New folder", id="files-new-folder", className="btn btn-ghost", n_clicks=0),
-                            dcc.Upload(html.Button("⤒  Upload", className="btn btn-primary", type="button"), id="files-upload", multiple=True,
-                                       max_size=MAX_FILE, accept=",".join(SHEET_SUFFIXES + (".pdf",))),
-                        ],
-                        className="filter-actions files-tools",
-                    ),
-                    html.P(f"You can upload spreadsheets (CSV or Excel) and PDF files up to {MAX_FILE // 2**20} MB each; they go into the "
-                           "folder you have open. Select a folder in the list to open it, or select any other item to see it and to "
-                           "rename, move, download or delete it.", className="guide-text"),
-                    html.Div(id="files-msg"),
-                    table,
-                ],
-                className="card panel stack-sm",
-            ),
-            html.Section(
-                [
-                    html.Div(id="files-detail"),
-                    html.Div(
-                        [
-                            html.Div([html.Button("⤓ Download", id="files-download-btn", className="btn btn-primary", n_clicks=0, hidden=True),
-                                      html.Button("Save to Google Drive", id="files-drive-save", className="btn btn-ghost", n_clicks=0, hidden=True)],
-                                     className="filter-actions"),
-                            dcc.Loading(html.Div(id="files-drive-msg"), type="dot"),
-                            html.Div([html.Label("Rename", className="field-label", htmlFor="files-rename-to"),
-                                      dcc.Input(id="files-rename-to", className="text-input"),
-                                      html.Button("Rename", id="files-rename", className="btn btn-ghost", n_clicks=0)], className="files-manage-row"),
-                            html.Div([html.Label("Move to", className="field-label", htmlFor="files-move-to"),
-                                      dcc.Dropdown(id="files-move-to", clearable=False),
-                                      html.Button("Move", id="files-move", className="btn btn-ghost", n_clicks=0)], className="files-manage-row"),
-                            dcc.ConfirmDialogProvider(html.Button("Delete", className="btn btn-danger"), id="files-delete",
-                                                      message="Delete this permanently? Deleting a folder also deletes everything inside it. This can't be undone."),
-                        ],
-                        className="form-stack",
-                    ),
-                ],
-                # The controls stay in the page (hidden until something is picked) so the callbacks that read them always can.
-                id="files-detail-card", className="card panel stack-sm", hidden=True,
-            ),
+            subpages("files", [
+                Subpage("files", "Files", files),
+                Subpage("drive", "Google Drive", [drive]) if drive is not None else None,
+                Subpage("about", "About", info),
+            ], tab),
         ],
         className="stack",
     )

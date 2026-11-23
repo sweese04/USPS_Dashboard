@@ -1,6 +1,7 @@
 """Reusable layout primitives. Styling lives in assets/styles.css, not inline."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
@@ -52,6 +53,103 @@ def page_header(title: str, subtitle: str, eyebrow: str = "Household Diary Study
         ],
         className="page-header",
     )
+
+
+# --- Sub-pages: the tab bar under a page's header ------------------------------------------------------------------
+#
+# Every tab's content is in the layout from the start and only hidden, so component ids, callbacks and what a person has
+# picked all survive switching tabs. One clientside callback in the shell (layout.register_shell_callbacks, JS in
+# assets/subpages.js) switches the tabs of every page by their pattern-matching ids, and keeps the tab in the URL
+# (?tab=<key>), so a refresh, the back button or a shared link lands on the same tab. Pages read it from their layout's
+# `tab` keyword. Tabs a role can't use are simply left out of the list (their callbacks are still checked on the server).
+
+SUBPAGE_TAB, SUBPAGE_PANEL, SUBPAGE_GOTO = "cx-tab", "cx-panel", "cx-goto"
+
+
+@dataclass(frozen=True)
+class Subpage:
+    """One tab: its URL key, label, content, and optionally the id of a badge (a count a callback fills in)."""
+    key: str
+    label: str
+    content: Any
+    badge: Optional[str] = None
+
+
+def subpage_tab_id(group: str, key: str) -> dict:
+    """The pattern-matching id of a tab button (a server callback can switch tabs by setting its n_clicks)."""
+    return {"type": SUBPAGE_TAB, "group": group, "tab": key}
+
+
+def bump_clicks(clicks: Any) -> int:
+    """One more than a tab's n_clicks (from the browser, so anything that isn't a whole number counts as 0): a server callback
+    returns this as the tab's n_clicks to switch to it."""
+    return (clicks if isinstance(clicks, int) and not isinstance(clicks, bool) and clicks >= 0 else 0) + 1
+
+
+def _tab_class(index: int, current: int) -> str:
+    """The same classes the clientside switcher sets: active, and done (steps before the current one)."""
+    return "cx-tab" + (" is-active" if index == current else " is-done" if index < current else "")
+
+
+def subpages(group: str, pages: list[Optional[Subpage]], active: Optional[str] = None, *, steps: bool = False,
+             label: str = "Sections of this page") -> html.Div:
+    """A tab bar and its panels. `active` comes from the URL's ?tab= (untrusted: an unknown key opens the first tab).
+
+    `None` entries are skipped, so a page can write `Subpage(...) if user.can("rollback") else None`. `steps=True` numbers
+    the tabs for a workflow (Add data, Graph builder); pair it with `step_nav` buttons at the end of each step.
+    """
+    pages = [p for p in pages if p is not None]
+    keys = [p.key for p in pages]
+    current = keys.index(active) if active in keys else 0
+    tabs = []
+    for i, page in enumerate(pages):
+        children = [html.Span(str(i + 1), className="cx-step-num", **{"aria-hidden": "true"})] if steps else []
+        children.append(html.Span(page.label, className="cx-tab-label"))
+        if page.badge:
+            children.append(html.Span(id=page.badge, className="cx-tab-badge"))
+        tabs.append(html.Button(children, id=subpage_tab_id(group, page.key), n_clicks=0, type="button", role="tab",
+                                className=_tab_class(i, current), **{"aria-selected": "true" if i == current else "false",
+                                                                    "data-tab": page.key}))
+    bar = html.Div(tabs, className="cx-tabs" + (" cx-steps" if steps else ""), role="tablist", **{"aria-label": label})
+    panels = [html.Div(page.content, id={"type": SUBPAGE_PANEL, "group": group, "tab": page.key}, hidden=i != current,
+                       role="tabpanel", className="cx-panel stack") for i, page in enumerate(pages)]
+    return html.Div([bar, *panels], className="cx-subpages", **{"data-group": group})
+
+
+def step_nav(group: str, here: str, back: Optional[str] = None, next_: Optional[str] = None, next_label: str = "Next") -> html.Div:
+    """Back / Next buttons at the bottom of a step (they switch tabs through the same clientside callback)."""
+    buttons = []
+    if back:
+        buttons.append(html.Button("‹ Back", id={"type": SUBPAGE_GOTO, "group": group, "tab": back, "from": here}, n_clicks=0,
+                                   type="button", className="btn btn-ghost"))
+    if next_:
+        buttons.append(html.Button(f"{next_label} ›", id={"type": SUBPAGE_GOTO, "group": group, "tab": next_, "from": here}, n_clicks=0,
+                                   type="button", className="btn btn-primary step-next"))
+    return html.Div(buttons, className="step-nav")
+
+
+def context_line(line_id: str) -> html.Div:
+    """The "Showing: ..." line at the top of a tab that depends on choices made on another tab (a callback fills it)."""
+    return html.Div(id=line_id, className="context-line", role="status")
+
+
+def showing(title: str, *details: Any) -> list:
+    """The children of a context line: "Showing <title> · detail · detail" (empty details are skipped)."""
+    rest = [str(d) for d in details if d not in (None, "", [])]
+    return [html.Span("Showing ", className="context-label"), html.Strong(title)] + ([" · " + " · ".join(rest)] if rest else [])
+
+
+def short_list(items: Any, limit: int = 4) -> str:
+    """Row names for a context line: the last part of each ("Group › Row" -> "Row"), the first few, then "and N more"."""
+    names = [str(i).split(" › ")[-1] for i in (items if isinstance(items, list) else [items] if items else [])]
+    return ", ".join(names[:limit]) + (f" and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def about_card(title: str, paragraphs: Any, *, subtitle: Optional[str] = None) -> html.Section:
+    """A card of explanation for an About tab: `paragraphs` is a string, a list of strings, or ready-made components."""
+    items = [paragraphs] if isinstance(paragraphs, str) else list(paragraphs or [])
+    body = [html.P(t, className="guide-text") if isinstance(t, str) else t for t in items]
+    return panel(title, html.Div(body, className="guide"), subtitle=subtitle, class_name="about-card")
 
 
 def explainer(sections: list[tuple[str, Any]], lead: Optional[str] = None) -> html.Div:

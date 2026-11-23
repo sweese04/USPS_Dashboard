@@ -18,7 +18,7 @@ from dash import Dash, Input, Output, State, dcc, html, no_update
 from auth.audit import CATEGORIES, OUTCOMES, Filters
 from auth.users import ROLE_LABELS, assignable_roles
 from dashboard.auth import audit, audit_log, current_user, user_store
-from dashboard.components import callout, data_table, kpi_card, page_header, panel
+from dashboard.components import Subpage, about_card, callout, data_table, kpi_card, page_header, panel, subpages
 
 PATH = "/audit"
 NAME = "Activity log"
@@ -58,96 +58,119 @@ FLAGGED = [
 ]
 
 
-def layout(**_kwargs) -> html.Div:
-    """KPI tiles, filters and actions, the event table, and who is signed in now."""
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Events (KPIs, filters, the table), Signed in now, Log integrity & export, About."""
     events = data_table("audit-table", page_size=50)
     events.style_data_conditional = FLAGGED
     events.style_cell_conditional = [{"if": {"column_id": "detail"}, "maxWidth": "420px", "fontSize": "12px"}]
+    events_tab = [
+        html.Div(
+            [
+                kpi_card("audit-kpi-signins", "Sign-ins", "Successful sign-ins during the chosen period", icon="→", accent=0),
+                kpi_card("audit-kpi-failed", "Failed sign-ins", "Wrong passwords and accounts locked after repeated attempts", icon="✕", accent=1),
+                kpi_card("audit-kpi-denied", "Refused actions", "Times someone asked for something their role doesn't allow", icon="⊘", accent=2),
+                kpi_card("audit-kpi-users", "Active people", "People who did anything at all during the period", icon="◉", accent=3),
+            ],
+            className="kpi-grid",
+        ),
+        panel(
+            "Find activity",
+            subtitle="Narrow the log by period, person, kind of activity and outcome, or search for an action, page, network address "
+                     "or detail. The list refreshes itself every 30 seconds.",
+            body=html.Div(
+                [
+                    html.Div(
+                        [
+                            _field("Period", dcc.Dropdown(id="audit-period", options=PERIOD_OPTIONS, value="24h", clearable=False)),
+                            _field("Person", dcc.Dropdown(id="audit-user", placeholder="Everyone")),
+                            _field("Kind", dcc.Dropdown(id="audit-category", options=[{"label": v, "value": k} for k, v in CATEGORIES.items()],
+                                                        placeholder="Every kind")),
+                            _field("Outcome", dcc.Dropdown(id="audit-outcome", options=[{"label": o.title(), "value": o} for o in OUTCOMES],
+                                                           placeholder="Any outcome")),
+                            _field("Search", dcc.Input(id="audit-search", className="text-input", debounce=True,
+                                                       placeholder="Search for an action, page, address or detail")),
+                        ],
+                        className="audit-filters",
+                    ),
+                    html.Div([html.Button("Refresh", id="audit-refresh", className="btn btn-ghost", n_clicks=0)], className="filter-actions"),
+                ],
+                className="form-stack",
+            ),
+        ),
+        panel("Events", html.Div([html.P(id="audit-count", className="guide-text"), events]),
+              subtitle="The matching entries, newest first. Shaded rows were refused or failed."),
+    ]
+    sessions = [
+        panel(
+            "Signed in now",
+            html.Div(
+                [
+                    data_table("audit-sessions"),
+                    html.Div(
+                        [
+                            html.Div(_field("Session", dcc.Dropdown(id="audit-session-pick", placeholder="Pick a session to end")),
+                                     className="audit-session-pick"),
+                            dcc.ConfirmDialogProvider(html.Button("End session", className="btn btn-danger"), id="audit-end",
+                                                      message="End this session? The person using that browser will be signed out on their next click."),
+                        ],
+                        className="filter-actions audit-session-actions",
+                    ),
+                    html.P("Ending a session signs that one browser out. Sessions also end on their own after a period without "
+                           "activity, when the person signs out, and when their password is reset or their account is disabled. To "
+                           "cut off someone's access completely, disable their account on the Users page.", className="guide-text"),
+                    html.Div(id="audit-session-msg"),
+                ],
+                className="form-stack",
+            ),
+            subtitle="Everyone who is currently signed in, in every browser, with when they signed in and when they were last active.",
+        ),
+    ]
+    integrity = [
+        panel(
+            "Log integrity and export",
+            html.Div(
+                [
+                    html.P("Entries can't be quietly edited or deleted. Each one is sealed with a code that depends on every entry "
+                           "before it, so changing, adding or removing any entry breaks the chain. The check tests the whole chain "
+                           "from the beginning.", className="guide-text"),
+                    html.P("Export saves the entries that match the filters on the Events tab (up to 50,000) as a spreadsheet file. "
+                           "Values that a spreadsheet could run as formulas are made safe first.", className="guide-text"),
+                    html.Div(
+                        [
+                            html.Button("Check the log hasn't been edited", id="audit-verify", className="btn btn-primary", n_clicks=0),
+                            html.Button("Export CSV", id="audit-export", className="btn btn-ghost", n_clicks=0),
+                        ],
+                        className="filter-actions",
+                    ),
+                    html.Div(id="audit-msg"),
+                ],
+                className="form-stack",
+            ),
+        ),
+    ]
+    info = [
+        about_card("About the Activity log", [
+            "A permanent record of everything people do in the dashboard: every sign-in, page visit, control used and change, with "
+            "the newest first.",
+            "Use this page to answer questions such as who changed a value, who tried to open a page their role doesn't allow, or "
+            "whether someone has been guessing passwords. Entries that were refused or failed are shaded so they stand out. The log "
+            "records which control or file was used, but never the values people typed or their passwords.",
+            "A copy of every entry is also written to a text file on the server (logs/audit.log), so the record survives even if "
+            "this database is damaged.",
+        ]),
+    ]
     return html.Div(
         [
-            page_header(
-                NAME,
-                "A permanent record of everything people do in the dashboard: every sign-in, page visit, control used and change, "
-                "with the newest first.",
-                eyebrow="Administration",
-                intro=[
-                    "Use this page to answer questions such as who changed a value, who tried to open a page their role doesn't allow, "
-                    "or whether someone has been guessing passwords. Entries that were refused or failed are shaded so they stand out. "
-                    "The log records which control or file was used, but never the values people typed or their passwords.",
-                    "Entries can't be quietly edited or deleted. Each one is sealed with a code that depends on every entry before it, "
-                    "so changing, adding or removing any entry breaks the chain; the \"Check the log hasn't been edited\" button "
-                    "tests the whole chain from the beginning.",
-                ],
-            ),
+            page_header(NAME, "A permanent record of every sign-in, page visit, control used and change.", eyebrow="Administration"),
             dcc.Store(id="audit-changed", data=0),
             dcc.Interval(id="audit-poll", interval=30_000),
             dcc.Download(id="audit-download"),
-            html.Div(
-                [
-                    kpi_card("audit-kpi-signins", "Sign-ins", "Successful sign-ins during the chosen period", icon="→", accent=0),
-                    kpi_card("audit-kpi-failed", "Failed sign-ins", "Wrong passwords and accounts locked after repeated attempts", icon="✕", accent=1),
-                    kpi_card("audit-kpi-denied", "Refused actions", "Times someone asked for something their role doesn't allow", icon="⊘", accent=2),
-                    kpi_card("audit-kpi-users", "Active people", "People who did anything at all during the period", icon="◉", accent=3),
-                ],
-                className="kpi-grid",
-            ),
-            panel(
-                "Find activity",
-                subtitle="Narrow the log by period, person, kind of activity and outcome, or search for an action, page, network address "
-                         "or detail. The list refreshes itself every 30 seconds.",
-                body=html.Div(
-                    [
-                        html.Div(
-                            [
-                                _field("Period", dcc.Dropdown(id="audit-period", options=PERIOD_OPTIONS, value="24h", clearable=False)),
-                                _field("Person", dcc.Dropdown(id="audit-user", placeholder="Everyone")),
-                                _field("Kind", dcc.Dropdown(id="audit-category", options=[{"label": v, "value": k} for k, v in CATEGORIES.items()],
-                                                            placeholder="Every kind")),
-                                _field("Outcome", dcc.Dropdown(id="audit-outcome", options=[{"label": o.title(), "value": o} for o in OUTCOMES],
-                                                               placeholder="Any outcome")),
-                                _field("Search", dcc.Input(id="audit-search", className="text-input", debounce=True,
-                                                           placeholder="Search for an action, page, address or detail")),
-                            ],
-                            className="audit-filters",
-                        ),
-                        html.Div(
-                            [
-                                html.Button("Refresh", id="audit-refresh", className="btn btn-ghost", n_clicks=0),
-                                html.Button("Export CSV", id="audit-export", className="btn btn-ghost", n_clicks=0),
-                                html.Button("Check the log hasn't been edited", id="audit-verify", className="btn btn-ghost", n_clicks=0),
-                            ],
-                            className="filter-actions",
-                        ),
-                        html.Div(id="audit-msg"),
-                    ],
-                    className="form-stack",
-                ),
-            ),
-            panel("Events", html.Div([html.P(id="audit-count", className="guide-text"), events]),
-                  subtitle="The matching entries, newest first. Shaded rows were refused or failed."),
-            panel(
-                "Signed in now",
-                html.Div(
-                    [
-                        data_table("audit-sessions"),
-                        html.Div(
-                            [
-                                html.Div(_field("Session", dcc.Dropdown(id="audit-session-pick", placeholder="Pick a session to end")),
-                                         className="audit-session-pick"),
-                                dcc.ConfirmDialogProvider(html.Button("End session", className="btn btn-danger"), id="audit-end",
-                                                          message="End this session? The person using that browser will be signed out on their next click."),
-                            ],
-                            className="filter-actions audit-session-actions",
-                        ),
-                        html.P("Ending a session signs that one browser out. Sessions also end on their own after a period without "
-                               "activity, when the person signs out, and when their password is reset or their account is disabled. To "
-                               "cut off someone's access completely, disable their account on the Users page.", className="guide-text"),
-                        html.Div(id="audit-session-msg"),
-                    ],
-                    className="form-stack",
-                ),
-                subtitle="Everyone who is currently signed in, in every browser, with when they signed in and when they were last active.",
-            ),
+            subpages("audit", [
+                Subpage("events", "Events", events_tab),
+                Subpage("sessions", "Signed in now", sessions),
+                Subpage("integrity", "Log integrity & export", integrity),
+                Subpage("about", "About", info),
+            ], tab),
         ],
         className="stack",
     )

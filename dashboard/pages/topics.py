@@ -6,12 +6,13 @@ out of the raw tables; the analyst pages keep showing the tables as printed.
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from dash import Dash, Output, dcc, html
 
 from dashboard import sparkline
-from dashboard.components import page_header
+from dashboard.components import Subpage, about_card, page_header, subpages
 from dashboard.state import STATE_INPUTS
 from dashboard.theme import color_map
 from models import indicators as ind
@@ -19,6 +20,7 @@ from models.repository import AnalyticsRepository, HdsFilters
 
 PATH = "/topics"
 NAME = "Topics"
+TAB_LABELS = {"Households & technology": "Households & tech"}  # shorter tab labels, so every tab fits the bar
 ICON = "◈"
 SECTION = "Explore"
 PERMISSION = "explore"
@@ -26,27 +28,38 @@ PERMISSION = "explore"
 SPARK_LINES = 3  # lines drawn on a card; the indicator's page shows them all
 
 
-def layout(**_kwargs) -> html.Div:
-    """The page header and the container the topic sections are drawn into."""
+def topic_key(topic: str) -> str:
+    """A topic's tab key and container id suffix: "Bills & payments" -> "bills-payments"."""
+    return re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")
+
+
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: All, one per topic, and About. Each topic's cards are drawn once, into its own panel; while All is open,
+    CSS shows every topic panel together (assets/subpages.css), so no card is drawn twice."""
+    topic_tabs = [Subpage(topic_key(topic), TAB_LABELS.get(topic, topic), [html.Div(id=f"topics-{topic_key(topic)}", className="topics")])
+                  for topic in ind.TOPICS]
+    info = [
+        about_card("About Topics", [
+            "The long-running trends in America's household mail, gathered from more than two decades of the Household Diary "
+            "Study and grouped by subject so you can see the whole picture at a glance.",
+            "Each card answers one question, such as how bills get paid or how many packages arrive, with a small chart of its "
+            "history and its most recent value. The study's reports sometimes renamed tables and rows from one year to the next, "
+            "so each card joins every version of the same measure into a single unbroken line. When more than one report printed "
+            "a value for the same year, the newest report's value is used, because later reports include the Postal Service's "
+            "corrections.",
+            "Select any card to open its own page. There you can see the full chart and every number behind it, read what the "
+            "graph measures and why it was chosen, check exactly which report tables the numbers came from, add a five-year "
+            "forecast, and export the page as a PDF.",
+        ]),
+    ]
     return html.Div(
         [
-            page_header(
-                NAME,
-                "The long-running trends in America's household mail, gathered from more than two decades of the "
-                "Household Diary Study and grouped by subject so you can see the whole picture at a glance.",
-                eyebrow="Explore",
-                intro=[
-                    "Each card answers one question, such as how bills get paid or how many packages arrive, with a small "
-                    "chart of its history and its most recent value. The study's reports sometimes renamed tables and rows "
-                    "from one year to the next, so each card joins every version of the same measure into a single unbroken "
-                    "line. When more than one report printed a value for the same year, the newest report's value is used, "
-                    "because later reports include the Postal Service's corrections.",
-                    "Select any card to open its own page. There you can see the full chart and every number behind it, read "
-                    "what the graph measures and why it was chosen, check exactly which report tables the numbers came from, "
-                    "add a five-year forecast, and export the page as a PDF.",
-                ],
+            page_header(NAME, "The long-running trends in America's household mail, grouped by subject.", eyebrow="Explore"),
+            html.Div(
+                subpages("topics", [Subpage("all", "All topics", [html.Div(className="topics-all-marker")]), *topic_tabs,
+                                    Subpage("about", "About", info)], tab, label="Topics"),
+                className="topics-tabs",
             ),
-            html.Div(id="topics-sections", className="topics"),
         ],
         className="stack",
     )
@@ -60,25 +73,19 @@ def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     """The one callback that draws every card."""
-    @app.callback(Output("topics-sections", "children"), *STATE_INPUTS)
+    @app.callback([Output(f"topics-{topic_key(topic)}", "children") for topic in ind.TOPICS], *STATE_INPUTS)
     def show_topics(filter_state, _refresh):
-        """Filters or refresh -> one section per topic, one card per published graph."""
+        """Filters or refresh -> each topic's section (its tab), one card per published graph."""
         filters = HdsFilters.from_state(filter_state)
-        sections = []
         graphs = ind.catalog(repo)
+        sections = []
         for topic, blurb in ind.TOPICS.items():
             cards = [_card(i, ind.load(repo, i, filters)) for i in graphs if i.topic == topic]
-            if not cards:
-                continue
-            sections.append(
-                html.Section(
-                    [
-                        html.Div([html.H2(topic, className="topic-title"), html.P(blurb, className="topic-blurb")], className="topic-head"),
-                        html.Div(cards, className="topic-grid"),
-                    ],
-                    className="topic-section",
-                )
-            )
+            head = html.Div([html.H2(topic, className="topic-title"), html.P(blurb, className="topic-blurb")], className="topic-head")
+            body = html.Div(cards, className="topic-grid") if cards else html.P(
+                "No graphs have been published under this topic yet. Anyone with an Analyst account can propose one in the Graph builder.",
+                className="topic-empty topics-empty-note")
+            sections.append(html.Section([head, body], className="topic-section" + ("" if cards else " topic-section-empty")))
         return sections
 
 

@@ -29,6 +29,9 @@ from dashboard.config import Settings
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 CACHEABLE = ("/assets/", "/_dash-component-suites/", "/_favicon.ico")
+# The report PDFs (public USPS documents, but served only to signed-in people): kept in the person's own browser cache for an
+# hour, never in a shared cache, so reopening a 400-page report at another table's page doesn't download it again.
+PRIVATE_CACHE = ("/source-pdf/",)
 INLINE_SCRIPT = re.compile(rb"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script>", re.S | re.I)
 CSP = (
     "default-src 'self'; "
@@ -79,7 +82,9 @@ def init_app(server: Flask, cfg: Settings) -> None:
         h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()")
         if cfg.secure_cookies:
             h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        if not request.path.startswith(CACHEABLE):
+        if request.path.startswith(PRIVATE_CACHE) and resp.status_code in (200, 206, 304):
+            h["Cache-Control"] = "private, max-age=3600"
+        elif not request.path.startswith(CACHEABLE):
             h["Cache-Control"] = "no-store"
             h["Pragma"] = "no-cache"
         h.pop("Server", None)

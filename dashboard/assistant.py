@@ -43,6 +43,7 @@ from auth.users import User
 from ai import guard, writer
 from dashboard import indicator_view as iv
 from dashboard import report_pdf
+from dashboard.sources_view import pdf_href
 from dashboard.charts import forecast_figure
 from dashboard.theme import color_map, restyle
 from etl.normalize import parse_value, title_key as make_title_key
@@ -51,6 +52,7 @@ from models import forecast as fc
 from models import indicators as ind
 from models.repository import AnalyticsRepository, HdsFilters
 from models.library import LibraryError
+from models.sources import table_source
 from models.requests import RequestError
 from utils.chrome_pdf import PdfError
 
@@ -457,10 +459,11 @@ class _Tools:
         catalog = self.ctx.repo.get_title_catalog()
         newest = catalog.filter(catalog["title_key"] == key)["latest_table_id"].item()
         groups = self.ctx.repo.get_category_groups(key, opts["measures"][0]) if opts["measures"] else []
-        text = (f"Table {key}: years {span}; newest printing {newest}; categories: {', '.join(groups) or 'none'}.\n"
+        src = table_source(self.ctx.repo, newest)
+        text = (f"Table {key}: years {span}; newest printing {newest}{_printed(src)}; categories: {', '.join(groups) or 'none'}.\n"
                 f"Measures: {' | '.join(opts['measures'])}\nRows ({len(rows)}): "
                 + " | ".join(rows[:self.ctx.shown.rows]) + (" | …" if len(rows) > self.ctx.shown.rows else ""))
-        return ToolResult(text, f"Details of {key}: {len(rows)} rows, {len(opts['measures'])} measures")
+        return ToolResult(text, f"Details of {key}: {len(rows)} rows, {len(opts['measures'])} measures", links=_pdf_links([src]))
 
     def get_values(self, args: dict) -> ToolResult:
         """Tool: values by year for rows of a published table."""
@@ -703,8 +706,9 @@ class _Tools:
                  for r in df.iter_rows(named=True)]
         cap = self.ctx.shown.cells
         more = f"\n…and {len(lines) - cap} more cells" if len(lines) > cap else ""
-        return ToolResult(f"Cells of {table_id} (row | column | printed value):\n" + "\n".join(lines[:cap]) + more,
-                          f"{len(lines)} cells of {table_id}")
+        src = table_source(self.ctx.repo, table_id)
+        return ToolResult(f"Cells of {table_id}{_printed(src)} (row | column | printed value):\n" + "\n".join(lines[:cap]) + more,
+                          f"{len(lines)} cells of {table_id}", links=_pdf_links([src]))
 
     def correct_cells(self, args: dict) -> ToolResult:
         """Tool: corrected published values, as a set-cell request (each keeps the value it replaces)."""
@@ -802,10 +806,12 @@ class _Tools:
         view = iv.compute(self.ctx.repo, self._graph(args.get("graph_id")), None, False, HdsFilters())
         unit = "%" if view.indicator.percent else ""
         lines = [f"{name}: " + ", ".join(f"{y}={fc.num(v)}{unit}" for y, v in zip(*view.lines()[name])) for name in view.chosen]
-        sources = "; ".join(f"table {n}, {y0}-{y1}" for n, y0, y1, _r in iv.source_rows(view.df))
+        sources = "; ".join(f"{s.report_id} {s.label}" + (f" ({s.pages})" if s.pages else "") + (f", years {s.year_span}" if s.years else "")
+                            for s in view.sources[:self.ctx.shown.results])
         note = f"\nCaveat: {view.indicator.note}" if view.indicator.note else ""
         return ToolResult(f"{view.indicator.title} ({view.indicator.unit}): {view.indicator.question}\n" + "\n".join(lines)
-                          + note + f"\nSources: {sources or 'none'}", f"Numbers of {view.indicator.title}")
+                          + note + f"\nSources (report, table, PDF pages): {sources or 'none'}", f"Numbers of {view.indicator.title}",
+                          links=_pdf_links(sorted(view.sources, key=lambda s: -s.fiscal_year)[:1]))
 
     def show_graph(self, args: dict) -> ToolResult:
         """Tool: draw a Topics graph, with forecasts when asked."""
@@ -982,9 +988,11 @@ class _Tools:
         except (PdfError, LibraryError) as exc:
             raise ToolError(str(exc)) from exc
         check = f" {flagged} number(s) in your write-ups didn't match the data and are highlighted in the PDF." if flagged else ""
-        return ToolResult(f"Built the report “{title}” ({len(graphs)} graphs) and kept it in My files.{check} The user can open or "
-                          f"download it from My files.", f"Report “{title}” saved to My files",
-                          links=[{"href": "/files", "label": "Open My files"}])
+        return ToolResult(f"Built the report “{title}” ({len(graphs)} graphs) and kept it in My files.{check} The user can download it "
+                          f"from the link in the chat, from My files, or from the PDF library on the Overview page.",
+                          f"Report “{title}” saved to My files",
+                          links=[{"href": f"/files/item/{item.id}/download", "label": "Download the report"},
+                                 {"href": "/files", "label": "Open My files"}])
 
     def _table_id(self, given) -> str:
         """A printing's table id, or the newest printing of a title_key."""
@@ -1027,6 +1035,21 @@ def _source(args: dict) -> str:
         if (args or {}).get(key):
             return f"{label} {str(args[key])[:200]}"
     return "the dashboard's data"
+
+
+def _printed(src) -> str:
+    """", printed in the FY2024 report on page 45" for a table's source ("" when it wasn't printed in a PDF)."""
+    if src is None:
+        return ""
+    if not src.from_pdf:
+        return f", added through change request #{src.request_id}" if src.request_id else ", added to the data later"
+    return f", printed in the {src.report_id} report on {src.pages}"
+
+
+def _pdf_links(sources) -> list[dict]:
+    """Chat links that open each source's report PDF at its page (the chat shows them as links, not as text for the model)."""
+    return [{"href": pdf_href(s.report_id, s.page_start), "label": f"Open the {s.report_id} report at {s.pages}"}
+            for s in sources if s is not None and s.from_pdf]
 
 
 def _truthy(value) -> bool:

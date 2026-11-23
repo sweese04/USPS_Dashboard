@@ -110,6 +110,10 @@ class Settings:
     privacy_contact: str = field(default_factory=lambda: os.getenv("PRIVACY_CONTACT", "").strip())
     # Replaces the short monitoring notice on the sign-in page, e.g. with your organization's official system-use banner.
     signin_notice: str = field(default_factory=lambda: os.getenv("SIGNIN_NOTICE", "").strip())
+    # Folder holding the Household Diary Study report PDFs the data was extracted from (models/sources.py). People open and
+    # download them from /source-pdf/<report> (sign-in needed); a report's file is found only by the name recorded when it was
+    # extracted. Empty or missing: the dashboard still runs, and says the PDFs aren't on this server.
+    source_pdf_dir: str = field(default_factory=lambda: os.getenv("SOURCE_PDF_DIR", str(ROOT_DIR / "pdf")))
     # Days to keep copies of uploaded spreadsheets and AI assistant attachments (pruned at start-up); 0 keeps them all.
     # My files are never pruned: people manage those themselves.
     uploads_retention_days: int = field(default_factory=lambda: _env_int("UPLOADS_RETENTION_DAYS", 365))

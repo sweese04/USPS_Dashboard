@@ -8,12 +8,17 @@ import polars as pl
 from dash import Dash, Input, Output, State, dcc, html
 
 from dashboard import command_hub as hub
-from dashboard.components import LARGE_TABLE_PAGE, chart_type_picker, data_table, graph, page_header, panel, table_columns
+from dashboard.components import (
+    LARGE_TABLE_PAGE, Subpage, about_card, chart_type_picker, context_line, data_table, graph, page_header, panel, short_list, showing,
+    subpages, table_columns,
+)
 from dashboard.library_view import register_save_chart, save_button
+from dashboard.sources_view import markdown_pdf_link, source_library, source_line, sources_list
 from dashboard.state import FILTER_STORE, STATE_INPUTS
 from dashboard.theme import DIRECT_LABEL_LIMIT, GRID, SURFACE, color_map, empty_figure, end_labels, fit_axes, label_axes, restyle, short_label, value_axis_title
 from models import table_guide
 from models.repository import VALUE_MEASURE, AnalyticsRepository, HdsFilters
+from models.sources import series_sources
 
 PATH = "/compare"
 NAME = "Compare Across Years"
@@ -25,65 +30,77 @@ HUB = "compare-table"
 TOPIC_ORDER = [t.label for t in (*table_guide.TOPICS.values(), *table_guide.APPENDIX_SECTIONS.values())]
 
 
-def layout(**_kwargs) -> html.Div:
-    """Pickers for table, column and rows; the chart, the values and how they were picked."""
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Over time (pickers and chart), Values (the numbers and how they were picked), About."""
+    over_time = [
+        html.Div(
+            [
+                hub.command_hub(
+                    HUB,
+                    "Table",
+                    title="Tables across reports",
+                    placeholder="Search tables printed in two or more reports",
+                    nav_label="Topics",
+                    shortcut=True,
+                    class_name="span-2",
+                ),
+                hub.command_hub("compare-measure", "Column", title="Column", placeholder="Search this table's columns", persist=False),
+                hub.command_hub(
+                    "compare-rows", "Rows", title="Rows to plot", placeholder="Search the rows and pick as many as you like",
+                    nav_label="Row groups", persist=False, class_name="span-2",
+                ),
+                html.Div(
+                    [
+                        html.Label("Editions", className="field-label"),
+                        dcc.Checklist(
+                            id="compare-editions",
+                            options=[{"label": " Show every report's value", "value": "all"}],
+                            value=[],
+                        ),
+                    ]
+                ),
+            ],
+            className="card controls grid-3",
+        ),
+        panel(
+            "Over time",
+            graph("compare-chart", height=380),
+            subtitle="Each year shows the value from the newest report that printed it, because later reports include the Postal "
+                     "Service's corrections. Tick \"Show every report's value\" to see every printing instead, which reveals where "
+                     "earlier figures were later revised.",
+            actions=html.Div([chart_type_picker("compare-chart-type"), save_button("compare")], className="panel-actions-row"),
+        ),
+        html.Div(id="compare-source-line"),
+    ]
+    values = [
+        context_line("compare-context"),
+        panel("Values", _linked_table("compare-values"),
+              subtitle="Every value on the chart, with the report it was taken from and the page it's printed on (opens the PDF "
+                       "there). Select a column heading to sort by it."),
+        panel("Sources", html.Div(id="compare-sources"),
+              subtitle="The printed tables behind the chart, with their pages and links to open or download each report's PDF."),
+        panel("How these numbers are put together", html.Div(id="compare-method"),
+              subtitle="Exactly which printed values were used for the chart, and which were passed over."),
+    ]
+    info = [
+        about_card("About Compare Across Years", [
+            "Follow any table that was printed in more than one report, with its values lined up by the year they describe rather "
+            "than the report they appeared in.",
+            "Most Household Diary Study tables are repeated each year, and each report usually reprints a few earlier years for "
+            "comparison. This page puts all of those printings together so you can follow one row, such as advertising mail "
+            "received, across the whole history of the study. Pick a table, the column you want to follow, and as many rows as you like.",
+            "Unlike the Topics page, nothing here is joined across renamed tables or cleaned up: every value is exactly as printed, "
+            "which makes this the right place to check a number or to see where the Postal Service later restated an earlier year.",
+        ]),
+    ]
     return html.Div(
         [
-            page_header(
-                NAME,
-                "Follow any table that was printed in more than one report, with its values lined up by the year they describe "
-                "rather than the report they appeared in.",
-                intro=[
-                    "Most Household Diary Study tables are repeated each year, and each report usually reprints a few earlier years "
-                    "for comparison. This page puts all of those printings together so you can follow one row, such as advertising "
-                    "mail received, across the whole history of the study. Pick a table, the column you want to follow, and as many "
-                    "rows as you like.",
-                    "Unlike the Topics page, nothing here is joined across renamed tables or cleaned up: every value is exactly as "
-                    "printed, which makes this the right place to check a number or to see where the Postal Service later restated "
-                    "an earlier year.",
-                ],
-            ),
-            html.Div(
-                [
-                    hub.command_hub(
-                        HUB,
-                        "Table",
-                        title="Tables across reports",
-                        placeholder="Search tables printed in two or more reports",
-                        nav_label="Topics",
-                        shortcut=True,
-                        class_name="span-2",
-                    ),
-                    hub.command_hub("compare-measure", "Column", title="Column", placeholder="Search this table's columns", persist=False),
-                    hub.command_hub(
-                        "compare-rows", "Rows", title="Rows to plot", placeholder="Search the rows and pick as many as you like",
-                        nav_label="Row groups", persist=False, class_name="span-2",
-                    ),
-                    html.Div(
-                        [
-                            html.Label("Editions", className="field-label"),
-                            dcc.Checklist(
-                                id="compare-editions",
-                                options=[{"label": " Show every report's value", "value": "all"}],
-                                value=[],
-                            ),
-                        ]
-                    ),
-                ],
-                className="card controls grid-3",
-            ),
-            panel(
-                "Over time",
-                graph("compare-chart", height=380),
-                subtitle="Each year shows the value from the newest report that printed it, because later reports include the Postal "
-                         "Service's corrections. Tick \"Show every report's value\" to see every printing instead, which reveals where "
-                         "earlier figures were later revised.",
-                actions=html.Div([chart_type_picker("compare-chart-type"), save_button("compare")], className="panel-actions-row"),
-            ),
-            panel("Values", data_table("compare-values", page_size=LARGE_TABLE_PAGE),
-                  subtitle="Every value on the chart, with the report it was taken from. Select a column heading to sort by it."),
-            panel("How these numbers are put together", html.Div(id="compare-method"),
-                  subtitle="Exactly which printed values were used for the chart, and which were passed over."),
+            page_header(NAME, "Follow any table printed in more than one report, lined up by the year each value describes."),
+            subpages("compare", [
+                Subpage("chart", "Over time", over_time),
+                Subpage("values", "Values", values),
+                Subpage("about", "About", info),
+            ], tab),
         ],
         className="stack",
     )
@@ -98,6 +115,15 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     """Callbacks for the table list, its columns and rows, and the chart."""
     for hub_id in (HUB, "compare-measure", "compare-rows"):
         hub.register(app, hub_id)
+
+    @app.callback(Output("compare-context", "children"), Input(HUB, "data"), Input("compare-measure", "data"), Input("compare-rows", "data"))
+    def context(title_key, measure, rows):
+        """Over time choices -> the "Showing: ..." line on the Values tab."""
+        if not (title_key and rows):
+            return "Pick a table and rows on the Over time tab to see their values here."
+        catalog = repo.get_title_catalog()
+        match = catalog.filter(catalog["title_key"] == title_key)
+        return showing(match["title"].item() if match.height else str(title_key), measure, short_list(rows))
     register_save_chart(app, "compare", "compare-chart", [State(HUB, "data")],
                         lambda key: repo.get_title_info(key)["title"] if key else "Compare chart", page="compare")
 
@@ -135,6 +161,8 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         Output("compare-values", "data"),
         Output("compare-values", "columns"),
         Output("compare-method", "children"),
+        Output("compare-sources", "children"),
+        Output("compare-source-line", "children"),
         Input(HUB, "data"),
         Input("compare-measure", "data"),
         Input("compare-rows", "data"),
@@ -143,15 +171,38 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         *STATE_INPUTS,
     )
     def update_series(title_key, measure, rows, editions, chart_type, filter_state, _refresh):
-        """Choices -> the chart, the values table and the explanation."""
+        """Choices -> the chart, the values table (each value linked to its PDF page), the explanation, sources and source line."""
         if not (title_key and measure and rows):
-            return empty_figure("Pick a table, a column and at least one row to draw the chart"), [], [], None
+            return empty_figure("Pick a table, a column and at least one row to draw the chart"), [], [], None, None, None
         all_editions = "all" in (editions or [])
-        df = repo.get_compare_series(title_key, rows, measure, HdsFilters.from_state(filter_state), all_editions=all_editions)
+        filters = HdsFilters.from_state(filter_state)
+        df = repo.get_compare_series(title_key, rows, measure, filters, all_editions=all_editions)
         info = repo.get_title_info(title_key)
+        srcs = series_sources(repo, title_key, rows, measure, filters, all_editions=all_editions)
+        available = source_library().available()
         columns = table_columns(df, labels={"value": value_axis_title(info["units"], common_unit(df))})
+        records = df.to_dicts()
+        page_of = {}
+        for src in srcs:  # one printed table per report for a title, normally; the first part's page if it ran over several
+            page_of.setdefault(src.report_id, src)
+        for record in records:
+            src = page_of.get(record.get("report_id"))
+            record["source_pdf"] = (markdown_pdf_link(src.report_id, src.page_start, src.report_id in available, f"{src.pages.capitalize()} ↗")
+                                    if src and src.from_pdf else "")
+        if records:
+            columns.append({"name": "Printed on", "id": "source_pdf", "presentation": "markdown"})
         figure = restyle(_figure(df, info, measure, all_editions=all_editions), chart_type)
-        return figure, df.to_dicts(), columns, _method(repo, title_key, rows, measure, df, filter_state, all_editions)
+        return (figure, records, columns, _method(repo, title_key, rows, measure, df, filter_state, all_editions),
+                sources_list(srcs, available, intro="Each printing of this table that supplied a value on the chart, with the pages "
+                                                    "it's on in its report. Open a report at that page to check the numbers."),
+                source_line(srcs, available, "the Values tab"))
+
+
+def _linked_table(table_id: str):
+    """A values table whose markdown links (to report PDFs) open in a new tab."""
+    table = data_table(table_id, page_size=LARGE_TABLE_PAGE)
+    table.markdown_options = {"link_target": "_blank", "html": False}
+    return table
 
 
 def _method(repo: AnalyticsRepository, title_key: str, rows: list[str], measure: str, df, filter_state, all_editions: bool) -> html.Div:

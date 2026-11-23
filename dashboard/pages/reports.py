@@ -18,7 +18,7 @@ from dashboard import auth
 from dashboard import command_hub as hub
 from dashboard import indicator_view as iv
 from dashboard import report_pdf
-from dashboard.components import callout, chart_type_picker, page_header
+from dashboard.components import Subpage, about_card, callout, chart_type_picker, page_header, subpages
 from dashboard.pages.topic_detail import page_count, status_line
 from dashboard.library_view import saved_message
 from dashboard.state import FILTER_STORE, current_repo, library
@@ -60,56 +60,58 @@ def catalog() -> dict:
     )
 
 
-def layout(**_kwargs) -> html.Div:
-    """Report contents, title, what to include, chart type, and the Build PDF button."""
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Build (contents, title, extras, chart type, Build PDF) and About."""
+    build = [
+        html.Div(
+            [
+                hub.command_hub(
+                    HUB, "Graphs to include", title="Report contents", placeholder="Search the Topics graphs and pick as many as you like",
+                    nav_label="Topics", value=[i.id for i in ind.catalog(current_repo())], contents=catalog(), shortcut=True, class_name="span-2",
+                ),
+                html.Div([html.Label("Title", className="field-label", htmlFor="report-title"),
+                          dcc.Input(id="report-title", value="Household Diary Study: Trends report", className="text-input", debounce=True)]),
+                html.Div([html.Label("Also include", className="field-label"),
+                          dcc.Checklist(id="report-options", options=include_options(), value=["forecast", "working", "tables"], className="option-list")],
+                         className="span-2"),
+                html.Div([html.Label("Chart type", className="field-label"), chart_type_picker("report-chart-type")]),
+                html.Div([html.Label("My files", className="field-label"),
+                          dcc.Checklist(id="report-save", options=[{"label": " Keep a copy in My files so I can download it again later", "value": "save"}], value=["save"],
+                                        className="option-list", persistence=True, persistence_type="session")]),
+            ],
+            className="card controls grid-3",
+        ),
+        html.Section(
+            [
+                html.Div([html.Div(id="report-ai-status", className="ai-status"),
+                          html.Button("⤓  Build PDF", id="report-build", className="btn btn-primary", n_clicks=0)], className="ai-bar"),
+                html.P(
+                    "Building a report usually takes "
+                    "a few seconds. With AI write-ups turned on, each graph is drafted in turn, which can take several minutes when "
+                    "the AI model runs on this computer, so please keep this page open until the download starts.",
+                    className="guide-text",
+                ),
+                dcc.Loading(html.Div(id="report-result"), type="circle", color="#22d3ee"),
+                dcc.Download(id="report-download"),
+            ],
+            className="card panel",
+        ),
+    ]
+    info = [
+        about_card("About Reports", [
+            "Build a printable PDF report from any of the Topics graphs, complete with charts, the numbers behind them, their "
+            "sources and, if you like, forecasts and AI-drafted write-ups.",
+            "Choose which graphs to include, give the report a title, and tick the extras you want. Each graph gets its own section "
+            "with its chart, an explanation of what it measures, any caveats, and a list of the report tables its numbers came "
+            "from, so readers can check them. Every published report and year is included.",
+            "AI write-ups are drafted only from the numbers in the report, and every number in them is checked against the data; "
+            "any number that can't be matched is highlighted in the PDF so readers know it wasn't confirmed.",
+        ]),
+    ]
     return html.Div(
         [
-            page_header(
-                NAME,
-                "Build a printable PDF report from any of the Topics graphs, complete with charts, the numbers behind them, their "
-                "sources and, if you like, forecasts and AI-drafted write-ups.",
-                eyebrow="Explore",
-                intro=[
-                    "Choose which graphs to include, give the report a title, and tick the extras you want. Each graph gets its own "
-                    "section with its chart, an explanation of what it measures, any caveats, and a list of the report tables its "
-                    "numbers came from, so readers can check them. Every published report and year is included. "
-                    "AI write-ups are drafted only from the numbers in the report, and every number in them is checked against the "
-                    "data; any number that can't be matched is highlighted in the PDF so readers know it wasn't confirmed.",
-                ],
-            ),
-            html.Div(
-                [
-                    hub.command_hub(
-                        HUB, "Graphs to include", title="Report contents", placeholder="Search the Topics graphs and pick as many as you like",
-                        nav_label="Topics", value=[i.id for i in ind.catalog(current_repo())], contents=catalog(), shortcut=True, class_name="span-2",
-                    ),
-                    html.Div([html.Label("Title", className="field-label", htmlFor="report-title"),
-                              dcc.Input(id="report-title", value="Household Diary Study: Trends report", className="text-input", debounce=True)]),
-                    html.Div([html.Label("Also include", className="field-label"),
-                              dcc.Checklist(id="report-options", options=include_options(), value=["forecast", "working", "tables"], className="option-list")],
-                             className="span-2"),
-                    html.Div([html.Label("Chart type", className="field-label"), chart_type_picker("report-chart-type")]),
-                    html.Div([html.Label("My files", className="field-label"),
-                              dcc.Checklist(id="report-save", options=[{"label": " Keep a copy in My files so I can download it again later", "value": "save"}], value=["save"],
-                                            className="option-list", persistence=True, persistence_type="session")]),
-                ],
-                className="card controls grid-3",
-            ),
-            html.Section(
-                [
-                    html.Div([html.Div(id="report-ai-status", className="ai-status"),
-                              html.Button("⤓  Build PDF", id="report-build", className="btn btn-primary", n_clicks=0)], className="ai-bar"),
-                    html.P(
-                        "Building a report usually takes "
-                        "a few seconds. With AI write-ups turned on, each graph is drafted in turn, which can take several minutes when "
-                        "the AI model runs on this computer, so please keep this page open until the download starts.",
-                        className="guide-text",
-                    ),
-                    dcc.Loading(html.Div(id="report-result"), type="circle", color="#22d3ee"),
-                    dcc.Download(id="report-download"),
-                ],
-                className="card panel",
-            ),
+            page_header(NAME, "Build a printable PDF report from any of the Topics graphs.", eyebrow="Explore"),
+            subpages("reports", [Subpage("build", "Build a report", build), Subpage("about", "About", info)], tab),
         ],
         className="stack",
     )

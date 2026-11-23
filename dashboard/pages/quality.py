@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from dash import Dash, Input, Output, dcc, html
 
-from dashboard.components import LARGE_TABLE_PAGE, data_table, page_header, panel, table_columns
+from dashboard.components import LARGE_TABLE_PAGE, Subpage, about_card, data_table, page_header, panel, subpages, table_columns
+from dashboard.sources_view import markdown_pdf_link, source_library
 from dashboard.state import STATE_INPUTS
 from models.repository import AnalyticsRepository, HdsFilters
 
@@ -31,43 +32,60 @@ KINDS = {
 REVIEW_KINDS = ["cell", "caption_without_table", "text_fallback", "no_values", "page_error"]
 
 
-def layout(**_kwargs) -> html.Div:
-    """Counts by issue type, and the issues themselves filtered by type."""
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Issues (the list, filtered by kind), Issue types (counts and what each means), About."""
+    issues = [
+        panel(
+            "Issues",
+            subtitle="Each flagged issue with its report, table and page. Open the report at that page to check it against the "
+                     "original. Choose which kinds to show with the picker.",
+            body=html.Div(
+                [
+                    dcc.Dropdown(
+                        id="quality-kinds",
+                        options=list(KINDS),
+                        value=REVIEW_KINDS,
+                        multi=True,
+                        placeholder="Showing every kind of issue; pick kinds to narrow the list",
+                    ),
+                    _linked(data_table("quality-issues", page_size=LARGE_TABLE_PAGE)),
+                ],
+                className="stack",
+            ),
+        ),
+    ]
+    types = [
+        panel("Issue types", data_table("quality-summary"),
+              subtitle="How many issues of each kind were found across all the reports, and what each kind means."),
+    ]
+    info = [
+        about_card("About Data Quality", [
+            "Every problem the PDF extraction noticed while reading the reports, so that anyone can check the affected numbers "
+            "against the original documents.",
+            "Reading tables out of hundreds of PDF pages is never perfect. Instead of hiding the rough edges, the extraction records "
+            "anything it wasn't sure about. Issue types counts each kind of issue and explains what it means. The Issues list starts "
+            "with the kinds most likely to affect a number; routine notes such as tables that continue onto the next page are hidden "
+            "by default but can be added back with the picker.",
+            "If you find a real error, you can propose a correction on the Add data page so that a reviewer can approve the fix.",
+        ]),
+    ]
     return html.Div(
         [
-            page_header(
-                NAME,
-                "Every problem the PDF extraction noticed while reading the reports, so that anyone can check the affected numbers "
-                "against the original documents.",
-                intro="Reading tables out of hundreds of PDF pages is never perfect. Instead of hiding the rough edges, the extraction "
-                      "records anything it wasn't sure about. The summary below counts each kind of issue and explains what it means. "
-                      "The list underneath starts with the kinds most likely to affect a number; routine notes such as tables that "
-                      "continue onto the next page are hidden by default but can be added back with the picker. If you find a real "
-                      "error, you can propose a correction on the Add data page so that a reviewer can approve the fix.",
-            ),
-            panel("Issue types", data_table("quality-summary"),
-                  subtitle="How many issues of each kind were found across all the reports, and what each kind means."),
-            panel(
-                "Issues",
-                subtitle="Each flagged issue with its report, table and page, so you can find it in the original PDF. Choose which "
-                         "kinds to show with the picker.",
-                body=html.Div(
-                    [
-                        dcc.Dropdown(
-                            id="quality-kinds",
-                            options=list(KINDS),
-                            value=REVIEW_KINDS,
-                            multi=True,
-                            placeholder="Showing every kind of issue; pick kinds to narrow the list",
-                        ),
-                        data_table("quality-issues", page_size=LARGE_TABLE_PAGE),
-                    ],
-                    className="stack",
-                ),
-            ),
+            page_header(NAME, "Every problem the PDF extraction noticed, so the affected numbers can be checked against the reports."),
+            subpages("quality", [
+                Subpage("issues", "Issues", issues),
+                Subpage("types", "Issue types", types),
+                Subpage("about", "About", info),
+            ], tab),
         ],
         className="stack",
     )
+
+
+def _linked(table):
+    """A table whose markdown links (to report PDFs) open in a new tab."""
+    table.markdown_options = {"link_target": "_blank", "html": False}
+    return table
 
 
 def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
@@ -96,6 +114,10 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         *STATE_INPUTS,
     )
     def update_issues(kinds, filter_state, _refresh):
-        """Types picked and filters -> the matching issues."""
+        """Types picked and filters -> the matching issues, each linked to its page of the report's PDF."""
         issues = repo.get_issues(HdsFilters.from_state(filter_state), tuple(kinds or ()))
-        return issues.to_dicts(), table_columns(issues)
+        available = source_library().available()
+        rows = [{**r, "pdf": markdown_pdf_link(r["report"], r["page"], r["report"] in available, f"Open page {r['page']} ↗") if r.get("page") else ""}
+                for r in issues.to_dicts()]
+        columns = table_columns(issues) + ([{"name": "In the PDF", "id": "pdf", "presentation": "markdown"}] if rows else [])
+        return rows, columns

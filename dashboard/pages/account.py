@@ -6,7 +6,7 @@ from flask import current_app
 
 from auth.users import MIN_PASSWORD, ROLE_HINTS, UserError
 from dashboard.auth import access_denied, audit, current_user, refresh_session, user_store
-from dashboard.components import callout, page_header, panel
+from dashboard.components import Subpage, about_card, callout, page_header, panel, subpages
 
 PATH = "/account"
 NAME = "My account"
@@ -16,8 +16,8 @@ PERMISSION = "explore"
 NAV = False  # opened from the account menu in the top bar
 
 
-def layout(**_kwargs) -> html.Div:
-    """Profile facts and the change-password form."""
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Profile (who you are and what your role allows) and Password (change it)."""
     user = current_user()
     if user is None:
         return access_denied(PERMISSION)
@@ -29,39 +29,35 @@ def layout(**_kwargs) -> html.Div:
     if current_app.extensions["cx_settings"].google_configured:
         facts.append(("Google sign-in", (user.email or "Not set up yet. An administrator can add your Google email so you can sign in with Google")
                       + (" (linked: you have signed in with this Google account)" if user.google_linked else "")))
-    return html.Div(
-        [
-            page_header(
-                NAME,
-                "Your sign-in details, what your role allows you to do, and a place to change your password.",
-                eyebrow="Account",
-                intro="Your role decides which pages and actions are open to you. Roles are assigned by an administrator, so if you "
-                      "need access to something you can't currently open, ask an administrator to change your role.",
-            ),
+    profile = [
+        panel("Profile", html.Dl([part for k, v in facts for part in (html.Dt(k), html.Dd(v))], className="facts"),
+              subtitle="How the dashboard knows you. Your username is what you sign in with; your display name is what others see."),
+        about_card("Your role", "Your role decides which pages and actions are open to you. Roles are assigned by an administrator, so "
+                                "if you need access to something you can't currently open, ask an administrator to change your role."),
+    ]
+    password = [
+        panel(
+            "Change password",
             html.Div(
                 [
-                    panel("Profile", html.Dl([part for k, v in facts for part in (html.Dt(k), html.Dd(v))], className="facts"),
-                          subtitle="How the dashboard knows you. Your username is what you sign in with; your display name is what others see."),
-                    panel(
-                        "Change password",
-                        html.Div(
-                            [
-                                _field("Current password", "account-current", "current-password"),
-                                _field("New password", "account-new", "new-password"),
-                                _field("Confirm new password", "account-confirm", "new-password"),
-                                html.P(f"Your new password must be at least {MIN_PASSWORD} characters long and can't be a commonly used password. "
-                                       "A long phrase that is easy for you to remember works well. When you change it, any other browsers "
-                                       "signed in as you are signed out, which protects your account if you signed in somewhere you shouldn't have.",
-                                       className="guide-text"),
-                                html.Button("Change password", id="account-save", className="btn btn-primary", n_clicks=0),
-                                html.Div(id="account-msg"),
-                            ],
-                            className="form-stack",
-                        ),
-                    ),
+                    _field("Current password", "account-current", "current-password"),
+                    _field("New password", "account-new", "new-password"),
+                    _field("Confirm new password", "account-confirm", "new-password"),
+                    html.P(f"Your new password must be at least {MIN_PASSWORD} characters long and can't be a commonly used password. "
+                           "A long phrase that is easy for you to remember works well. When you change it, any other browsers "
+                           "signed in as you are signed out, which protects your account if you signed in somewhere you shouldn't have.",
+                           className="guide-text"),
+                    html.Button("Change password", id="account-save", className="btn btn-primary", n_clicks=0),
+                    html.Div(id="account-msg"),
                 ],
-                className="grid-2",
+                className="form-stack",
             ),
+        ),
+    ]
+    return html.Div(
+        [
+            page_header(NAME, "Your sign-in details, what your role allows, and your password.", eyebrow="Account"),
+            subpages("account", [Subpage("profile", "Profile", profile), Subpage("password", "Password", password)], tab),
         ],
         className="stack",
     )

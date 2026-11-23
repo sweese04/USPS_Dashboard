@@ -140,7 +140,8 @@ Set on every response by `security.headers`:
 | `Cross-Origin-Opener-Policy` / `-Resource-Policy` | `same-origin` | Cross-window attacks, other sites embedding responses |
 | `Permissions-Policy` | camera, microphone, geolocation, payment, usb, interest-cohort all off | Abuse of browser features |
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains`, **only when `SESSION_COOKIE_SECURE=true`** | Downgrade to HTTP |
-| `Cache-Control: no-store`, `Pragma: no-cache` | everything except `/assets/`, `/_dash-component-suites/`, `/_favicon.ico` | Pages and data left in a shared computer's cache |
+| `Cache-Control: no-store`, `Pragma: no-cache` | everything except `/assets/`, `/_dash-component-suites/`, `/_favicon.ico` and the report PDFs | Pages and data left in a shared computer's cache |
+| `Cache-Control: private, max-age=3600` | `/source-pdf/...` (the published HDS report PDFs) | Re-downloading a 400-page report for every page link; never kept in a shared cache |
 | `Server` | none: removed by the app, and waitress runs with `ident=""` so it doesn't add `Server: waitress` (`app.py:SERVER_IDENT`) | Fingerprinting |
 | `Clear-Site-Data` | `"cache", "storage"` on `/logout` only | The next person at a shared computer reading what the last one left (section 12.2) |
 
@@ -298,7 +299,11 @@ Callbacks can be fired directly over HTTP, so a disabled button is never the pro
 | Assistant tools | Each tool re-checks the user's permission (e.g. `contribute` to save requests) and the user's own words (section 9) | `dashboard/assistant.py` |
 | `/healthz` details | `can("audit")`; everyone else gets `{"ok": ...}` only | `factory.py:healthz` |
 | Callback map | Callbacks of pages the account can't open are left out of `/_dash-dependencies` | `auth.hide_unreachable_callbacks` |
+| Role-dependent tabs | A tab a role can't use (Roll back for non-root, To review for non-reviewers) isn't drawn at all, components included, so a `?tab=` link can't reveal it; the actions behind it are still checked in the model (`DataService.rollback`, `can_review`) | `components.subpages` (`None` entries), `pages/versions.py`, `pages/requests.py` |
+| Tab-added callbacks | Context lines, tab badges, Requests' list tabs, Add data's step advance: registered through the page's `PermissionGatedApp`, so gated like the rest of the page (`tests/test_subpages.py`) | the page modules |
 | Deleting an account | Also deletes that account's My files, AI attachments and Google Drive connection (revoked at Google) | `pages/users.py:manage`, `auth/users.py` CLI, `models/retention.py:purge_account` |
+| Report PDFs (`/source-pdf/<key>`) | Needs a session (`require_login`) and `explore` (every role); the key is only compared with the library's own keys (report ids, or `file-<hash>` for unextracted PDFs) and the file is found by the name recorded at extraction, directly inside `SOURCE_PDF_DIR`, `.pdf` only; open/download logged once per file (not per range request) | `dashboard/sources_view.py`, `models/sources.py:SourceLibrary` |
+| My files downloads (`/files/item/<id>/download`) | Owner only, through `LibraryStore.read_bytes(current_user, id)` (someone else's id is "not found"); downloads by default, opens in the browser (`?inline=1`) only when the item really is a PDF; logged | `dashboard/sources_view.py:my_file` |
 
 ---
 
@@ -341,7 +346,11 @@ user), slider values, file contents and file names. What the code does with each
 | File names | `safe_name`: base name only, `[A-Za-z0-9._ -]`, at most 100 characters; the resolved path must sit directly in the chat folder | `dashboard/assistant.py:safe_name`, `_Tools._path` |
 | Chat id (session storage) | Must be 32 hex characters; folder is `uploads/assistant/<user id>/<chat id>/` | `assistant.chat_folder` |
 | My files ids and names | Ids looked up with `owner_id`; names are labels only; bytes are stored under random names (`<user id>/<uuid>.bin`) | `models/library.py` |
-| Numbers that size work | Clamped server-side (forecast horizon 1–10, audit export ≤ 50,000 rows, grid caps) | `models/forecast.py`, `assistant._horizon`, `auth/audit.py:query` |
+| Numbers that size work | Clamped server-side (forecast horizon 1–10, audit export ≤ 50,000 rows, grid caps) | `models/forecast.py`, `assistant._horizon`, `insights._horizon_value`, `auth/audit.py:query` |
+| Report key in `/source-pdf/<key>` | Regex `[A-Za-z0-9_.-]{1,64}`, then matched against the library's own keys; a slash can't reach the route (it falls through to Dash's "Page not found"); never joined onto a path | `models/sources.py:KEY_RE`, `SourceLibrary.document` |
+| Links in the AI chat (from session storage) | Only exact source-PDF or My files download addresses become plain links; other links must be in-app paths (`dcc.Link`); anything else is dropped | `pages/assistant.py:PDF_LINK` |
+| `?tab=` in the URL | Only compared with the page's own tab keys; anything else opens the first tab. Never rendered or used to build anything. Logged (clipped) with the page visit | `components.subpages` |
+| A tab's `n_clicks` (when a server callback switches tabs) | `bump_clicks` treats anything but a non-negative whole number as 0 | `components.bump_clicks` |
 | Audit log search text | `LIKE` wildcards escaped | `AuditLog.query` |
 | Session references | Hex only, exact prefix match | `UserStore.end_session` |
 | Usernames, emails, display names | Regex-validated; display names trimmed to 64 characters | `auth/users.py` |
@@ -355,6 +364,7 @@ user), slider values, file contents and file names. What the code does with each
 |---|---|---|
 | Dash pages | React/Dash escape all text; `dcc.Markdown` doesn't render raw HTML; `dangerously_allow_html` is never used | everywhere |
 | Login and setup pages | Jinja autoescape via `render_template_string` | `dashboard/auth.py:PAGE` |
+| Source links in tables | DataTable markdown with `html: False` (no raw HTML), links built on the server from report ids and page numbers | `sources_view.markdown_pdf_link` |
 | PDF reports | Every interpolated value HTML-escaped before headless Chrome renders it (matters because Chrome runs with `--allow-file-access-from-files`); Chrome gets an argument list, no shell, and fixed temp paths | `dashboard/report_pdf.py`, `utils/chrome_pdf.py` |
 | CSV export (activity log) | Cells starting with `= + - @` are escaped so Excel won't run them as formulas (CWE-1236) | `pages/audit.py` |
 | Text log (`logs/audit.log`) | Control characters escaped as `\xNN`, so a username with a newline can't forge log lines | `auth/audit.py:_one_line` |
@@ -398,6 +408,7 @@ flagged; scanned values that aren't on the sheet are flagged as ungrounded.
 | `data/uploads/` | Copies of uploaded spreadsheets, assistant attachments, My files bytes | Random file names for My files; never served as web content; upload copies and attachments pruned after `UPLOADS_RETENTION_DAYS` (default 365) |
 | `logs/audit.log` | Text copy of the activity log (includes usernames and IP addresses) | Appended, rotated at midnight, kept `AUDIT_RETENTION_DAYS` files |
 | `data/versions/` | Every published version | Read-only while served |
+| `pdf/` (`SOURCE_PDF_DIR`) | The published HDS report PDFs | Gitignored; served only to signed-in people, read-only; SHA-256 checked against the value recorded at extraction (Overview → PDF library shows any mismatch) |
 | `.env` | AI keys, Google client secret | Gitignored; `.env.example` has no values |
 | `accounts.txt` | Seeded passwords in plain text (from `scripts/seed_accounts.py`) | Gitignored. **Delete after handing out passwords** |
 
@@ -540,6 +551,7 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 | 26 | Every signed-in account received the whole callback map, admin pages included | Info | **fixed** | `/_dash-dependencies` trimmed by permission |
 | 27 | Ended sessions (IP, browser) were deleted only when an admin opened the Activity log | Low | **fixed** | `prune_sessions` also at start-up |
 | 28 | Dash's script URLs carry library version numbers (`?v=...`) | Info | accepted | Cache-busting Dash needs; versions are also public in `requirements.txt` |
+| 29 | Report PDFs are served as they are (a PDF can contain scripts or links) | Low | accepted | They're the published USPS reports, placed in `SOURCE_PDF_DIR` by an administrator (never uploads); browsers' PDF viewers sandbox them; the fingerprint check flags a replaced file |
 
 ### Carried over from the 2026-10-28 audit
 
@@ -587,6 +599,8 @@ Newest first. One line per change to how security is handled: date, what changed
 
 | Date | Change | Where |
 |---|---|---|
+| 2026-11-23 | Sources and report PDFs: `/source-pdf/<key>` (session + `explore`, key matched against the library's own, file found by its recorded name inside `SOURCE_PDF_DIR`, private 1-hour caching, logged once per file) and `/files/item/<id>/download` (owner-only via `LibraryStore`, inline only for real PDFs); source links in DataTables as markdown without HTML; chat links restricted to exact Flask addresses or in-app paths; report PDFs' SHA-256 checked against extraction | `dashboard/sources_view.py`, `models/sources.py`, `dashboard/security.py`, `dashboard/pages/assistant.py`, `tests/test_sources.py` |
+| 2026-11-23 | Sub-page tabs on every page: one clientside callback in the shell shows and hides panels already drawn for the account (no server action, generic pattern ids, so it's in every role's callback map and reveals nothing); `?tab=` treated as untrusted; role-dependent tabs left out of the layout entirely; every callback the tabs added is gated by the page's permission. No change to who can open a page or run an action | `dashboard/components.py`, `dashboard/layout.py`, `dashboard/assets/subpages.js`, `tests/test_subpages.py` |
 | 2026-11-23 | Privacy and browser fixes (section 14, items 18–27): audit text copy in its own appended, rotated `logs/audit.log`; browser storage cleared at sign-out (`Clear-Site-Data`, `signin.js`, `auth.js`); public `/privacy` notice and sign-in monitoring notice; no `Server` header; account deletion removes My files, AI attachments and the Drive connection; `UPLOADS_RETENTION_DAYS`; browser-session cookie by default and `__Host-` over HTTPS; self-hosted fonts and a CSP naming only `'self'`; callback map trimmed by permission; ended sessions pruned at start-up. Section 12 rewritten | `auth/audit.py`, `dashboard/auth.py`, `dashboard/privacy.py`, `dashboard/security.py`, `models/retention.py`, `app.py`, `tests/test_privacy.py` |
 | 2026-11-23 | Living security model written from a full code review; new findings recorded in section 14 (items 1–9) | `docs/SECURITY_MODEL.md` |
 | 2026-11 | AI assistant safeguards expanded: per-run fences, screening with account lock and admin review/unlock, intent checks in code, reply cleaning | `ai/guard.py`, `dashboard/assistant.py`, `auth/users.py:lock` (commit 8557c9b) |

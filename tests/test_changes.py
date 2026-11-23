@@ -405,7 +405,8 @@ class PagesTest(unittest.TestCase):
         self.assertIn("submitted for review", json.dumps(self.fire(self.analyst, "gb-result.children", values, changed="gb-submit.n_clicks")))
         request = next(r for r in self.app.data.requests.list(status="submitted") if r.kind == "graph")
         self.app.data.approve(request.id, account(self.app, "reviewer"))
-        topics = json.dumps(self.fire(self.analyst, "topics-sections.children", {("filter-state", "data"): {}, ("refresh-token", "data"): 1}))
+        # Topics draws each topic into its own tab; the new graph belongs under Periodicals.
+        topics = json.dumps(self.fire(self.analyst, "topics-periodicals.children", {("filter-state", "data"): {}, ("refresh-token", "data"): 1}))
         self.assertIn("Periodicals volume", topics)
         self.assertIn("topic-mini-table", topics)  # shown as a table
 

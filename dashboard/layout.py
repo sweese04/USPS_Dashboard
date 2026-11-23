@@ -4,10 +4,10 @@ from __future__ import annotations
 from datetime import datetime
 
 import dash
-from dash import ALL, Dash, Input, Output, State, dcc, html
+from dash import ALL, MATCH, ClientsideFunction, Dash, Input, Output, State, dcc, html
 
 from dashboard import auth
-from dashboard.components import brand_logo
+from dashboard.components import SUBPAGE_GOTO, SUBPAGE_PANEL, SUBPAGE_TAB, brand_logo
 from dashboard.config import Settings
 from dashboard.pages import PAGES, SECTIONS, in_nav, page_for, required_permission, section
 from dashboard.state import FILTER_STORE, REFRESH_STORE, VERSION_STORE, data_service
@@ -135,7 +135,20 @@ def _account_menu() -> html.Details:
 
 
 def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None:
-    """Callbacks for the shell itself: nav highlighting, Refresh data and the new-version banner."""
+    """Callbacks for the shell itself: nav highlighting, Refresh data, the new-version banner, and every page's sub-page tabs."""
+    # Tab, step Back/Next, or a server callback bumping a tab's n_clicks -> show that tab's panel (components.subpages).
+    # Runs in the browser (assets/subpages.js) and only shows or hides panels the page already drew for this account, so
+    # it needs no permission of its own: what's in each panel was gated when the page's layout was built.
+    app.clientside_callback(
+        ClientsideFunction(namespace="cx", function_name="selectSubpage"),
+        Output({"type": SUBPAGE_PANEL, "group": MATCH, "tab": ALL}, "hidden"),
+        Output({"type": SUBPAGE_TAB, "group": MATCH, "tab": ALL}, "className"),
+        Output({"type": SUBPAGE_TAB, "group": MATCH, "tab": ALL}, "aria-selected"),
+        Input({"type": SUBPAGE_TAB, "group": MATCH, "tab": ALL}, "n_clicks"),
+        Input({"type": SUBPAGE_GOTO, "group": MATCH, "tab": ALL, "from": ALL}, "n_clicks"),
+        prevent_initial_call=True,
+    )
+
     @app.callback(
         Output({"type": "nav-link", "index": ALL}, "className"),
         Output("topbar-title", "children"),

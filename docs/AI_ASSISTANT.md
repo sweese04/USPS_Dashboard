@@ -150,10 +150,10 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 | `list_files` | Attached files and the tables found in each | |
 | `read_file` | An attached file's tables: title, units, columns, rows | `models/tabular.py` reader and detector |
 | `search_tables` | Published table titles matching words | Scored by word hits plus similarity |
-| `table_details` | A table's rows, measures, years, categories, newest printing | |
+| `table_details` | A table's rows, measures, years, categories, newest printing and where it's printed (report, PDF pages) | The chat shows a link that opens the report at that page |
 | `get_values` | Values by year for rows of a table (newest edition per year) | Same rule as Compare Across Years |
-| `table_cells` | A printing's cells exactly as printed | Needed before `correct_cells` |
-| `list_graphs`, `graph_values` | Topics graphs, and the numbers behind one | |
+| `table_cells` | A printing's cells exactly as printed, and the report pages they're on | Needed before `correct_cells`; links to the PDF page |
+| `list_graphs`, `graph_values` | Topics graphs, and the numbers behind one, with each source's report, table and PDF pages | Links to the newest source's page |
 | `data_quality` | Extraction issues, by kind, with examples | |
 | `list_my_files` | The user's My files | Owner-only via `LibraryStore` |
 | `suggest_matches` | Published tables an attached table continues, and row renames | `models/matching.py` |
@@ -175,7 +175,7 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 |---|---|---|
 | `save_chart` | intent `save_chart` | Saves the last chart drawn in this task |
 | `open_my_file` | — | Copies a spreadsheet from My files into the chat folder |
-| `build_report` | intent `build_report` | PDF of Topics graphs (as the Reports page), kept in My files; write-ups the model supplies are number-checked and mismatches highlighted |
+| `build_report` | intent `build_report` | PDF of Topics graphs (as the Reports page), kept in My files, with a download link in the chat (also on Overview → PDF library); its Sources list report pages; write-ups the model supplies are number-checked and mismatches highlighted |
 
 ### Change the data (always as requests)
 
@@ -211,6 +211,7 @@ and the assistant's own earlier output. The defences are layered so no single on
 | **5. Account lock** | A lock match stops the run (`StopRun`) without the model seeing the result, locks the account (`UserStore.lock`, which rotates the session key so every session ends), and keeps evidence: time, tool, source, arguments, **exact lines** (re-read from the original file when possible), the user's request, chat id. An administrator reviews it under "Locked by the AI safeguard" on Users and unlocks (role ceilings apply; CLI `python -m auth.users unlock`) | `assistant._screened`, `_exact_lines`, `pages/users.py` |
 | **6. Intent in code** | Each change action needs words in the user's own message (`guard.ACTIONS`: a verb, and usually an object, e.g. add/create/… + graph/chart/…). A short confirmation ("yes, go ahead") also carries the previous user message and the assistant's question | `guard.Intent`, `_Tools._require` |
 | **7. Request numbers** | Withdraw/delete/submit need a number the user wrote, one made in this task, or a general reference to "my requests" | `_Tools._request_action` |
+| **Chat links** | Step links come back from the browser's session storage, so only exact source-PDF (`/source-pdf/<report>[#page=N]`) or My files download addresses become plain links (new tab); others must be in-app paths (`dcc.Link`); anything else is dropped | `pages/assistant.py:PDF_LINK`, `_render` |
 | **8. Reply cleaning** | Images removed; Markdown links to other sites, autolinks and bare URLs turned into plain text or code; reference-style link definitions removed. Only internal `/...` links survive. `dcc.Markdown` doesn't render raw HTML | `guard.clean_reply` |
 | **9. Audit** | Prompt, attachments (with SHA-256), every tool call (arguments clipped) and every refusal or detection | `_logged`, `_require`, `_screened` |
 

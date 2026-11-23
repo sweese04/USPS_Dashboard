@@ -17,7 +17,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserError, assignable_roles
 from dashboard import google_auth
 from dashboard.auth import audit, current_user, user_store
-from dashboard.components import callout, data_table, page_header, panel
+from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
 from dashboard.state import library, uploads_dir
 from models import retention
 
@@ -43,109 +43,118 @@ COLUMNS = [
 ]
 
 
-def layout(**_kwargs) -> html.Div:
-    """Role descriptions, the account list, and the add / change account forms."""
-    return html.Div(
-        [
-            page_header(
-                NAME,
-                "Manage who can sign in to the dashboard and what each person is allowed to do.",
-                eyebrow="Administration",
-                intro=[
-                    "Every account has one role, described in the cards below, and the role decides which pages and actions are open "
-                    "to that person. Give each person the lowest role that lets them do their work: most people only need to read the "
-                    "Topics and Reports pages, so Viewer is the safest default. Changes take effect the next time the person clicks "
-                    "anything in the dashboard; they don't need to sign out.",
-                    "Administrators can manage Viewer, Analyst and Reviewer accounts. Only the root account can create or change "
-                    "administrator and root accounts, and nobody can change their own account here, so no one can raise their own access.",
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Accounts, Add account, Change account, Locked (with a count when any are), About roles."""
+    accounts = [
+        panel("Accounts", data_table("users-table"),
+              subtitle="Every account that can sign in, with its role, whether it is enabled, and when its owner last signed in. Select a "
+                       "column heading to sort by it."),
+    ]
+    add = [
+        panel(
+            "Add an account",
+            subtitle="Create an account for a new person. Choose the lowest role that covers what they need to do (see About roles).",
+            body=html.Div(
+                [
+                    _field("Username", dcc.Input(id="users-new-username", className="text-input", autoComplete="off")),
+                    _field("Display name (optional)", dcc.Input(id="users-new-name", className="text-input", autoComplete="off")),
+                    html.Div(_field("Google email (optional)", dcc.Input(id="users-new-email", type="email", className="text-input",
+                                                                       autoComplete="off")), hidden=not _google()),
+                    _field("Password" + (" (leave empty for Google sign-in only)" if _google() else ""),
+                           dcc.Input(id="users-new-password", type="password", className="text-input", autoComplete="new-password")),
+                    _field("Role", dcc.Dropdown(id="users-new-role", options=role_options(), value="analyst", clearable=False)),
+                    html.P(f"Passwords need to be at least {MIN_PASSWORD} characters long. Give the password to the person "
+                           "privately, and ask them to change it under My account the first time they sign in.", className="guide-text"),
+                    html.Button("Add account", id="users-create", className="btn btn-primary", n_clicks=0),
+                    html.Div(id="users-create-msg"),
                 ],
+                className="form-stack",
             ),
-            panel(
-                "Locked by the AI safeguard",
-                html.Div(
-                    [
-                        html.Div(_locked_view(), id="users-locked"),
-                        html.Div(
-                            [
-                                html.Div(_field("Locked account", dcc.Dropdown(id="users-locked-pick", options=_locked_options(),
-                                                                                 placeholder="Pick a locked account to unlock")),
-                                         className="audit-session-pick"),
-                                dcc.ConfirmDialogProvider(html.Button("Unlock account", className="btn btn-primary"), id="users-unlock",
-                                                          message="Unlock this account? Only do this once you're satisfied the person didn't "
-                                                                  "plant the text themselves. They can sign in again straight away."),
-                            ],
-                            className="filter-actions audit-session-actions",
-                        ),
-                        html.Div(id="users-unlock-msg"),
-                    ],
-                    className="form-stack",
-                ),
-                subtitle="When the AI assistant reads data that tries to give it instructions (a prompt injection), it stops, signs the "
-                         "person out and locks their account. Each lock below shows the exact text that was found, where it came from and "
-                         "what the person had actually asked, so you can decide whether to unlock the account. The text may have been "
-                         "planted by someone else, for example in a shared file or a published table, so check where it came from too.",
+        ),
+    ]
+    change = [
+        panel(
+            "Change an account",
+            subtitle="Change someone's role, disable or re-enable their account, reset a forgotten password, or remove the "
+                     "account entirely. Disabling is usually better than deleting, because it keeps the account's history.",
+            body=html.Div(
+                [
+                    _field("Account", dcc.Dropdown(id="users-pick", placeholder="Pick the account to change")),
+                    _field("Role", dcc.Dropdown(id="users-edit-role", options=role_options(), clearable=False)),
+                    _field("Status", dcc.RadioItems(id="users-edit-active", options=STATUS_OPTIONS, value="on", inline=True, className="option-list")),
+                    html.Div(_field("Google email", dcc.Input(id="users-edit-email", type="email", className="text-input", autoComplete="off")),
+                             hidden=not _google()),
+                    html.Button("Save role and status" + (" and email" if _google() else ""), id="users-save", className="btn btn-primary",
+                                n_clicks=0),
+                    _field("New password", dcc.Input(id="users-reset-password", type="password", className="text-input", autoComplete="new-password")),
+                    html.Div(
+                        [
+                            html.Button("Reset password", id="users-reset", className="btn btn-ghost", n_clicks=0),
+                            dcc.ConfirmDialogProvider(
+                                html.Button("Delete account", className="btn btn-danger"),
+                                id="users-delete",
+                                message="Delete this account permanently? This can't be undone. Disabling the account instead keeps its history.",
+                            ),
+                        ],
+                        className="filter-actions",
+                    ),
+                    html.P("Resetting a password or disabling an account signs that person out of every browser straight away, "
+                           "which is the quickest way to cut off access if an account may have been misused.", className="guide-text"),
+                    html.Div(id="users-edit-msg"),
+                ],
+                className="form-stack",
             ),
-            html.Div([_role_card(r) for r in reversed(ROLES)], className="role-cards"),
-            panel("Accounts", data_table("users-table"),
-                  subtitle="Every account that can sign in, with its role, whether it is enabled, and when its owner last signed in. Select a "
-                           "column heading to sort by it."),
+        ),
+    ]
+    locked = [
+        panel(
+            "Locked by the AI safeguard",
             html.Div(
                 [
-                    panel(
-                        "Add an account",
-                        subtitle="Create an account for a new person. Choose the lowest role that covers what they need to do.",
-                        body=html.Div(
-                            [
-                                _field("Username", dcc.Input(id="users-new-username", className="text-input", autoComplete="off")),
-                                _field("Display name (optional)", dcc.Input(id="users-new-name", className="text-input", autoComplete="off")),
-                                html.Div(_field("Google email (optional)", dcc.Input(id="users-new-email", type="email", className="text-input",
-                                                                                   autoComplete="off")), hidden=not _google()),
-                                _field("Password" + (" (leave empty for Google sign-in only)" if _google() else ""),
-                                       dcc.Input(id="users-new-password", type="password", className="text-input", autoComplete="new-password")),
-                                _field("Role", dcc.Dropdown(id="users-new-role", options=role_options(), value="analyst", clearable=False)),
-                                html.P(f"Passwords need to be at least {MIN_PASSWORD} characters long. Give the password to the person "
-                                       "privately, and ask them to change it under My account the first time they sign in.", className="guide-text"),
-                                html.Button("Add account", id="users-create", className="btn btn-primary", n_clicks=0),
-                                html.Div(id="users-create-msg"),
-                            ],
-                            className="form-stack",
-                        ),
+                    html.Div(_locked_view(), id="users-locked"),
+                    html.Div(
+                        [
+                            html.Div(_field("Locked account", dcc.Dropdown(id="users-locked-pick", options=_locked_options(),
+                                                                             placeholder="Pick a locked account to unlock")),
+                                     className="audit-session-pick"),
+                            dcc.ConfirmDialogProvider(html.Button("Unlock account", className="btn btn-primary"), id="users-unlock",
+                                                      message="Unlock this account? Only do this once you're satisfied the person didn't "
+                                                              "plant the text themselves. They can sign in again straight away."),
+                        ],
+                        className="filter-actions audit-session-actions",
                     ),
-                    panel(
-                        "Change an account",
-                        subtitle="Change someone's role, disable or re-enable their account, reset a forgotten password, or remove the "
-                                 "account entirely. Disabling is usually better than deleting, because it keeps the account's history.",
-                        body=html.Div(
-                            [
-                                _field("Account", dcc.Dropdown(id="users-pick", placeholder="Pick the account to change")),
-                                _field("Role", dcc.Dropdown(id="users-edit-role", options=role_options(), clearable=False)),
-                                _field("Status", dcc.RadioItems(id="users-edit-active", options=STATUS_OPTIONS, value="on", inline=True, className="option-list")),
-                                html.Div(_field("Google email", dcc.Input(id="users-edit-email", type="email", className="text-input", autoComplete="off")),
-                                         hidden=not _google()),
-                                html.Button("Save role and status" + (" and email" if _google() else ""), id="users-save", className="btn btn-primary",
-                                            n_clicks=0),
-                                _field("New password", dcc.Input(id="users-reset-password", type="password", className="text-input", autoComplete="new-password")),
-                                html.Div(
-                                    [
-                                        html.Button("Reset password", id="users-reset", className="btn btn-ghost", n_clicks=0),
-                                        dcc.ConfirmDialogProvider(
-                                            html.Button("Delete account", className="btn btn-danger"),
-                                            id="users-delete",
-                                            message="Delete this account permanently? This can't be undone. Disabling the account instead keeps its history.",
-                                        ),
-                                    ],
-                                    className="filter-actions",
-                                ),
-                                html.P("Resetting a password or disabling an account signs that person out of every browser straight away, "
-                                       "which is the quickest way to cut off access if an account may have been misused.", className="guide-text"),
-                                html.Div(id="users-edit-msg"),
-                            ],
-                            className="form-stack",
-                        ),
-                    ),
+                    html.Div(id="users-unlock-msg"),
                 ],
-                className="grid-2",
+                className="form-stack",
             ),
+            subtitle="When the AI assistant reads data that tries to give it instructions (a prompt injection), it stops, signs the "
+                     "person out and locks their account. Each lock below shows the exact text that was found, where it came from and "
+                     "what the person had actually asked, so you can decide whether to unlock the account. The text may have been "
+                     "planted by someone else, for example in a shared file or a published table, so check where it came from too.",
+        ),
+    ]
+    roles = [
+        about_card("About accounts and roles", [
+            "Manage who can sign in to the dashboard and what each person is allowed to do.",
+            "Every account has one role, described below, and the role decides which pages and actions are open to that person. Give "
+            "each person the lowest role that lets them do their work: most people only need to read the Topics and Reports pages, "
+            "so Viewer is the safest default. Changes take effect the next time the person clicks anything in the dashboard; they "
+            "don't need to sign out.",
+            "Administrators can manage Viewer, Analyst and Reviewer accounts. Only the root account can create or change "
+            "administrator and root accounts, and nobody can change their own account here, so no one can raise their own access.",
+        ]),
+        html.Div([_role_card(r) for r in reversed(ROLES)], className="role-cards"),
+    ]
+    return html.Div(
+        [
+            page_header(NAME, "Who can sign in to the dashboard, and what each person is allowed to do.", eyebrow="Administration"),
+            subpages("users", [
+                Subpage("accounts", "Accounts", accounts),
+                Subpage("add", "Add account", add),
+                Subpage("change", "Change account", change),
+                Subpage("locked", "Locked", locked, badge="users-badge-locked"),
+                Subpage("about", "About roles", roles),
+            ], tab),
         ],
         className="stack",
     )
@@ -153,6 +162,12 @@ def layout(**_kwargs) -> html.Div:
 
 def register_callbacks(app: Dash, repo) -> None:
     """Callbacks for managing accounts and loading the picked account into the form."""
+    @app.callback(Output("users-badge-locked", "children"), Output("users-badge-locked", "className"), Input("users-table", "data"))
+    def locked_count(_rows):
+        """The account list changed (it loads with the page, and after every change) -> the red count on the Locked tab."""
+        locked = sum(1 for u in user_store().all() if u.locked)
+        return (str(locked) if locked else ""), "cx-tab-badge badge-alert"
+
     @app.callback(
         Output("users-table", "data"),
         Output("users-table", "columns"),

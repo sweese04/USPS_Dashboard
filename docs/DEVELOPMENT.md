@@ -44,10 +44,11 @@ USE_MOCK_DB=true .venv/Scripts/python.exe app.py            # synthetic data, ht
 .\start.bat [mock] [nollm]  /  .\stop.bat  /  .\restart.bat # background server on Windows (logs/app.*.log)
 
 # Check
-.venv/Scripts/python.exe -m unittest discover -s tests      # 257 tests, ~60 s, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # 277 tests, ~60 s, must stay green
 .venv/Scripts/python.exe scripts/docstring_check.py         # public code without a docstring
 .venv/Scripts/python.exe scripts/csp_check.py               # with serve_check running: CSP, fonts, third-party requests, storage cleared at sign-out
 .venv/Scripts/python.exe scripts/browser_exposure_check.py  # what a browser receives: the decoded cookie, headers, the callback map
+.venv/Scripts/python.exe scripts/subpages_check.py --flows  # every page's tabs in Chrome, plus the tab-linked interactions
 .venv/Scripts/python.exe scripts/fetch_fonts.py             # re-download the self-hosted fonts (only to change weights)
 .venv/Scripts/python.exe scripts/screenshots.py             # with serve_check running: every page to screenshots/
 .venv/Scripts/python.exe scripts/assistant_trial.py         # the AI assistant against the configured model, on mock data
@@ -124,6 +125,9 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **A new year or table of data (no code)** | None | Add data (`/add-data`) or the assistant → request → approval | Every page, after Refresh |
 | **A built-in Topics graph (code)** | Low | Add an `Indicator` to `INDICATORS` in `models/indicators.py` (and `ABOUT` text) | `catalog()` inserts code-only graphs after their topic's last graph until a reviewer edits or removes them |
 | **A page** | Low | New `dashboard/pages/<name>.py` + one entry in `PAGES` | Sidebar (filtered by permission), routing, permission gate on layout and every callback, activity log |
+| **Sources on a view of table data** | Low | `models.sources` (`series_sources`, `category_sources`, `stitched_sources`, `table_source`) + `sources_view.sources_list` / `source_line` / `markdown_pdf_link` (section 5.9) | Pages, PDF links at the right page, the change request for tables added later |
+| **A report PDF** | None | Put it in `SOURCE_PDF_DIR` (default `pdf/`) under the file name its report recorded (`hds_reports.source_file`); a PDF with no data appears in Overview → PDF library as "not extracted" | Every source link and the PDF library; the fingerprint check |
+| **A tab on a page** | None–Low | One more `Subpage(...)` in the page's `subpages([...])` list | The tab bar, switching, `?tab=` links, keyboard navigation (section 5.8) |
 | **A forecast formula** | Low | A `Formula(key, label, description, fit)` in `models/forecast.py:FORMULAS`, and its place in `_PREFERENCE` | "Auto" back-testing, Future Insights, Topics forecasts, the assistant's `forecast` tool, the forecast-working panel and PDF appendix |
 | **A chart type** | Low–Medium | An entry in `dashboard/theme.py:CHART_TYPES` and a branch in `restyle` | Every chart-type picker, PDFs |
 | **An AI provider** | Low | Subclass `Provider` in `ai/providers.py`, add to `PROVIDERS` and `DEFAULTS` | The assistant, write-ups and AI scans (all call `complete_json`) |
@@ -153,7 +157,7 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
    ```python
    """One-line purpose. Then: what each callback reacts to and updates ("Input -> what changes")."""
    from dash import Dash, Input, Output, html
-   from dashboard.components import page_header, panel
+   from dashboard.components import Subpage, about_card, page_header, panel, subpages
    from dashboard.state import STATE_INPUTS
    from models.repository import AnalyticsRepository, HdsFilters
 
@@ -163,9 +167,15 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
    SECTION = "Analyst workspace"   # Explore | AI | Analyst workspace | Data changes | Administration
    PERMISSION = "workspace"        # explore | workspace | ai | contribute | review | manage_users | audit ...
 
-   def layout(**_kwargs) -> html.Div:
-       """What the page shows."""
-       return html.Div([page_header(NAME, "Subtitle"), panel("Title", html.Div(id="my-page-body"))], className="stack")
+   def layout(tab: str = "", **_kwargs) -> html.Div:
+       """Tabs: Main (the working view) and About. `tab` is the URL's ?tab= (untrusted; subpages ignores unknown keys)."""
+       return html.Div([
+           page_header(NAME, "One sentence: what the page is for."),
+           subpages("my-page", [
+               Subpage("main", "Main", [panel("Title", html.Div(id="my-page-body"))]),
+               Subpage("about", "About", [about_card("About my page", ["How it works, why, what to look for."])]),
+           ], tab),
+       ], className="stack")
 
    def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
        """Callbacks: filter state or refresh -> the body."""
@@ -179,10 +189,50 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
    Optional: `NAV = False` (no sidebar link), `PATH_TEMPLATE = "/x/<id>"`, `PARENT` (sidebar entry to highlight),
    `warm(repo, filters)` (fill the cache at start-up).
 2. Add it to `PAGES` in `dashboard/pages/__init__.py` (sidebar order).
-3. Data-bound callbacks take `*STATE_INPUTS` (the filter state is always `{}` now; keep taking it).
-4. If one callback needs **more** than the page's permission, check `can("<permission>")` inside it and `audit(...)` the refusal.
-5. Add a role test in `tests/test_auth.py`: the page and its callbacks are refused below its permission.
-6. Run `scripts/csp_check.py` if the page has anything unusual in the browser.
+3. **Lay it out as tabs** (section 5.8): a short header, the working view as the first tab, explanation in an About tab last.
+   Add the page and its tabs to `ROOT_TABS` in `tests/test_subpages.py` and to `PAGES` in `scripts/subpages_check.py`.
+4. Data-bound callbacks take `*STATE_INPUTS` (the filter state is always `{}` now; keep taking it).
+5. If one callback needs **more** than the page's permission, check `can("<permission>")` inside it and `audit(...)` the refusal.
+6. Add a role test in `tests/test_auth.py`: the page and its callbacks are refused below its permission.
+7. Run `scripts/subpages_check.py` (and `scripts/csp_check.py` if the page has anything unusual in the browser).
+
+### 5.9 Show where a view's numbers come from
+
+Any view that shows table data shows its sources (a rule in `CLAUDE.md`):
+
+1. Find the printed tables with `models.sources`: `series_sources(repo, title_key, rows, measure, filters)` for a Compare /
+   Future Insights series (the same values the chart uses), `category_sources` for every printing in one measure,
+   `stitched_sources(repo, df)` for a Topics graph (`iv.compute` already fills `view.sources`), `table_source(repo, table_id)` for one table.
+2. Render them with `dashboard.sources_view`: `sources_list(sources, available)` (newest first, long lists fold) on the numbers
+   tab, `source_line(sources, available, "<where the list is>")` under the chart, `markdown_pdf_link(...)` for a DataTable cell
+   (give the table `markdown_options={"link_target": "_blank", "html": False}`). `available = source_library().available()`.
+3. Links go to `pdf_href(report_id, page)` (opens at the page) or `pdf_href(report_id, download=True)`; never build a file path.
+4. Page numbers are positions in the PDF file (1-based), as recorded at extraction (`hds_tables.page_start`/`page_end`), which is
+   what `#page=N` opens; they're not the page numbers printed on the paper.
+
+### 5.8 Sub-page tabs
+
+Every page (except Welcome and the AI assistant) puts a tab bar under a short header: `components.subpages(group, [Subpage(key,
+label, content, badge=None), ...], tab, steps=False)`. How it works and the rules:
+
+- **All tabs' content is in the layout from the start, only hidden.** Component ids, callbacks and what people picked survive
+  switching tabs, and callbacks don't know or care which tab is open. Don't move a component into a tab that isn't always drawn.
+- **One clientside callback switches every page's tabs** (`layout.register_shell_callbacks`, `assets/subpages.js`), by the
+  pattern-matching ids `{"type": "cx-tab" | "cx-panel" | "cx-goto", "group": <page>, "tab": <key>}`. It keeps `?tab=<key>` in
+  the address bar (the first tab leaves it out) and resizes charts in a newly shown panel.
+- **The page reads the tab from its layout's `tab` keyword.** It's untrusted: `subpages` only ever compares it with the keys
+  it was given, and an unknown key opens the first tab.
+- **Role-dependent tabs:** pass `None` instead of a `Subpage` (e.g. Roll back for non-root); the tab and its components aren't
+  drawn at all. If another callback outputs to a component inside a role-dependent tab, render a hidden placeholder with that
+  id for the other roles (see Requests' `req-badge-review`).
+- **Switching tabs from a server callback:** output `subpage_tab_id(group, key)`'s `n_clicks` = `bump_clicks(current)` (the
+  Category tracker row click and Add data's step 2 do this).
+- **Context lines:** a tab that shows results of choices made on another tab starts with `context_line(id)`, filled with
+  `showing(title, detail, ...)`.
+- **Steps:** `steps=True` numbers the tabs; end each step with `step_nav(group, here, back=..., next_=...)`.
+- **Shared content under several tabs** (Topics' All, Requests' three lists): marker panels plus a CSS rule in
+  `assets/subpages.css`; prefer separate content per tab unless it would be drawn twice.
+- **Badges:** `Subpage(..., badge="<id>")` draws an empty count a callback fills (`To review`, `Locked`).
 
 ### 5.2 Add a query
 
@@ -252,6 +302,9 @@ Update `utils/mock_data.py` so mock mode has it too.
 | What's logged or stored about people, retention periods, or a new external service | The privacy notice and `docs/SECURITY_MODEL.md` §12 | Update `dashboard/privacy.py` in the same change: the notice must stay true |
 | Registering a page callback on the real `Dash` app instead of the `app` the page is given | It runs without the page's permission check **and** shows in every role's callback map | Always use the `app` passed to `register_callbacks` |
 | `UPLOADS_RETENTION_DAYS`, `models/retention.py` | Which files start-up deletes | Never touch `uploads/library/` (My files) |
+| `hds_tables.page_start` / `hds_reports.source_file` | Every source link and the PDF library | Pages are PDF file positions; renaming a PDF on disk breaks its link (Overview shows it as "not on this server") |
+| A tab's key | Its `?tab=` links (bookmarks, links the assistant or docs give) and `tests/test_subpages.py` | Keys are part of the URL: rename only with care |
+| `components.subpages` / `assets/subpages.js` / the shell's clientside callback | Every page's tabs | Run `scripts/subpages_check.py --flows` |
 
 ---
 
@@ -310,6 +363,8 @@ Update `utils/mock_data.py` so mock mode has it too.
 | `test_indicators.py`, `test_forecast.py`, `test_forecast_explain.py`, `test_chart_types.py` | Topics, forecasts, charts |
 | `test_library.py` | My files |
 | `test_privacy.py` | Privacy notice, cookie, storage clearing, audit text log, retention, fonts, callback map, `Server` header |
+| `test_sources.py` | Source lookups, the PDF library and its statuses, `/source-pdf` and My files download routes, page links on every page, PDF report sources escaped, chat link rules |
+| `test_subpages.py` | The tab component, every page's tabs and deep links, role-dependent tabs, the tabs' callbacks gated |
 | `test_command_hub.py`, `test_table_guide.py`, `test_etl.py` | Components, table guide, (retired) extraction |
 
 ---
@@ -333,6 +388,12 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **Start-up deletes old files:** upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS`, and sessions ended over 30 days ago.
 - **The sign-in cookie** is `cx_session` over HTTP and `__Host-cx_session` with `SESSION_COOKIE_SECURE=true`; scripts that set it by hand (`screenshots.py`, `csp_check.py`) assume HTTP.
 - **Session storage is wiped at sign-out** (and on the sign-in page): don't keep anything there that must survive signing out.
+- **Mock mode writes stand-in PDFs** (`utils/mock_data.write_mock_pdfs`) into its temp folder, so source links work there; live mode
+  reads `SOURCE_PDF_DIR`. `scripts/serve_check.py --live` shows the real PDFs.
+- **Hidden tabs still run their callbacks** (their components are in the page): a heavy callback on a rarely used tab costs
+  the same as before the tabs existed.
+- **Dash logs "Circular Dependencies"** in the browser console on every page. It predates the tabs (checked against commit
+  180697d) and nothing breaks; `scripts/subpages_check.py` ignores exactly that message.
 - **Windows venv from WSL:** call `.venv/Scripts/python.exe`; paths in output are Windows paths.
 
 ---

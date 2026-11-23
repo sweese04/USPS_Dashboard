@@ -264,7 +264,7 @@ class DriveTest(GoogleTestCase):
     def test_connect_save_and_disconnect(self):
         client = signed_in_client(self.app, "analyst")
         user = self.app.users.find("test-analyst")
-        self.assertEqual(self.connect(client).headers["Location"], "/files")
+        self.assertEqual(self.connect(client).headers["Location"], "/files?tab=drive")  # back on My files' Google Drive tab
         with closing(sqlite3.connect(self.cfg.users_db_path)) as con:
             stored = con.execute("SELECT refresh_token FROM google_tokens WHERE user_id = ?", (user.id,)).fetchone()[0]
         self.assertNotIn(self.fake.refresh_token, stored)  # encrypted at rest

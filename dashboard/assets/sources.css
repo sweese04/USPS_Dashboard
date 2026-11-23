@@ -1,0 +1,40 @@
+/* Sources (dashboard/sources_view.py): where a view's numbers were printed, with links into each report's PDF. */
+
+.source-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.source-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head actions" "meta actions"; gap: 2px 16px;
+  align-items: center; padding: 10px 14px; border-radius: 3px; background: rgba(255, 255, 255, 0.72); border: 1px solid var(--line);
+}
+.source-head { grid-area: head; color: var(--navy); font-size: 14.5px; }
+.source-title { color: var(--ink-2); font-weight: 500; }
+.source-item > .source-meta { grid-area: meta; }
+.source-meta { color: var(--ink-3); font-size: 13px; }
+.source-actions { grid-area: actions; display: inline-flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.source-link {
+  display: inline-flex; align-items: center; gap: 2px; padding: 5px 11px; border-radius: 3px; white-space: nowrap;
+  font-size: 13px; font-weight: 600; color: var(--navy); text-decoration: none;
+  background: #fbfaf8; border: 1px solid var(--line-strong); box-shadow: inset 0 1px 0 #fff;
+}
+.source-link:hover { border-color: var(--brass); color: var(--postal-blue); }
+.source-link:focus-visible { outline: 2px solid var(--postal-blue); outline-offset: 2px; }
+.source-missing { color: var(--ink-3); font-size: 13px; font-style: italic; }
+
+/* One line under a chart: the newest printed table it uses, its PDF links, and how many more. */
+.source-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border-radius: 3px;
+  background: rgba(255, 255, 255, 0.78); border: 1px solid #d9cfb6; font-size: 14px; color: var(--ink-2);
+}
+.source-line:empty { display: none; }
+.source-icon { color: var(--bronze-ink); font-size: 16px; }
+.source-head-text { color: var(--navy); font-weight: 600; }
+.panel .source-line { margin-top: 12px; }
+
+/* Table Explorer: "Printed in" with its links. */
+.source-printed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+
+/* Markdown links inside tables (Values, Data Quality, the PDF library). */
+.dash-cell .dash-cell-value a, .dash-spreadsheet td a { color: var(--postal-blue); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+
+@media (max-width: 760px) {
+  .source-item { grid-template-columns: 1fr; grid-template-areas: "head" "meta" "actions"; }
+}

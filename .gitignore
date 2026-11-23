@@ -21,3 +21,6 @@ ollama-wsl.pid
 
 # Source reports (local only)
 pdf/
+
+# Per-tab screenshots from scripts/subpages_check.py (regenerated on every run, ~56 MB)
+screenshots/tabs/

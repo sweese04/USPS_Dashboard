@@ -25,7 +25,9 @@ from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html, no_upda
 from ai import providers, sheet_scan
 from dashboard import change_view as cv
 from dashboard.auth import audit, current_user
-from dashboard.components import FONT, INK, INK_SECONDARY, callout, page_header, panel
+from dashboard.components import (
+    FONT, INK, INK_SECONDARY, Subpage, about_card, bump_clicks, callout, page_header, panel, step_nav, subpage_tab_id, subpages,
+)
 from dashboard.state import current_repo, library, uploads_dir
 from models import changes, matching, tabular
 from models.library import LibraryError
@@ -68,38 +70,18 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
     return html.Div([html.Label(label, className="field-label"), control], className=class_name)
 
 
-def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
-    """Mode tabs, each mode's inputs, the editable grid with details and matches, checks, and the commit panel.
+def layout(file: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:
+    """Numbered steps: 1 Source (how the data comes in), 2 Data (the editable grid), 3 Details & matches, 4 Check & submit; About.
 
-    `?file=<id>` opens a spreadsheet kept in My files (the signed-in user's own) as if it had just been uploaded.
+    `?file=<id>` opens a spreadsheet kept in My files (the signed-in user's own) as if it had just been uploaded. Loading data
+    moves on to step 2 by itself (`advance`); the status line above the steps reports what happened on any step.
     """
     titles = _title_options()
     latest = current_repo().get_latest_data_year() or datetime.now().year - 1  # defaults follow the data, not the calendar
     opened = _open_from_library(file) if file else {}
-    return html.Div(
-        [
-            page_header(
-                NAME,
-                "Bring new data into the dashboard, or correct a value that was published wrongly. You can upload a spreadsheet, paste "
-                "a table, type in a new year of an existing table, build a table from scratch, or fix individual cells.",
-                eyebrow="Data changes",
-                intro=[
-                    "Choose how you want to start with the tabs below. Whatever the source, the data lands in an editable grid where you "
-                    "can check every value against the original, and the dashboard suggests which published table it most resembles so "
-                    "its rows can join up with the earlier years on the Topics and Compare pages.",
-                    "Nothing you enter here is visible to anyone else straight away. Your data becomes a change request: the automatic "
-                    "checks look for typing mistakes and unusual values, then a reviewer other than you approves it, and only then is it "
-                    "published as a new version of the data. Every earlier version is kept, so any change can be undone.",
-                ],
-            ),
-            dcc.Store(id="ad-sheets", data=opened.get("sheets")),
-            dcc.Store(id="ad-filename", data=opened.get("filename")),
-            dcc.Store(id="ad-source", data="manual"),
-            dcc.Store(id="ad-found"),
-            dcc.Store(id="ad-job"),
-            dcc.Interval(id="ad-poll", interval=1500, disabled=True),
-            dcc.RadioItems(id="ad-mode", options=MODES, value="upload", inline=True, className="chart-types mode-tabs"),
-            # -- where the data comes from ------------------------------------------------
+    correct_note = "In Correct cells mode the cells are edited in step 1, so there's nothing to do here. Go on to Check & submit."
+    source = [
+        dcc.RadioItems(id="ad-mode", options=MODES, value="upload", inline=True, className="chart-types mode-tabs"),
             html.Section(
                 [
                     html.Div(
@@ -165,13 +147,16 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                     ),
                     html.Div(id="ad-ai-status"),
                     dcc.Dropdown(id="ad-found-pick", placeholder="Pick one of the tables the AI found", clearable=False, style={"display": "none"}),
-                    html.Div(opened.get("message"), id="ad-read-msg"),
+                    
                 ],
                 className="card panel stack-sm",
             ),
-            # -- the grid -------------------------------------------------------------------
-            html.Div(
-                [
+        step_nav("add-data", "source", next_="data"),
+    ]
+    data = [
+        html.Div(callout(correct_note), id="ad-note-data", hidden=True),
+        html.Div(
+            [
                     panel(
                         "Data",
                         html.Div(
@@ -187,6 +172,15 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                             className="stack-sm",
                         ),
                     ),
+            ],
+            id="ad-editor", className="stack",
+        ),
+        step_nav("add-data", "data", back="source", next_="details"),
+    ]
+    details_step = [
+        html.Div(callout(correct_note), id="ad-note-details", hidden=True),
+        html.Div(
+            [
                     html.Div(
                         [
                             panel(
@@ -223,15 +217,50 @@ def layout(file: Optional[str] = None, **_kwargs) -> html.Div:
                         ],
                         className="grid-2",
                     ),
-                ],
-                id="ad-editor", className="stack",
-            ),
+            ],
+            id="ad-editor-details", className="stack",
+        ),
+        step_nav("add-data", "details", back="data", next_="submit"),
+    ]
+    submit = [
             panel("Checks", subtitle="Automatic checks for common problems, such as cells that aren't numbers, percentages outside 0 to 100, "
                              "values far from the last published year, and years that would replace existing values. They also run when you "
                              "save or submit.",
                   body=html.Div([html.Button("Run the checks", id="ad-check", className="btn btn-ghost", n_clicks=0),
                                       dcc.Loading(html.Div(id="ad-problems"), type="dot", color="#22d3ee")], className="stack-sm")),
-            cv.commit_panel("ad"),
+        cv.commit_panel("ad"),
+        step_nav("add-data", "submit", back="details"),
+    ]
+    info = [
+        about_card("About Add data", [
+            "Bring new data into the dashboard, or correct a value that was published wrongly. You can upload a spreadsheet, paste a "
+            "table, type in a new year of an existing table, build a table from scratch, or fix individual cells.",
+            "Choose how you want to start in step 1. Whatever the source, the data lands in an editable grid (step 2) where you can "
+            "check every value against the original, and step 3 suggests which published table it most resembles so its rows can "
+            "join up with the earlier years on the Topics and Compare pages.",
+            "Nothing you enter here is visible to anyone else straight away. Your data becomes a change request: the automatic checks "
+            "look for typing mistakes and unusual values, then a reviewer other than you approves it, and only then is it published "
+            "as a new version of the data. Every earlier version is kept, so any change can be undone.",
+        ]),
+    ]
+    return html.Div(
+        [
+            page_header(NAME, "Bring new data into the dashboard, or correct a published value, as a reviewed change request.",
+                        eyebrow="Data changes"),
+            dcc.Store(id="ad-sheets", data=opened.get("sheets")),
+            dcc.Store(id="ad-filename", data=opened.get("filename")),
+            dcc.Store(id="ad-source", data="manual"),
+            dcc.Store(id="ad-found"),
+            dcc.Store(id="ad-job"),
+            dcc.Interval(id="ad-poll", interval=1500, disabled=True),
+            html.Div(opened.get("message"), id="ad-read-msg", role="status"),
+            subpages("add-data", [
+                Subpage("source", "Source", source),
+                Subpage("data", "Data", data),
+                Subpage("details", "Details & matches", details_step),
+                Subpage("submit", "Check & submit", submit),
+                Subpage("about", "About", info),
+            ], tab, steps=True, label="Steps"),
         ],
         className="stack",
     )
@@ -242,11 +271,26 @@ def register_callbacks(app: Dash, repo) -> None:
     @app.callback(
         *[Output(f"ad-src-{m['value']}", "hidden") for m in MODES],
         Output("ad-editor", "hidden"),
+        Output("ad-editor-details", "hidden"),
+        Output("ad-note-data", "hidden"),
+        Output("ad-note-details", "hidden"),
         Input("ad-mode", "value"),
     )
     def show_mode(mode):
-        """Mode tab -> show that mode's inputs (and the grid editor for the grid modes)."""
-        return (*[m["value"] != mode for m in MODES], mode not in GRID_MODES)
+        """Mode -> show that mode's inputs in step 1; steps 2 and 3 hold the grid and details for the grid modes, and a note
+        for Correct cells (whose cells are edited in step 1)."""
+        grid = mode in GRID_MODES
+        return (*[m["value"] != mode for m in MODES], not grid, not grid, grid, grid)
+
+    @app.callback(
+        Output(subpage_tab_id("add-data", "data"), "n_clicks"),
+        Input("ad-source", "data"),
+        State(subpage_tab_id("add-data", "data"), "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def advance(_source, clicks):
+        """Data loaded into the grid (only a successful read, paste, AI pick, new year or blank grid sets the source) -> step 2."""
+        return bump_clicks(clicks)
 
     @app.callback(Output("ad-correct-table", "options"), Input("ad-mode", "value"))
     def correct_options(mode):
@@ -329,10 +373,10 @@ def register_callbacks(app: Dash, repo) -> None:
             if not sheets or sheet not in sheets:
                 return *keep[:9], callout("Please upload a file first.", tone="warn")
             grid = tabular.detect(sheets[sheet])
-            return _grid_out(grid, f"upload:{filename}", f"Read {len(grid.rows)} rows and {len(grid.columns)} columns. Please check them in the grid below.")
+            return _grid_out(grid, f"upload:{filename}", f"Read {len(grid.rows)} rows and {len(grid.columns)} columns. Please check every value in the grid.")
         if trigger == "ad-read-paste":
             grid = tabular.detect(tabular.read_paste(paste or ""))
-            return _grid_out(grid, "upload:pasted table", f"Read {len(grid.rows)} rows and {len(grid.columns)} columns. Please check them in the grid below.")
+            return _grid_out(grid, "upload:pasted table", f"Read {len(grid.rows)} rows and {len(grid.columns)} columns. Please check every value in the grid.")
         if trigger == "ad-found-pick" and found and found_pick:
             item = found["tables"][int(str(found_pick).split(":")[1])]
             grid = tabular.Grid(**item["grid"])
@@ -345,7 +389,7 @@ def register_callbacks(app: Dash, repo) -> None:
             labels = [c.strip() for c in (blank_cols or "").split(",") if c.strip()] or ["Value"]
             n = max(1, min(int(blank_rows or 5), 200))
             grid = tabular.Grid(columns=labels, rows=[{"group": "", "row": "", "values": [""] * len(labels)} for _ in range(n)])
-            out = _grid_out(grid, "manual", "The empty grid is ready. Fill in the rows, then complete the details beside it.")
+            out = _grid_out(grid, "manual", "The empty grid is ready. Fill in the rows, then complete step 3, Details & matches.")
             return (*out[:2], "", "", "", "", no_update, no_update, *out[8:])
         if trigger == "ad-match-use" and match_key:
             catalog = repo.get_title_catalog()
@@ -432,7 +476,7 @@ def register_callbacks(app: Dash, repo) -> None:
         found = {"name": job["name"], "tables": [{"grid": t["grid"].__dict__, "ungrounded": t["ungrounded"]} for t in tables]}
         options = [{"label": f"{t['grid'].title or 'Untitled table'} ({len(t['grid'].rows)} rows)", "value": f"{job['id']}:{i}"} for i, t in enumerate(tables)]
         ungrounded = sorted({v for t in tables for v in t["ungrounded"]})
-        notes = [callout(f"The AI found {len(tables)} table{'s' if len(tables) != 1 else ''}. The first one is in the grid below; pick another here to switch.", tone="good")]
+        notes = [callout(f"The AI found {len(tables)} table{'s' if len(tables) != 1 else ''}. The first one is in the grid (step 2); pick another here to switch.", tone="good")]
         if ungrounded:
             notes.append(callout(f"These values don't appear anywhere on the original sheet, so the AI may have misread or changed them. Please check them "
                                   f"carefully: {', '.join(ungrounded[:15])}", tone="warn"))

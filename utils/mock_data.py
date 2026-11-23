@@ -64,3 +64,41 @@ def seed_mock_database(conn: duckdb.DuckDBPyConnection, reports: int = 4, last_y
 def _volume(mail_class: str, year: int) -> float:
     base = {"First-Class Mail": 64.0, "Marketing Mail": 80.0, "Periodicals": 6.0}[mail_class]
     return base * (1 - 0.03 * (year - 2014))
+
+
+def write_mock_pdfs(conn, folder) -> int:
+    """A small stand-in PDF for each mock report (named as `hds_reports.source_file` records), so mock mode can show source
+    links working. Each page says which report and page it is; the mock tables sit on pages 12 and 18. Returns how many."""
+    from pathlib import Path
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = conn.execute("SELECT report_id, source_file FROM hds_reports").fetchall()
+    for report_id, source_file in rows:
+        (folder / Path(source_file).name).write_bytes(_mock_pdf(report_id, pages=24))
+    return len(rows)
+
+
+def _mock_pdf(report_id: str, pages: int) -> bytes:
+    """A minimal valid PDF (no libraries): `pages` letter-size pages, each with one line of text."""
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = []
+    for n in range(1, pages + 1):
+        note = " (mock Table 1.1)" if n == 12 else " (mock Table 2.3)" if n == 18 else ""
+        text = f"Mock {report_id} Household Diary Study report - page {n}{note}".replace("(", "[").replace(")", "]")
+        stream = f"BT /F1 18 Tf 72 700 Td ({text}) Tj ET"
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
+        content = len(objects)
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {content} 0 R >>")
+        kids.append(f"{len(objects)} 0 R")
+    objects[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {pages} >>"
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+

@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import re
+from typing import Optional
 
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import command_hub as hub
-from dashboard.components import callout, data_table, page_header, panel
+from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
+from dashboard.sources_view import pdf_links, source_library, sources_list
 from dashboard.state import REFRESH_STORE
 from models import table_guide
 from models.forecast import MIN_POINTS
 from models.repository import AnalyticsRepository
+from models.sources import Source, table_source
 
 PATH = "/tables"
 NAME = "Table Explorer"
@@ -19,35 +22,45 @@ ICON = "▤"
 HUB = "tables-table"
 
 
-def layout(**_kwargs) -> html.Div:
-    """The report/table picker, then the table's facts, background and cells."""
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Table (the picker, the table's facts and its cells), About this table (what it measures), About."""
+    table = [
+        html.Div(
+            hub.command_hub(
+                HUB,
+                "Report · Table",
+                title="Data directory",
+                placeholder="Search this report's tables by title or table number",
+                nav_label="Reports",
+                shortcut=True,
+            ),
+            className="card controls",
+        ),
+        html.Div(id="tables-meta"),
+        panel("Values", data_table("tables-grid"),
+              subtitle="Every cell's text exactly as it was extracted from the report, including any symbols, footnote marks or "
+                       "spacing it was printed with. Nothing here has been rounded, renamed or corrected."),
+    ]
+    guide = [html.Div(id="tables-guide")]
+    info = [
+        about_card("About the Table Explorer", [
+            "Open any table from any Household Diary Study report and see its values laid out as they were printed, along with an "
+            "explanation of what the table measures and why the Postal Service tracks it (under About this table).",
+            "Use the picker to choose a report, then one of its tables; you can also search by a table's title or number. Tables are "
+            "shown exactly as they were extracted from the PDF, without any of the joining or cleaning the Topics page does, so this "
+            "is the place to check a number against its original source.",
+            "Tables marked \"Whitespace layout\" had no ruling lines in the PDF and were read from the spacing of the text, so they "
+            "are worth comparing with the original page.",
+        ]),
+    ]
     return html.Div(
         [
-            page_header(
-                NAME,
-                "Open any table from any Household Diary Study report and see its values laid out as they were printed, along "
-                "with an explanation of what the table measures and why the Postal Service tracks it.",
-                intro="Use the picker below to choose a report, then one of its tables; you can also search by a table's title or "
-                      "number. Tables are shown exactly as they were extracted from the PDF, without any of the joining or "
-                      "cleaning the Topics page does, so this is the place to check a number against its original source. "
-                      "Tables marked \"Whitespace layout\" had no ruling lines in the PDF and were read from the spacing of the "
-                      "text, so they are worth comparing with the original page.",
-            ),
-            html.Div(
-                hub.command_hub(
-                    HUB,
-                    "Report · Table",
-                    title="Data directory",
-                    placeholder="Search this report's tables by title or table number",
-                    nav_label="Reports",
-                    shortcut=True,
-                ),
-                className="card controls",
-            ),
-            html.Div(id="tables-meta"),
-            panel("Values", data_table("tables-grid"),
-                  subtitle="Every cell's text exactly as it was extracted from the report, including any symbols, footnote marks or "
-                           "spacing it was printed with. Nothing here has been rounded, renamed or corrected."),
+            page_header(NAME, "Any table from any Household Diary Study report, laid out exactly as it was printed."),
+            subpages("tables", [
+                Subpage("table", "Table", table),
+                Subpage("guide", "About this table", guide),
+                Subpage("about", "About", info),
+            ], tab),
         ],
         className="stack",
     )
@@ -78,23 +91,25 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
 
     @app.callback(
         Output("tables-meta", "children"),
+        Output("tables-guide", "children"),
         Output("tables-grid", "data"),
         Output("tables-grid", "columns"),
         Input(HUB, "data"),
         Input(REFRESH_STORE, "data"),
     )
     def show_table(table_id, _refresh):
-        """Table picked -> its facts, the About this table guide and its cells as printed."""
+        """Table picked -> its facts and cells as printed (Table tab), and the About this table guide (its own tab)."""
         table = repo.get_table(table_id) if table_id else None
         if table is None:
             return callout("No table is selected yet. Pick a report and a table above. If the list is empty, no reports have been "
-                           "loaded; an administrator can load them with `python -m etl.load_hds`."), [], []
+                           "loaded; an administrator can load them with `python -m etl.load_hds`."), \
+                callout("Pick a table on the Table tab to read what it measures here."), [], []
         grid = repo.get_table_grid(table_id)
         if "Group" in grid.columns and not any(grid["Group"].to_list()):
             grid = grid.drop("Group")  # table has no row groups
         columns = [{"name": name.strip(), "id": name} for name in grid.columns]
-        info = html.Div([_meta(table), _guide(table, repo.get_table_context(table_id))], className="stack")
-        return info, grid.to_dicts(), columns
+        meta = _meta(table, table_source(repo, table_id), source_library().available())
+        return meta, _guide(table, repo.get_table_context(table_id)), grid.to_dicts(), columns
 
 
 def _catalog(repo: AnalyticsRepository, reports: list[str], report_id) -> dict:
@@ -119,7 +134,8 @@ def _catalog(repo: AnalyticsRepository, reports: list[str], report_id) -> dict:
     return hub.catalog(categories, items, category=report_id, lazy=True)
 
 
-def _meta(table: dict) -> html.Section:
+def _meta(table: dict, source: Optional[Source] = None, available: frozenset | set = frozenset()) -> html.Section:
+    """The table's facts, and where it was printed: its report's PDF and pages, with links to open the PDF there or download it."""
     facts = [
         ("Units", table["units"]),
         ("Subtitle", table["subtitle"]),
@@ -131,11 +147,17 @@ def _meta(table: dict) -> html.Section:
     title = f"Table {table['table_number']}: {table['title'] or 'Untitled'}"
     if table["part"] > 1:
         title += f" (part {table['part']})"
-    return panel(
-        title,
-        html.Dl([item for label, value in facts if value for item in (html.Dt(label), html.Dd(value))], className="facts"),
-        subtitle=table["report_id"],
-    )
+    printed = None
+    if source is not None and source.from_pdf:
+        printed = html.Div([html.Span(f"The {source.report_id} report ({source.source_file}), {source.pages}"),
+                            html.Div(pdf_links(source.report_id, source.page_start, source.report_id in available), className="source-actions")],
+                           className="source-printed")
+    elif source is not None:
+        printed = html.Div(sources_list([source], available).children, className="source-printed")
+    items = [item for label, value in facts if value for item in (html.Dt(label), html.Dd(value))]
+    if printed is not None:
+        items = [html.Dt("Printed in"), html.Dd(printed), *items]
+    return panel(title, html.Dl(items, className="facts"), subtitle=table["report_id"])
 
 
 def _guide(table: dict, context: dict) -> html.Section:

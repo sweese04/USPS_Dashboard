@@ -18,11 +18,13 @@ from ai import providers, writer
 from dashboard import command_hub as hub
 from dashboard import forecast_explain, report_pdf
 from dashboard import indicator_view as iv
-from dashboard.auth import audit, can
-from dashboard.library_view import register_save_chart, save_button
-from dashboard.components import callout, chart_type_picker, data_table, explainer, graph, page_header, panel
-from dashboard.state import FILTER_STORE, STATE_INPUTS, current_repo
+from dashboard.auth import audit, can, current_user
+from dashboard.library_view import register_save_chart, save_button, saved_message
+from dashboard.components import Subpage, callout, chart_type_picker, data_table, explainer, graph, page_header, panel, subpages
+from dashboard.sources_view import source_library, source_line
+from dashboard.state import FILTER_STORE, STATE_INPUTS, current_repo, library
 from models import indicators as ind
+from models.library import LibraryError
 from models.repository import AnalyticsRepository, HdsFilters
 from utils.chrome_pdf import PdfError
 
@@ -38,83 +40,102 @@ PARENT = "/topics"  # the sidebar highlights Topics while this page is open
 HORIZON = iv.HORIZON
 
 
-def layout(indicator_id: str = None, **_kwargs) -> html.Div:
-    """Line picker, forecast toggle, PDF export, the chart, AI write-up, numbers, sources and forecast working."""
+def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Trend (lines, forecast, chart), Numbers (values and sources), Forecast working, Write-up & PDF, About this graph."""
     indicator = ind.find(current_repo(), indicator_id)
     back = dcc.Link("← All topics", href="/topics", className="topic-back")
     if indicator is None:
         return html.Div([back, callout("We couldn't find that graph. It may have been renamed or removed in a newer version of the "
                                        "data. Go back to the Topics page and pick a graph from there.", tone="warn")], className="stack")
     lines = hub.catalog([], [hub.item(line.name, line.name) for line in indicator.shown_lines], multi=True)
+    trend = [
+        html.Div(
+            [
+                hub.command_hub(
+                    "topic-lines", "Lines shown", title=indicator.title, placeholder="Search the lines and pick as many as you like",
+                    persist=False, value=[line.name for line in indicator.shown_lines], contents=lines, shortcut=True, class_name="span-2",
+                ),
+                html.Div(
+                    [
+                        html.Label("Forecast", className="field-label"),
+                        dcc.Checklist(id="topic-forecast", options=[{"label": f" Show the next {HORIZON} years", "value": "on"}], value=[]),
+                    ]
+                ),
+            ],
+            className="card controls grid-3",
+        ),
+        panel(
+            "Trend", graph("topic-chart", height=440),
+            subtitle=f"Measured in {iv.unit_phrase(indicator.unit)}. Each point is the value for that year as printed "
+                     "by the newest report that covered it. Hover over a point to see its exact value, or drag across the chart to zoom in.",
+            actions=html.Div([chart_type_picker("topic-chart-type"), save_button("topic")], className="panel-actions-row"),
+        ),
+        html.Div(id="topic-source-line"),
+        html.Div(id="topic-notes"),
+    ]
+    numbers = [
+        panel("The numbers", data_table("topic-table"),
+              subtitle="Every value drawn on the chart, one row per year with the newest year first. Select a column heading to sort by it."),
+        panel("Where this comes from", html.Div(id="topic-sources", className="topic-sources"),
+              subtitle="The report tables that supplied these numbers, with the pages they're printed on. Open a report at its page "
+                       "to check any value against the original, or download the whole PDF."),
+    ]
+    working = [
+        panel(
+            "How the forecast is calculated",
+            html.Div(id="topic-explain"),
+            subtitle="Forecasts are calculated in plain sight. For each line you can see the formula used, the numbers it was "
+                     "fitted with, how it was chosen over the alternatives, and how its likely range was worked out. Turn the "
+                     "forecast on under Trend to see it.",
+        ),
+    ]
+    write_up = [
+        panel(
+            "AI write-up",
+            html.Div(
+                [
+                    html.Div([html.Div(id="topic-ai-status", className="ai-status"),
+                              html.Button("✦  Draft with AI", id="topic-ai-draft", className="btn btn-primary", n_clicks=0)],
+                             className="ai-bar"),
+                    dcc.Loading(html.Div(id="topic-ai-error"), type="dot", color="#22d3ee"),
+                    dcc.Textarea(id="topic-ai-text", className="ai-text", placeholder="Select \"Draft with AI\" for a first draft, or write your own summary here. Whatever is in this box goes into the PDF export, and every number you type is checked against the data as you write."),
+                    html.Div(id="topic-ai-check", className="ai-check"),
+                ],
+                className="stack-tight",
+            ),
+            subtitle="A short written summary of this graph. The AI is given only the numbers shown on this page, so it can't draw "
+                     "on outside sources. You can edit the draft freely, and any number that doesn't match the data is flagged so "
+                     "you can fix it before exporting.",
+        ),
+        panel(
+            "Export as PDF",
+            html.Div(
+                [
+                    dcc.Checklist(id="topic-save", options=[{"label": " Keep a copy in My files so I can download it again later", "value": "save"}],
+                                  value=["save"], className="option-list", persistence=True, persistence_type="session"),
+                    html.Button("⤓  Export this page as PDF", id="topic-export", className="btn btn-primary", n_clicks=0),
+                    dcc.Loading(html.Div(id="topic-export-status", className="export-status"), type="dot", color="#22d3ee"),
+                    dcc.Download(id="topic-download"),
+                ],
+                className="export-row",
+            ),
+            subtitle="A report of this graph as you've set it up: the lines and chart type chosen under Trend, the forecast and its "
+                     "working if it's on, the numbers, the sources with their report pages, and the write-up above. A copy kept in My "
+                     "files can be downloaded again at any time, there or from the PDF library on the Overview page.",
+        ),
+    ]
     return html.Div(
         [
             back,
             page_header(indicator.title, indicator.question, eyebrow=indicator.topic),
             dcc.Store(id="topic-id", data=indicator.id),
-            html.Div(
-                [
-                    hub.command_hub(
-                        "topic-lines", "Lines shown", title=indicator.title, placeholder="Search the lines and pick as many as you like",
-                        persist=False, value=[line.name for line in indicator.shown_lines], contents=lines, shortcut=True, class_name="span-2",
-                    ),
-                    html.Div(
-                        [
-                            html.Label("Forecast", className="field-label"),
-                            dcc.Checklist(id="topic-forecast", options=[{"label": f" Show the next {HORIZON} years", "value": "on"}], value=[]),
-                        ]
-                    ),
-                    html.Div(
-                        [
-                            html.Label("Report", className="field-label"),
-                            html.Button("⤓  Export this page as PDF", id="topic-export", className="btn btn-primary", n_clicks=0),
-                            dcc.Loading(html.Div(id="topic-export-status", className="export-status"), type="dot", color="#22d3ee"),
-                            dcc.Download(id="topic-download"),
-                        ],
-                        className="span-3 export-row",
-                    ),
-                ],
-                className="card controls grid-3",
-            ),
-            panel(
-                "Trend", graph("topic-chart", height=440),
-                subtitle=f"Measured in {iv.unit_phrase(indicator.unit)}. Each point is the value for that year as printed "
-                         "by the newest report that covered it. Hover over a point to see its exact value, or drag across the chart to zoom in.",
-                actions=html.Div([chart_type_picker("topic-chart-type"), save_button("topic")], className="panel-actions-row"),
-            ),
-            html.Div(id="topic-notes"),
-            _about(indicator),
-            panel(
-                "AI write-up",
-                html.Div(
-                    [
-                        html.Div([html.Div(id="topic-ai-status", className="ai-status"),
-                                  html.Button("✦  Draft with AI", id="topic-ai-draft", className="btn btn-primary", n_clicks=0)],
-                                 className="ai-bar"),
-                        dcc.Loading(html.Div(id="topic-ai-error"), type="dot", color="#22d3ee"),
-                        dcc.Textarea(id="topic-ai-text", className="ai-text", placeholder="Select \"Draft with AI\" for a first draft, or write your own summary here. Whatever is in this box goes into the PDF export, and every number you type is checked against the data as you write."),
-                        html.Div(id="topic-ai-check", className="ai-check"),
-                    ],
-                    className="stack-tight",
-                ),
-                subtitle="A short written summary of this graph. The AI is given only the numbers shown on this page, so it can't draw "
-                         "on outside sources. You can edit the draft freely, and any number that doesn't match the data is flagged so "
-                         "you can fix it before exporting.",
-            ),
-            html.Div(
-                [
-                    panel("The numbers", data_table("topic-table"),
-                          subtitle="Every value drawn on the chart, one row per year with the newest year first. Select a column heading to sort by it."),
-                    panel("Where this comes from", html.Div(id="topic-sources", className="topic-sources"),
-                          subtitle="The report tables that supplied these numbers, so you can check any value against the original."),
-                ],
-                className="grid-2",
-            ),
-            panel(
-                "How the forecast is calculated",
-                html.Div(id="topic-explain"),
-                subtitle="Forecasts are calculated in plain sight. For each line you can see the formula used, the numbers it was "
-                         "fitted with, how it was chosen over the alternatives, and how its likely range was worked out.",
-            ),
+            subpages("topic", [
+                Subpage("trend", "Trend", trend),
+                Subpage("numbers", "Numbers & sources", numbers),
+                Subpage("forecast", "Forecast working", working),
+                Subpage("write-up", "Write-up & PDF", write_up),
+                Subpage("about", "About this graph", [_about(indicator)]),
+            ], tab),
         ],
         className="stack",
     )
@@ -140,6 +161,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         Output("topic-table", "columns"),
         Output("topic-sources", "children"),
         Output("topic-explain", "children"),
+        Output("topic-source-line", "children"),
         Input("topic-lines", "data"),
         Input("topic-forecast", "value"),
         Input("topic-chart-type", "value"),
@@ -147,13 +169,14 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State("topic-id", "data"),
     )
     def show_indicator(lines, forecast_on, chart_type, filter_state, _refresh, indicator_id):
-        """Lines, forecast, chart type or filters -> chart, notes, table, sources and working."""
+        """Lines, forecast, chart type or filters -> chart, notes, table, sources (with PDF links), working and the source line."""
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None:
-            return iv.figure(iv.View(None, None, [])), None, [], [], None, None  # type: ignore[arg-type]
+            return iv.figure(iv.View(None, None, [])), None, [], [], None, None, None  # type: ignore[arg-type]
+        available = source_library().available()
         if not view.chosen:
             message = "Pick at least one line above to draw the chart" if not lines else "None of the chosen lines has any published data yet"
-            return iv.figure(view, empty_message=message), None, [], [], iv.sources(view.df), None
+            return iv.figure(view, empty_message=message), None, [], [], iv.sources(view, available), None, None
         caveats, notes = view.caveats, view.notes
         note_box = html.Div([callout(" ".join(caveats))] + ([callout(" ".join(notes), tone="warn")] if notes else []), className="stack") if caveats or notes else None
         rows, columns = iv.table(view)
@@ -164,10 +187,11 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                 f"No forecast is being shown right now. Tick \"Show the next {HORIZON} years\" at the top of the page to add one; "
                 "this panel will then show the formula used for each line, the numbers it was fitted with, and how its likely range "
                 "was worked out. The reported values on the chart are not calculated at all: each year is the value printed by the "
-                "newest report that covered it, as listed under \"Where this comes from\".",
+                "newest report that covered it, as listed under \"Where this comes from\" on the Numbers & sources tab.",
                 className="guide-text",
             )
-        return iv.figure(view, chart_type), note_box, rows, columns, iv.sources(view.df), explain
+        return (iv.figure(view, chart_type), note_box, rows, columns, iv.sources(view, available), explain,
+                source_line(view.sources, available, "Numbers & sources"))
 
     @app.callback(Output("topic-ai-status", "children"), Output("topic-ai-draft", "disabled"), Input("topic-id", "data"))
     def ai_status(_indicator_id):
@@ -234,9 +258,10 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State("topic-ai-text", "value"),
         State(FILTER_STORE, "data"),
         State("topic-id", "data"),
+        State("topic-save", "value"),
         prevent_initial_call=True,
     )
-    def export(_n, lines, forecast_on, chart_type, text, filter_state, indicator_id):
+    def export(_n, lines, forecast_on, chart_type, text, filter_state, indicator_id, save=None):
         """Export -> the page as a one-section PDF, with the write-up if there is one."""
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None:
@@ -254,7 +279,16 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         filename = f"{view.indicator.id}-{time.strftime('%Y%m%d')}.pdf"
         audit("download report", category="report", target=filename, detail={"topic": view.indicator.id, "lines": lines, "forecast": bool(forecast_on)})
         pages = page_count(pdf)
-        return dcc.send_bytes(pdf, filename), f"Downloaded {filename} ({pages} page{'s' if pages != 1 else ''}). Check your browser's downloads."
+        status = [html.Span(f"Downloaded {filename} ({pages} page{'s' if pages != 1 else ''}). Check your browser's downloads.")]
+        if "save" in (save or []):  # kept, so it can be downloaded again any time (My files, or Overview's PDF library)
+            try:
+                item = library().save_bytes(current_user(), "report", f"{view.indicator.title} ({time.strftime('%Y-%m-%d')})", pdf,
+                                            meta={"indicators": [view.indicator.id], "lines": lines, "forecast": bool(forecast_on),
+                                                  "chart_type": chart_type, "via": "topic page"})
+                status.append(saved_message(item))
+            except LibraryError as exc:  # the download still goes ahead
+                status.append(callout(f"The report downloaded, but a copy couldn't be kept in My files: {exc}", tone="warn"))
+        return dcc.send_bytes(pdf, filename), html.Div(status, className="stack-sm")
 
 
 def _about(indicator: ind.Indicator):
@@ -266,7 +300,7 @@ def _about(indicator: ind.Indicator):
         by = f"It was built by {indicator.author} in the Graph builder" if indicator.author else "It was built in the Graph builder"
         body = explainer([("What it measures", indicator.question),
                           ("Where it comes from", by + " and approved by a reviewer before it was published. Its lines are listed "
-                                                  "under \"Lines shown\" above, and its source tables under \"Where this comes from\" below.")])
+                                                  "under \"Lines shown\" on the Trend tab, and its source tables under \"Where this comes from\" on the Numbers tab.")])
     return panel("About this graph", body, subtitle="What this graph shows, why it is on the Topics page, and what to look for when you read it.")
 
 

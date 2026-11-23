@@ -1,0 +1,72 @@
+/* Sub-pages: the tab bar under each page's header (components.subpages, assets/subpages.js).
+   A brass-ruled index strip on marble that sticks to the top of the window while the page scrolls. */
+
+.cx-subpages { display: flex; flex-direction: column; gap: 22px; }
+.cx-tabs {
+  position: sticky; top: 0; z-index: 15;
+  display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin;
+  padding: 6px 8px 0; margin: -6px 0 0;
+  background: linear-gradient(rgba(251, 250, 247, 0.96), rgba(251, 250, 247, 0.96)), var(--marble) 0 0 / 700px;
+  border: 1px solid #c9b48a; border-radius: 3px;
+  box-shadow: 0 8px 16px -14px rgba(30, 22, 12, 0.55);
+}
+.cx-tab {
+  position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px;
+  padding: 11px 16px 12px; border: 0; background: none; cursor: pointer;
+  font: 600 14.5px/1.2 var(--font); color: var(--ink-2); white-space: nowrap;
+  border-bottom: 3px solid transparent; transition: color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.cx-tab:hover { color: var(--navy); border-bottom-color: rgba(176, 138, 62, 0.35); }
+.cx-tab.is-active { color: var(--navy); border-bottom-color: var(--brass); }
+.cx-tab:focus-visible { outline: 2px solid var(--postal-blue); outline-offset: -3px; border-radius: 3px; }
+.cx-tab-badge:empty { display: none; }
+.cx-tab-badge {
+  min-width: 20px; padding: 1px 7px; border-radius: 10px; text-align: center;
+  font-size: 12px; font-weight: 700; color: #fff; background: var(--navy);
+}
+.cx-tab-badge.badge-alert { background: var(--red); }
+
+/* Numbered steps (Add data, Graph builder): a step's number in a brass coin; finished steps turn verdigris. */
+.cx-steps .cx-tab { padding-right: 20px; }
+.cx-step-num {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  font-size: 12.5px; font-weight: 700; color: var(--bronze-ink);
+  background: #f4ecd7; box-shadow: inset 0 0 0 1px #c9b48a;
+}
+.cx-steps .cx-tab.is-active .cx-step-num { color: #fff; background: var(--navy-enamel); box-shadow: none; }
+.cx-steps .cx-tab.is-done .cx-step-num { color: #fff; background: var(--verdigris); box-shadow: none; }
+.cx-steps .cx-tab[data-tab="about"] .cx-step-num { display: none; }
+.step-nav { display: flex; justify-content: space-between; gap: 12px; }
+.step-nav .btn { flex: none; min-width: 150px; padding: 10px 22px; }  /* .btn grows to fill a row by default */
+.step-nav .step-next { margin-left: auto; }
+
+/* "Showing: ..." at the top of a tab that depends on another tab's choices. */
+.context-line {
+  padding: 10px 14px; border-radius: 3px; font-size: 14px; color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.78); border: 1px dashed #c9b48a;
+}
+.context-line:empty { display: none; }
+.context-label { color: var(--bronze-ink); font-weight: 600; }
+
+/* A collapsed "Show the calculation" box inside a panel. */
+.details-box { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.details-summary { cursor: pointer; font-weight: 600; color: var(--navy); }
+.details-summary:hover { color: var(--postal-blue); }
+.details-box[open] .details-summary { margin-bottom: 10px; }
+
+.about-card .guide-text { max-width: 96ch; }
+
+@media (max-width: 760px) {
+  .cx-tab { padding: 10px 12px 11px; font-size: 14px; }
+}
+
+/* Topics: "All topics" shows every topic panel at once. Each topic's cards are drawn once, into its own panel; while the
+   All panel (which comes first) is visible, the topic panels after it are shown too, overriding their `hidden`. */
+.topics-tabs .cx-panel:has(.topics-all-marker):not([hidden]) ~ .cx-panel:has(.topics)[hidden] { display: flex !important; }
+.topics-tabs .cx-panel:has(.topics-all-marker) { display: none !important; }
+.topics-tabs .cx-panel:has(.topics-all-marker):not([hidden]) ~ .cx-panel .topic-section-empty { display: none; }
+
+/* Requests: To review / My requests / All requests share one list and detail (.req-shared), shown under any of them and
+   hidden while About is open. Their own panels are empty markers. */
+.req-tabs .cx-panel:has(.req-view-marker) { display: none !important; }
+.req-tabs:has(.cx-panel:not([hidden]) .req-about) .req-shared { display: none; }

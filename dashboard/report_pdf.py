@@ -158,12 +158,13 @@ def _section(i: int, s: Section, charts: list, ai_label) -> str:
         parts.append("<div class='note'>" + "".join(f"<p>{h.escape(n)}</p>" for n in notes) + "</div>")
     if s.include_table and view.chosen:
         parts.append(_table(view))
-    rows = iv.source_rows(view.df)
-    if rows:
+    if view.sources:
+        parts.append("<h3>Sources</h3><ul class='sources'>" + "".join(_source_item(src) for src in view.sources) + "</ul>")
+    elif iv.source_rows(view.df):  # a view built without its sources: at least name the tables
         items = "".join(
             f"<li><b>Table {h.escape(str(n))}</b>: years {y0}–{y1}, from "
             f"{h.escape(reports[0] if len(reports) == 1 else f'{reports[0]}–{reports[-1]} ({len(reports)} reports)')}</li>"
-            for n, y0, y1, reports in rows
+            for n, y0, y1, reports in iv.source_rows(view.df)
         )
         parts.append(f"<h3>Sources</h3><ul class='sources'>{items}</ul>")
     parts.append("</section>")
@@ -230,12 +231,23 @@ def _working(sections) -> str:
     return "".join(parts)
 
 
+def _source_item(src) -> str:
+    """One source line: report, table, title, pages and years, and the PDF file it's in (every value escaped)."""
+    where = src.pages if src.from_pdf else (f"added through change request #{src.request_id}" if src.request_id else "added to the data later")
+    bits = [f"{src.report_id} report", where, f"years {src.year_span}" if src.years else ""]
+    file = f" <span class='source-file'>({h.escape(src.source_file)})</span>" if src.from_pdf and src.source_file else ""
+    title = f" “{h.escape(src.title)}”" if src.title else ""
+    return f"<li><b>{h.escape(src.label)}</b>{title}: {h.escape(', '.join(b for b in bits if b))}{file}</li>"
+
+
 def _method() -> str:
     return (
         "<section class='page' id='method'><div class='eyebrow'>Appendix</div><h1>How these numbers are put together</h1>"
         "<ul class='sources'>"
         "<li>Every value comes from the tables printed in the United States Postal Service's Household Diary Study annual reports. "
-        "The tables were extracted from the published PDF reports, and any later corrections went through a documented review.</li>"
+        "The tables were extracted from the published PDF reports, and any later corrections went through a documented review. "
+        "Each section's Sources list names the report and the PDF pages every table is printed on, so any number can be checked "
+        "against the original; the dashboard can open each report at that page.</li>"
         "<li>Over the years the Postal Service renamed some mail classes (Standard Mail became Marketing Mail in 2017, for example) "
         "and retitled some tables. Each graph joins every name its measure was printed under into one continuous line. When a year "
         "was printed in more than one report, the newest report's value is used, because later reports include corrections.</li>"
@@ -343,6 +355,7 @@ table.data th:first-child, table.data td:first-child { text-align: left; }
 table.data td { text-align: right; padding: 3px 6px; border-bottom: 1px solid #edf0f5; }
 table.data tr { break-inside: avoid; }
 .sources { padding-left: 18px; font-size: 9.5pt; color: #33415a; }
+.source-file { color: #6b7385; font-size: 8.5pt; }
 .empty { color: #5b6678; font-style: italic; }
 /* forecast working (dashboard/forecast_explain.py, rendered static) */
 .fx-series { margin: 10px 0; padding: 10px 14px; border: 1px solid #dde4ee; border-radius: 8px; }

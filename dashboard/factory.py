@@ -27,7 +27,7 @@ from dash import Dash, html
 
 from auth.audit import AuditLog, attach_text_log
 from auth.users import UserStore
-from dashboard import auth, google_auth, privacy, security, theme  # noqa: F401  (theme registers the Plotly template)
+from dashboard import auth, google_auth, privacy, security, sources_view, theme  # noqa: F401  (theme registers the Plotly template)
 from dashboard.config import DATA_DIR, Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
 from dashboard.pages import PAGES, required_permission
@@ -35,10 +35,11 @@ from models.publishing import DataService, start_history
 from models.repository import AnalyticsRepository, HdsFilters
 from models.library import LibraryStore
 from models.retention import prune_uploads
+from models.sources import SourceLibrary
 from models.requests import RequestStore
 from models.schema import ensure_schema
 from utils.db import DuckDBManager, QueryCache
-from utils.mock_data import seed_mock_database
+from utils.mock_data import seed_mock_database, write_mock_pdfs
 from utils.versions import DataVersions
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ class DataPaths:
     versions: Path    # published versions
     workspace: Path   # change requests
     uploads: Path     # copies of uploaded spreadsheets
+    pdfs: Path        # the report PDFs the data came from (stand-ins written at start-up in mock mode)
 
 
 def data_paths(cfg: Settings) -> DataPaths:
@@ -66,6 +68,7 @@ def data_paths(cfg: Settings) -> DataPaths:
         versions=Path(cfg.versions_dir or home / "versions"),
         workspace=Path(cfg.workspace_db_path or home / "workspace.db"),
         uploads=Path(cfg.uploads_dir or home / "uploads"),
+        pdfs=home / "pdf" if cfg.use_mock_db else Path(cfg.source_pdf_dir),
     )
 
 
@@ -77,6 +80,7 @@ def create_data(cfg: Settings) -> tuple[DuckDBManager, DataVersions, DataPaths]:
         if cfg.use_mock_db:
             with duckdb.connect(str(paths.base)) as conn:
                 seed_mock_database(conn)
+                write_mock_pdfs(conn, paths.pdfs)
         elif not paths.base.exists():
             paths.base.parent.mkdir(parents=True, exist_ok=True)
             with duckdb.connect(str(paths.base)) as conn:
@@ -144,6 +148,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     auth.init_app(app, cfg, users, activity)
     google_auth.init_app(app, cfg, users)  # Google sign-in and Drive; inert until GOOGLE_CLIENT_ID/SECRET are set
     privacy.init_app(app, cfg)  # the public privacy notice at /privacy
+    sources_view.init_app(app, SourceLibrary(paths.pdfs, repo))  # /source-pdf/<report> and My files downloads (sign-in needed)
     app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads, cx_library=library)
     app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
@@ -176,6 +181,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     app.audit = activity
     app.data = data
     app.library = library
+    app.sources = app.server.extensions["cx_sources"]
     activity.record("server started", category="security", username="system", detail={"data": cfg.data_mode, "version": data.version})
     logger.info("App ready (%s data, version %s: %s)", cfg.data_mode, data.version, db.database_path)
     return app

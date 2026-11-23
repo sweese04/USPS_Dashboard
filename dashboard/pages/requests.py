@@ -7,11 +7,11 @@ from __future__ import annotations
 
 from typing import Optional
 
-from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import change_view as cv
 from dashboard.auth import current_user
-from dashboard.components import callout, data_table, page_header, panel
+from dashboard.components import SUBPAGE_TAB, Subpage, about_card, callout, data_table, page_header, panel, subpages
 from dashboard.state import data_service
 from models.publishing import PublishError
 from models.requests import RequestError
@@ -33,41 +33,44 @@ COLUMNS = [
 ]
 
 
-def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id= in the URL)
-    """The request list (waiting / mine / all) and the selected request with its actions."""
+def layout(id: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:  # noqa: A002  (?id= in the URL)
+    """Tabs: To review (reviewers), My requests, All requests, About. The three list tabs share one list and detail below
+    them (they set `req-view`, which the list follows); it's hidden only while About is open (assets/subpages.css)."""
     user = current_user()
     reviewer = bool(user and user.can("review"))
     try:
         selected = int(id) if id else None
     except ValueError:
         selected = None
-    return html.Div(
-        [
-            page_header(
-                NAME,
+    views = (["review"] if reviewer else []) + ["mine", "all"]
+    view = tab if tab in views else "all" if selected else "review" if reviewer else "mine"
+    marker = [html.Div(className="req-view-marker")]
+    info = [
+        html.Div([
+            about_card("About Requests", [
                 "Every proposed change to the data and to the Topics graphs, from first draft to final decision.",
-                eyebrow="Data changes",
-                intro=[
-                    "Changes made on the Add data and Graph builder pages arrive here as requests. Each one shows exactly what would "
-                    "change, a preview, and the results of the automatic checks. A reviewer who isn't the request's author then "
-                    "approves it, which publishes it as a new version of the data, or rejects it with a comment explaining what to fix.",
-                    "Requiring a second person to approve every change protects the data from honest mistakes as well as from "
-                    "unreviewed edits. Authors can withdraw a request that is waiting for review, and can delete their drafts and "
-                    "rejected requests.",
-                ],
-            ),
-            dcc.Store(id="req-selected", data=selected),
-            dcc.Store(id="req-changed", data=0),
+                "Changes made on the Add data and Graph builder pages (or by the AI assistant) arrive here as requests. Each one "
+                "shows exactly what would change, a preview, and the results of the automatic checks. A reviewer who isn't the "
+                "request's author then approves it, which publishes it as a new version of the data, or rejects it with a comment "
+                "explaining what to fix.",
+                "Requiring a second person to approve every change protects the data from honest mistakes as well as from "
+                "unreviewed edits. Authors can withdraw a request that is waiting for review, and can delete their drafts and "
+                "rejected requests.",
+                "To review lists the submitted requests you are allowed to review, which normally excludes your own. My requests "
+                "lists everything you wrote; All requests lists everyone's.",
+            ]),
+        ], className="req-about"),
+    ]
+    shared = html.Div(
+        [
             panel(
                 "Requests",
                 html.Div(
-                    [dcc.RadioItems(id="req-view", options=VIEWS, value="review" if reviewer and not selected else "mine" if not selected else "all",
-                                    inline=True, className="chart-types"),
+                    [html.Div(dcc.RadioItems(id="req-view", options=VIEWS, value=view, inline=True), hidden=True),
                      data_table("req-table", page_size=20)],
                     className="stack-sm",
                 ),
-                subtitle="Choose which requests to list, then select a row to open it below. \"Waiting for my review\" lists the "
-                         "submitted requests you are allowed to review, which normally excludes your own.",
+                subtitle="Select a row to open it below.",
             ),
             html.Section(
                 [
@@ -97,12 +100,57 @@ def layout(id: Optional[str] = None, **_kwargs) -> html.Div:  # noqa: A002  (?id
                 className="card panel stack-sm",
             ),
         ],
+        className="req-shared stack",
+    )
+    return html.Div(
+        [
+            page_header(NAME, "Every proposed change to the data and the Topics graphs, from first draft to final decision.",
+                        eyebrow="Data changes"),
+            dcc.Store(id="req-selected", data=selected),
+            dcc.Store(id="req-changed", data=0),
+            # Non-reviewers have no To review tab; its badge still exists (hidden) so the counts callback always has its outputs.
+            None if reviewer else html.Span(id="req-badge-review", hidden=True),
+            html.Div(
+                [
+                    subpages("requests", [
+                        Subpage("review", "To review", marker, badge="req-badge-review") if reviewer else None,
+                        Subpage("mine", "My requests", marker, badge="req-badge-mine"),
+                        Subpage("all", "All requests", marker),
+                        Subpage("about", "About", info),
+                    ], tab if tab in (*views, "about") else view),
+                    shared,
+                ],
+                className="req-tabs stack",
+            ),
+        ],
         className="stack",
     )
 
 
 def register_callbacks(app: Dash, repo) -> None:
     """Callbacks for the list, selection, the detail view and the review actions."""
+    @app.callback(
+        Output("req-view", "value"),
+        Input({"type": SUBPAGE_TAB, "group": "requests", "tab": ALL}, "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def pick_view(_clicks):
+        """To review / My requests / All requests tab -> which requests the list shows (About leaves it as it was)."""
+        picked = ctx.triggered_id.get("tab") if isinstance(ctx.triggered_id, dict) else None
+        return picked if picked in ("review", "mine", "all") and ctx.triggered and ctx.triggered[0]["value"] else no_update
+
+    @app.callback(
+        Output("req-badge-review", "children"),
+        Output("req-badge-mine", "children"),
+        Input("req-changed", "data"),
+    )
+    def counts(_changed):
+        """Any change -> how many requests wait for this user's review, and how many of their own are still open."""
+        store, user = data_service().requests, current_user()
+        waiting = sum(1 for r in store.list(status="submitted") if cv.review_note(r) is None) if user.can("review") else 0
+        open_mine = sum(1 for r in store.list(author_id=user.id) if r.status in ("draft", "submitted"))
+        return (str(waiting) if waiting else ""), (str(open_mine) if open_mine else "")
+
     @app.callback(
         Output("req-table", "data"),
         Output("req-table", "columns"),

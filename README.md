@@ -22,7 +22,7 @@ A production-ready Python web application built with Dash, Polars, and DuckDB fo
 - `/docs` – generated reference (table inventory)
 - `/tests` – boot and data-layer smoke tests
 
-Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard on Topics, its home page) and Topics (`/topics`: 21 curated indicators as trend cards, three per topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **AI**: AI assistant (see below). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete) and Activity log (`/audit`, administrators and root: every sign-in, page visit and action, and who is signed in now; see below). Everyone has My account (`/account`, from the account menu at the top right) to change their own password, and **My files** (`/files`): private, Drive-style storage with folders for the PDFs built on Reports (kept automatically unless unticked), charts saved with the "Save to My files" button on the Topic, Compare and Future Insights charts (they reopen as live charts), Graph builder drafts (reopened in the builder) and uploaded spreadsheets (opened into Add data). Storage per user is set by `LIBRARY_QUOTA_MB` (default 500). The sidebar is navigation only; every page shows every published report and year, and "Refresh data" is in the top bar.
+Pages, in two sidebar groups. **Explore** (the streamlined view): Reports (`/reports`: PDF reports with optional AI write-ups), Welcome (a cinematic glass map of the United States at `/`; click, scroll or press Enter to open the dashboard on Topics, its home page) and Topics (`/topics`: 21 curated indicators as trend cards, three per topic; each opens its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables). **Analyst workspace** (every table as printed): Overview at `/overview` (what was extracted), Table Explorer (any table as printed), Compare Across Years (a table's rows across every report that printed it), Future Insights (trend projections for any row, and a category tracker ranking rows by projected change), Data Quality (extraction issues). **AI**: AI assistant (see below). **Data changes**: Requests, Graph builder, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete) and Activity log (`/audit`, administrators and root: every sign-in, page visit and action, and who is signed in now; see below). Everyone has My account (`/account`, from the account menu at the top right) to change their own password, and **My files** (`/files`): private, Drive-style storage with folders for the PDFs built on Reports (kept automatically unless unticked), charts saved with the "Save to My files" button on the Topic, Compare and Future Insights charts (they reopen as live charts), Graph builder drafts (reopened in the builder) and uploaded spreadsheets (opened into Add data). Storage per user is set by `LIBRARY_QUOTA_MB` (default 500). The sidebar is navigation only; every page shows every published report and year, and "Refresh data" is in the top bar. Each page opens with a one-line header and a **tab bar**: the first tab is the working view (pick something, see the result), the others hold the numbers and working behind it, and **About** (always last) explains the page. Add data and the Graph builder number their tabs as steps. The tab is kept in the address (`?tab=details`), so links and the back button land on the same tab.
 
 ## Look and feel
 
@@ -185,13 +185,31 @@ All versions are kept; set `DATA_VERSIONS_KEEP` to keep only the newest N. Each 
 | `DATA_VERSIONS_KEEP` | `0` (all) | How many versions stay on disk |
 | `WORKSPACE_DB_PATH` / `UPLOADS_DIR` | `data/workspace.db` / `data/uploads` | Requests; copies of uploaded files |
 | `UPLOADS_RETENTION_DAYS` | `365` | Days to keep upload copies and AI assistant attachments (not My files); `0` keeps all |
+| `SOURCE_PDF_DIR` | `pdf` | The report PDFs the data was extracted from (opened and downloaded from the dashboard) |
 | `PRIVACY_CONTACT` / `SIGNIN_NOTICE` | empty | Who to contact about personal data (shown on `/privacy`); replacement text for the sign-in page's monitoring notice |
 
 Health check: `GET /healthz` (no sign-in needed) returns `{"ok": ...}`; administrators also see database, table, and cache status.
 
+## Sources and report PDFs
+
+Every number can be traced to the page it was printed on:
+
+- **Every view of table data shows its sources**: the report, table number and title, the PDF pages it's printed on and the years it
+  supplied, with **Open at page N** (the report opens in a new tab at that page) and **Download PDF**. A line under each chart names
+  its newest source; the full list is on the page's numbers tab (Topic pages: Numbers & sources; Compare: Values, where every value
+  also links to its page; Future Insights: Forecast details, and the Category tracker's sources box; the Graph builder's preview).
+  Table Explorer shows "Printed in" for the open table; Data Quality links each issue to its page. Tables added later through a
+  change request say which request added them instead.
+- **Overview → PDF library** lists every report PDF on the server to open or download (with whether the file is the same one the
+  data was extracted from: its SHA-256 matches the one recorded then), and the PDF reports *you* have built, to download again at
+  any time. Reports built on the Reports page, by the AI assistant, or exported from a Topic page (with "Keep a copy in My files")
+  are kept in My files.
+- The PDFs come from `SOURCE_PDF_DIR` (default `pdf/`, gitignored). A report's file is found by the name recorded when it was
+  extracted; page numbers are positions in the PDF file (1 = its first page). Opening and downloading are written to the activity log.
+
 ## PDF reports and AI write-ups
 
-- **Export PDF** on any Topics indicator page saves that page as a report (chart in the chosen type, numbers, sources, forecast working).
+- **Export PDF** on any Topics indicator page saves that page as a report (chart in the chosen type, numbers, sources with their report pages, forecast working), and keeps a copy in My files unless unticked.
 - **Reports** (`/reports`) builds one PDF from any set of indicators: cover, contents, a section per indicator, appendices, and optionally AI write-ups with an executive summary.
 - PDFs are printed by headless Chrome, Edge or Chromium (found automatically; set `CHROME_PATH` to choose). Nothing extra to install.
 - AI write-ups are drafted only from the numbers on the page, and every number in them is checked against the data; anything that doesn't match is flagged (and highlighted in the PDF). They're editable before export.

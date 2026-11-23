@@ -12,6 +12,7 @@ are kept per user and chat under uploads/assistant/.
 from __future__ import annotations
 
 import base64
+import re
 import hashlib
 import uuid
 from datetime import datetime
@@ -31,6 +32,10 @@ SECTION = "AI"
 PERMISSION = "ai"
 
 POLL_MS = 1000
+# Addresses served by Flask rather than Dash: a report PDF (dashboard.sources_view.pdf_href) or a My files download. Links come
+# back from the browser's session storage with the conversation, so only exactly these shapes become plain links (a new tab);
+# anything else must be an in-app path, followed with dcc.Link.
+PDF_LINK = re.compile(r"/source-pdf/[A-Za-z0-9_.-]{1,64}(\?download=1)?(#page=\d{1,5})?|/files/item/\d{1,12}/download(\?inline=1)?")
 MAX_UPLOAD = 20 * 1024 * 1024
 
 
@@ -255,7 +260,11 @@ def _render(m: dict, working: bool = False) -> html.Div:
         for fig in s.get("charts") or []:
             parts.append(dcc.Graph(figure=fig, config={"displaylogo": False, "responsive": True}, className="graph ai-chart", style={"height": "340px"}))
         for link in s.get("links") or []:
-            parts.append(dcc.Link(link["label"] + " →", href=link["href"], className="ai-link"))
+            href, label = str(link.get("href", "")), str(link.get("label", ""))
+            if PDF_LINK.fullmatch(href):  # a report PDF: a new tab, not in-app navigation
+                parts.append(html.A(label + " ↗", href=href, target="_blank", rel="noopener", className="ai-link"))
+            elif href.startswith("/") and not href.startswith("//"):
+                parts.append(dcc.Link(label + " →", href=href, className="ai-link"))
     if working:
         parts.append(html.Div([html.Span(className="chat-dot"), html.Span(className="chat-dot"), html.Span(className="chat-dot"),
                                html.Span("Working…", className="ai-working-text")], className="ai-working"))
