@@ -252,7 +252,17 @@ The AI write-ups default to a local model served by [Ollama](https://ollama.com)
 - **Windows:** download the installer from ollama.com. It runs as a normal Windows app and starts at login.
 - **WSL (Linux):** inside WSL, `curl -fsSL https://ollama.com/install.sh | sh`. This is how it's set up on the development laptop (installed 21 April 2026).
 
-Then download a model: `ollama pull llama3` (about 5 GB; an 8B model suits a laptop GPU with 8 GB). Bigger models (`llama3.1:70b`) need a GPU server; point `AI_BASE_URL` at it.
+Then download a model and name it in `.env` (`AI_MODEL`). The development laptop uses `ollama pull qwen3.5:9b` (6.6 GB, set up
+24 November 2026): a 9B model with thinking and tool use that suits a laptop GPU with 8 GB. With no `AI_MODEL` set, the app uses
+whichever model is installed (Llama first). Bigger models need a GPU server; point `AI_BASE_URL` at it.
+
+**The laptop's `.env` for qwen3.5:9b** (measured on the RTX 4070 laptop GPU, 8 GB, about 1 GB of it taken by Windows):
+
+- `AI_NUM_CTX=16384`: a 16k-token window runs at about 29 tokens/s with 16% of the model on the CPU (8k: about 30 tokens/s;
+  32k: 23 tokens/s with a quarter on the CPU). `AI_RESULT_CHARS=8000` and `AI_HISTORY_CHARS=24000` let the assistant use it
+  (its rules take about 11,000 characters).
+- `AI_THINK=false`: qwen3.5 thinks before every answer by default, which turned a one-line answer from about 1 s into about 45 s;
+  the assistant calls the model once per step, so thinking is off. Set `AI_THINK=true` to have it reason first (much slower).
 
 **What `start.bat` does:** before starting the dashboard it makes sure Ollama answers at `AI_BASE_URL` (default `http://localhost:11434`):
 
@@ -266,7 +276,7 @@ The step never blocks the dashboard: if Ollama can't be reached, the app starts 
 
 - It's installed as a systemd service (`/etc/systemd/system/ollama.service`), *enabled*, and WSL boots with systemd (`/etc/wsl.conf`: `[boot] systemd=true`). So **the Ollama server starts every time WSL starts**: when a WSL terminal opens, or when `start.bat` boots WSL. It doesn't start with Windows by itself.
 - **Idle, it's light:** the server uses about 100 MB of RAM, no CPU and no GPU memory.
-- **The model only loads when asked:** the first AI write-up loads llama3 into GPU memory (about 6 GB, roughly 30 s). It stays loaded while in use and unloads after 5 minutes without requests. Write-ups then take about 10–15 s each on an RTX 4070 laptop GPU.
+- **The model only loads when asked:** the first AI request loads the model into GPU memory (qwen3.5:9b: about 6.7 GB, from a few seconds up to a couple of minutes on the first load after WSL starts). It stays loaded while in use and unloads after 5 minutes without requests.
 - `ollama ps` shows what's loaded and when it will unload.
 
 To change when it runs (inside WSL; needs your password):

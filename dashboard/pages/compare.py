@@ -8,6 +8,7 @@ import polars as pl
 from dash import Dash, Input, Output, State, dcc, html
 
 from dashboard import command_hub as hub
+from dashboard import table_graphs as tg
 from dashboard.components import (
     CHART_HOVER, CHART_TYPE, CTRL_K, LARGE_TABLE_PAGE, OPEN_PAGE, PICK_MANY, PICK_ONE, SAVE_CHART, Subpage, about_card, how_it_works, chart_type_picker, context_line, data_table, graph, page_header, panel, short_list, showing,
     subpages, table_columns,
@@ -19,6 +20,7 @@ from dashboard.theme import DIRECT_LABEL_LIMIT, GRID, SURFACE, color_map, empty_
 from models import table_guide
 from models.repository import VALUE_MEASURE, AnalyticsRepository, HdsFilters
 from models.sources import series_sources
+from models.table_shape import from_cells
 
 PATH = "/compare"
 NAME = "Compare Across Years"
@@ -31,7 +33,8 @@ TOPIC_ORDER = [t.label for t in (*table_guide.TOPICS.values(), *table_guide.APPE
 
 
 def layout(tab: str = "", **_kwargs) -> html.Div:
-    """Tabs: Over time (pickers and chart), Values (the numbers and how they were picked), About."""
+    """Tabs: Over time (pickers and chart), Graphs (the whole table across reports), Values (the numbers and how they were
+    picked), About."""
     over_time = [
         html.Div(
             [
@@ -72,6 +75,16 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
         html.Div(id="compare-source-line"),
     ]
+    graphs = [tg.gallery("compare", controls=html.Div(
+        [
+            html.Div([html.Span("Table", className="field-label"), html.Div(id="compare-tg-table", className="tg-table-name")]),
+            html.Div([
+                html.Label("Earlier printings", className="field-label"),
+                dcc.Checklist(id="compare-tg-editions", options=[{"label": " Show them as hollow dots", "value": "all"}], value=[]),
+            ]),
+        ],
+        className="card controls grid-2",
+    ))]
     values = [
         context_line("compare-context"),
         panel("Values", _linked_table("compare-values"),
@@ -95,6 +108,10 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             ("Choose which printings to show", ["Most years were printed by more than one report. Normally each year shows the value from "
                                                 "the newest report that printed it. Tick “Show every report's value” to draw every "
                                                 "printing instead, so you can see where an earlier figure was later changed."]),
+            tg.how_step("the table picked on the Over time tab, across every report that printed it,"),
+            ("Earlier printings on the Graphs tab", ["Tick “Show them as hollow dots” to add every earlier report's value to the graphs "
+                                                     "over time. The line keeps the newest value for each year; a hollow dot of the same "
+                                                     "colour off the line marks a year a later report revised."]),
             ("Read the chart", ["The years run along the bottom and the values up the side, in the table's units (named on the axis). "
                                 "Each row you picked is its own coloured line, named at its end, or in a legend when there are many. "
                                 "A gap means no report printed that year.", CHART_HOVER, CHART_TYPE]),
@@ -123,6 +140,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             page_header(NAME, "Follow any table printed in more than one report, lined up by the year each value describes."),
             subpages("compare", [
                 Subpage("chart", "Over time", over_time),
+                Subpage("graphs", "Graphs", graphs),
                 Subpage("values", "Values", values),
                 Subpage("about", "About", info),
             ], tab),
@@ -137,9 +155,29 @@ def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
-    """Callbacks for the table list, its columns and rows, and the chart."""
+    """Callbacks for the table list, its columns and rows, the chart, and the Graphs tab."""
     for hub_id in (HUB, "compare-measure", "compare-rows"):
         hub.register(app, hub_id)
+
+    def graphs_for(title_key, editions, filter_state):
+        """The picked table across every report that printed it, read for the Graphs tab."""
+        if not (isinstance(title_key, str) and title_key):
+            return tg.Loaded(None, empty="Pick a table on the Over time tab to see its graphs here.")
+        info = repo.get_title_info(title_key)
+        cells = repo.get_chart_cells(title_key=title_key, filters=HdsFilters.from_state(filter_state))
+        shape = from_cells(cells, title=info.get("title") or "", table_number=info.get("table_number") or "", units=info.get("units") or "")
+        return tg.Loaded(shape, "years", editions="all" in (editions if isinstance(editions, list) else []))
+
+    tg.register(app, repo, "compare", [Input(HUB, "data"), Input("compare-tg-editions", "value")], graphs_for, page="compare",
+                name=lambda key, _editions: repo.get_title_info(key)["title"] if isinstance(key, str) and key else "Table graphs")
+
+    @app.callback(Output("compare-tg-table", "children"), Input(HUB, "data"))
+    def graphs_table(title_key):
+        """Table picked -> its name above the Graphs tab (the picker itself is on the Over time tab)."""
+        if not (isinstance(title_key, str) and title_key):
+            return "None yet: pick one on the Over time tab."
+        info = repo.get_title_info(title_key)
+        return f"{info.get('table_number') or ''} · {info.get('title') or title_key}"
 
     @app.callback(Output("compare-context", "children"), Input(HUB, "data"), Input("compare-measure", "data"), Input("compare-rows", "data"))
     def context(title_key, measure, rows):

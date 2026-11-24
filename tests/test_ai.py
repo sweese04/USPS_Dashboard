@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
+from unittest import mock
 
 from ai import providers, writer
 from models import forecast as fc
@@ -68,6 +70,18 @@ class ProviderTest(unittest.TestCase):
         with self.assertRaises(providers.AIError):
             providers.parse_json("no json here", "x")
 
+    def test_tool_arguments_are_the_first_object_only(self):
+        from ai import agent
+
+        self.assertEqual(agent.parse_args('{"query": "bank"}**'), {"query": "bank"})  # qwen3.5's markdown bold leaking out
+        invented = '{"query": "bank"}** -> <data source="search_tables" id="f">\nNo table titles contain \'bank\'.\n</data id="f">'
+        self.assertEqual(agent.parse_args(invented), {"query": "bank"})  # a made-up result is dropped; the real tool runs
+        self.assertEqual(agent.parse_args('{"a": 1} {"b": 2}'), {"a": 1})  # only the first call; nothing after it is acted on
+        self.assertEqual(agent.parse_args(""), {})
+        for bad in ('["a"]', "not json", 'call {"a": 1}'):
+            with self.subTest(bad=bad), self.assertRaises((agent.ToolError, json.JSONDecodeError)):
+                agent.parse_args(bad)
+
     def test_ollama(self):
         server = FakeServer({
             ("GET", "/api/tags"): lambda _b: (200, {"models": [{"name": "llama3.1:8b"}]}),
@@ -80,11 +94,18 @@ class ProviderTest(unittest.TestCase):
             auto = providers.OllamaProvider("llama3.1:70b", server.url, auto_model=True)  # AI_MODEL not set
             self.assertTrue(auto.status().ready)
             self.assertEqual(auto.model, "llama3.1:8b")
-            self.assertEqual(p.complete_json("sys", "user", writer.SECTION_SCHEMA), ANSWER)
+            with mock.patch.dict(os.environ):
+                os.environ.pop("AI_THINK", None)  # a developer's .env may set it
+                self.assertEqual(p.complete_json("sys", "user", writer.SECTION_SCHEMA), ANSWER)
             sent = server.requests[-1][2]
             self.assertEqual(sent["format"], writer.SECTION_SCHEMA)  # the schema constrains the answer
             self.assertFalse(sent["stream"])
             self.assertEqual(sent["messages"][0], {"role": "system", "content": "sys"})
+            self.assertNotIn("think", sent)  # unset: the model's own default
+            for value, expected in (("false", False), ("on", True)):
+                with mock.patch.dict(os.environ, {"AI_THINK": value}):
+                    p.complete_json("sys", "user", writer.SECTION_SCHEMA)
+                self.assertIs(server.requests[-1][2]["think"], expected)
         finally:
             server.close()
         self.assertFalse(providers.OllamaProvider("m", "http://127.0.0.1:9").status().ready)

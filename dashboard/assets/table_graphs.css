@@ -1,0 +1,20 @@
+/* The Graphs tab (dashboard/table_graphs.py): a big graph on top, the table's other graphs as cards (Topics card styles) below. */
+
+.tg-hero { border-top: 3px solid var(--brass); }
+.tg-hero .graph { min-height: 300px; }
+.tg-eyebrow {
+  display: block; margin-bottom: 4px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--bronze-ink);
+}
+.tg-more { margin-top: 6px; margin-bottom: 0; }
+.tg-grid { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+.tg-card { position: relative; gap: 8px; padding: 16px 18px 14px; outline: none; }
+.tg-card[hidden] { display: none; }
+.tg-card:focus-visible { outline: 2px solid var(--postal-blue); outline-offset: 3px; }
+.tg-card .topic-card-question { min-height: 2.9em; margin: -2px 0 0; font-size: 13px; }
+.tg-card .tg-mini { width: 100%; pointer-events: none; }  /* the whole card is the button; a static preview takes no clicks */
+.tg-kind {
+  align-self: flex-start; padding: 2px 8px; border-radius: 2px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em;
+  color: var(--navy-2); background: #eef2f9; border: 1px solid #ccd6e8;
+}
+.tg-table-name { padding-top: 6px; font-weight: 600; color: var(--navy); line-height: 1.4; }

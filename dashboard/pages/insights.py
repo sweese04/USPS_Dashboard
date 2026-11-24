@@ -13,6 +13,7 @@ from dash import Dash, Input, Output, State, callback_context, dcc, html, no_upd
 
 from dashboard import command_hub as hub
 from dashboard import forecast_explain
+from dashboard import table_graphs as tg
 from dashboard.charts import forecast_figure
 from dashboard.components import (
     CHART_HOVER, CHART_TYPE, CTRL_K, OPEN_PAGE, PICK_MANY, PICK_ONE, SAVE_CHART, SORT_TABLE, how_it_works,
@@ -29,6 +30,7 @@ from dashboard.theme import (
 from models import forecast as fc
 from models.repository import ALL_ROWS, VALUE_MEASURE, AnalyticsRepository, HdsFilters
 from models.sources import category_sources, series_sources
+from models.table_shape import from_cells
 
 PATH = "/insights"
 NAME = "Future Insights"
@@ -57,7 +59,8 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
 
 
 def layout(tab: str = "", **_kwargs) -> html.Div:
-    """Four tabs: Forecast (pick and project), Forecast details (values, scores, working), Category tracker, About."""
+    """Five tabs: Forecast (pick and project), Graphs (every column's forecast at once), Forecast details (values, scores,
+    working), Category tracker, About."""
     forecast = [
         html.Div(
             [
@@ -180,6 +183,11 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             ("Forecast: read the chart", ["Solid lines are the values the reports printed; dashed lines are the forecast; the shaded band "
                                           "around each dashed line is the range the value is 80% likely to fall in. Notes under the chart "
                                           "flag rows that didn't have enough years to forecast.", CHART_HOVER, CHART_TYPE, SAVE_CHART]),
+            tg.how_step("the forecasts of the table picked on the Forecast tab (every column that has enough history, five years ahead "
+                        "with the Auto formula)"),
+            ("Columns that can't be forecast", [f"A forecast needs at least {fc.MIN_POINTS} years of values. On the Graphs tab, columns and "
+                                                "rows with fewer are left out of the graphs and named in a note above the cards, instead "
+                                                "of drawing an empty chart."]),
             ("The Forecast details tab", ["Everything behind the chart on the Forecast tab:",
                                           ["Forecast values: each row's forecast for every year ahead, with the low and high ends of its range.",
                                            "How each formula did on recent years: each formula predicted the last few known years from the "
@@ -228,6 +236,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             dcc.Store(id="fi-pick"),
             subpages("insights", [
                 Subpage("forecast", "Forecast", forecast),
+                Subpage("graphs", "Graphs", [tg.gallery("fi")]),
                 Subpage("details", "Forecast details", details),
                 Subpage("category", "Category tracker", category),
                 Subpage("about", "About", info),
@@ -251,6 +260,18 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         hub.register(app, hub_id)
     register_save_chart(app, "fi", "fi-chart", [State("fi-table", "data")],
                         lambda key: f"Forecast: {repo.get_title_info(key)['title']}" if key else "Forecast", page="insights")
+
+    def graphs_for(title_key, filter_state):
+        """The Forecast tab's table, every printing of it, read for the Graphs tab's forecasts."""
+        if not (isinstance(title_key, str) and title_key):
+            return tg.Loaded(None, empty="Pick a table on the Forecast tab to see its forecasts here.")
+        info = repo.get_title_info(title_key)
+        cells = repo.get_chart_cells(title_key=title_key, filters=HdsFilters.from_state(filter_state))
+        shape = from_cells(cells, title=info.get("title") or "", table_number=info.get("table_number") or "", units=info.get("units") or "")
+        return tg.Loaded(shape, "forecast", start_year=_first_forecast_year(repo))
+
+    tg.register(app, repo, "fi", [Input("fi-table", "data")], graphs_for, page="insights",
+                name=lambda key: f"Forecasts: {repo.get_title_info(key)['title']}" if isinstance(key, str) and key else "Forecasts")
 
     @app.callback(
         Output("fi-table-catalog", "data"),

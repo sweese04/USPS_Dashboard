@@ -5,8 +5,8 @@ reviewed change request). This module answers, for whatever a page is showing:
 
 - `Source`: one printed table: its report, number, title, the PDF pages it's on, the years of the view it supplied,
   and, for tables added through a change request, which request and version instead of PDF pages.
-- `series_sources` / `category_sources` / `stitched_sources` / `table_source`: the sources of a Compare or Future
-  Insights series, a Category tracker, a Topics graph, or one table.
+- `series_sources` / `category_sources` / `stitched_sources` / `drawn_sources` / `table_source`: the sources of a Compare
+  or Future Insights series, a Category tracker, a Topics graph, a table graph (dashboard/table_graphs.py), or one table.
 - `SourceLibrary`: the report PDFs on this server (SOURCE_PDF_DIR, default pdf/). A report's PDF is found only by
   the file name recorded when it was extracted (`hds_reports.source_file`), never by anything a browser sends, and
   its SHA-256 is compared with the one recorded then, so the dashboard can say whether the file is the one the data
@@ -120,6 +120,14 @@ def stitched_sources(repo: AnalyticsRepository, df: pl.DataFrame) -> list[Source
     spans_by_pair = {f"{r['report_id']}|{r['table_number']}": (int(r["y0"]), int(r["y1"])) for r in by_table.iter_rows(named=True)}
     tables = repo.get_tables_by_number(list(spans_by_pair))
     return _sources(repo, {r["table_id"]: spans_by_pair.get(f"{r['report_id']}|{r['table_number']}") for r in tables.iter_rows(named=True)})
+
+
+def drawn_sources(repo: AnalyticsRepository, df: pl.DataFrame) -> list[Source]:
+    """The tables behind a table graph: `df` has a table_id and the year of each value drawn (models.table_shape cells)."""
+    if df is None or df.is_empty() or "table_id" not in df.columns:
+        return []
+    spans = df.group_by("table_id").agg(pl.col("year").min().alias("y0"), pl.col("year").max().alias("y1"))
+    return _sources(repo, _spans(spans))
 
 
 def table_source(repo: AnalyticsRepository, table_id: Optional[str]) -> Optional[Source]:

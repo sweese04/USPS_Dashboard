@@ -61,6 +61,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `dashboard/pages/viewer.py`, `dashboard/viewer_route.py`, `dashboard/static/pdfjs/` | The in-dashboard viewer: PDF.js (self-hosted, scripting off; `scripts/fetch_pdfjs.py`) for any PDF, previews for spreadsheets |
 | `models/sources.py`, `dashboard/sources_view.py` | Which printed tables (report, PDF pages) a view's numbers came from; the report-PDF library and `/source-pdf/<report>`; source lists and links |
 | `dashboard/library_view.py` | The "Save to My files" button for charts; `dashboard/pages/files.py` is the page |
+| `models/table_shape.py`, `models/table_charts.py`, `dashboard/table_graphs.py` | The **Graphs** tab (Table Explorer, Compare, Future Insights): a table read as rows × measures × years (repairing years and headings left in column headers), the graphs that suit it, and the big-graph-plus-cards gallery (`docs/DEVELOPMENT.md` §5.11) |
 | `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic), agent loop, write-ups, sheet scan |
 | `utils/db.py` | `DuckDBManager` (per-thread cursors, `switch()`), `QueryCache` |
 | `utils/versions.py` | `DataVersions`: published DB files, `CURRENT` pointer, publish/rollback |

@@ -56,6 +56,14 @@ setter.call(box, 'Find the published table about total mail volume and chart Fir
 box.dispatchEvent(new Event('input', {bubbles: true}));
 setTimeout(() => document.getElementById('ai-send').click(), 300);
 """
+
+def pick(store: str, value: str) -> str:
+    """Script: choose a picker's value (kept in session storage under its store id) and reload the page with it."""
+    return f"sessionStorage.setItem({json.dumps(store)}, {json.dumps(json.dumps(value))}); location.reload();"
+
+
+SWAP_JS = "document.querySelector('[id$=\"-tg-card-0\"]:not([hidden])').click();"  # Graphs tab: bring the first card up top
+
 SHOTS = {
     "guest": [("/login", "login.png", None)],
     "root": [("/", "welcome.png", None)],
@@ -65,6 +73,12 @@ SHOTS = {
         ("/topics/mail-received", "topic_detail.png", None),
         ("/tables", "table_explorer.png", None),
         ("/compare", "compare.png", None),
+        ("/tables?tab=graphs", "graphs_table_a2_8.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8"]),
+        ("/tables?tab=graphs", "graphs_table_a2_8_swapped.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8", SWAP_JS, "WAIT:4"]),
+        ("/tables?tab=graphs", "graphs_table_4_1.png", [pick("tables-table", "FY2010:4.1"), "WAIT:8"]),
+        ("/compare?tab=graphs", "graphs_compare_a2_8.png", [pick("compare-table", "first class mail industry mail to households"), "WAIT:8"]),
+        ("/compare?tab=graphs", "graphs_compare_volume.png", [pick("compare-table", "total mail volume"), "WAIT:8"]),
+        ("/insights?tab=graphs", "graphs_forecast_volume.png", [pick("fi-table", "total mail volume"), "WAIT:10"]),
         ("/reports", "reports.png", None),
         ("/add-data", "add_data_paste.png", [PASTE_MODE_JS, PASTE_JS]),
         ("/builder", "graph_builder.png", None),

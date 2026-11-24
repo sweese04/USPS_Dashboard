@@ -114,6 +114,10 @@ Each step:
 7. **StopRun:** raised by the screening wrapper on a locking injection; the run ends at once with that message.
 
 `args_json` is a string rather than an object so that one schema works on every provider's structured-output mode.
+Only the **first JSON object** in it is used (`agent.parse_args`); anything after it is thrown away, never acted on. Small local
+models write more after a valid object: qwen3.5 adds `**`, and imitates the transcript by inventing the tool's result
+(`{"query": "bank"}** -> <data source="search_tables" ...>`). Dropping the tail runs the real tool, so its real result replaces
+the made-up one. Repeated calls are recognised by the parsed arguments, not the raw text.
 
 ### 3.4 How much the model sees
 
@@ -123,6 +127,7 @@ Each step:
 | Earlier conversation | 9,000 (newest kept) | 400,000 | `AI_HISTORY_CHARS` |
 | Rows / cells / search results / series / files / requests / issues listed by tools | 25 / 150 / 10 / 10 / 50 / 30 / 25 | 2,000 / 5,000 / 40 / 25 / 500 / 500 / 500 | — (`Shown` in `dashboard/assistant.py`) |
 | Ollama context window | `AI_NUM_CTX` (default 8,192 tokens) | — | `AI_NUM_CTX` |
+| Ollama thinking | the model's default (`AI_THINK` unset) | — | `AI_THINK` |
 
 ### 3.5 The system prompt (`dashboard/assistant.py:system_prompt`)
 
@@ -267,6 +272,7 @@ All in `.env` (documented in `.env.example`):
 | `AI_MAX_STEPS` | unset (no limit) | Cap on assistant steps; the next step must reply |
 | `AI_RESULT_CHARS` / `AI_HISTORY_CHARS` | by provider (section 3.4) | How much the model sees (min 1,000) |
 | `AI_NUM_CTX` | 8192 | Ollama context window (tokens) |
+| `AI_THINK` | unset (the model's default) | Ollama only: `true` / `false` turns a thinking model's reasoning on or off. Thinking models such as qwen3.5 think by default, which is far slower on a laptop (a one-line answer: ~45 s thinking against ~1 s not) and the assistant calls the model once per step |
 
 `start.bat` starts Ollama (Windows or WSL) if it's the provider; see README "Local AI model".
 

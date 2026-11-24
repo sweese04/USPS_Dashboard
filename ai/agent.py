@@ -123,6 +123,23 @@ def step_schema(tool_names: list[str]) -> dict:
     }
 
 
+def parse_args(raw: str) -> dict:
+    """A step's args_json as a dict: the first JSON object in it, and nothing after it.
+
+    Small local models often write more after a valid object: qwen3.5 adds `**` (markdown bold leaking out), and imitates
+    the transcript by inventing the tool's result (`{"query": "bank"}** -> <data source="search_tables" ...>`). Only the
+    first object is used and the rest is thrown away, never acted on, so the real tool runs and its real result replaces
+    anything the model made up. Raises ToolError (or JSONDecodeError) when there's no leading JSON object.
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return {}
+    parsed, _end = json.JSONDecoder().raw_decode(raw)
+    if not isinstance(parsed, dict):
+        raise ToolError("args_json must be a JSON object.")
+    return parsed
+
+
 def describe_tools(tools: list[Tool]) -> str:
     """The tool list as text for the system prompt."""
     lines = []
@@ -214,13 +231,10 @@ class Run:
                 self._add(Event("reply", text=guard.clean_reply(text)))
                 return
             raw = str(answer.get("args_json") or "{}")
-            key = f"{name} {raw}"
             args: dict = {}
             try:
-                parsed = json.loads(raw) if raw.strip() else {}
-                if not isinstance(parsed, dict):
-                    raise ToolError("args_json must be a JSON object.")
-                args = parsed
+                args = parse_args(raw)
+                key = f"{name} {json.dumps(args, sort_keys=True, default=str)}"  # the call itself, not whatever text trailed it
                 if key in seen:  # the same call again: hand back the same result, and stop if it keeps happening
                     repeats += 1
                     earlier = seen[key]

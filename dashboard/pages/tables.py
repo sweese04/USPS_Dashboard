@@ -7,6 +7,7 @@ from typing import Optional
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import command_hub as hub
+from dashboard import table_graphs as tg
 from dashboard.components import CTRL_K, OPEN_PAGE, PICK_ONE, SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
 from dashboard.sources_view import pdf_links, source_library, sources_list
 from dashboard.state import REFRESH_STORE
@@ -14,6 +15,7 @@ from models import table_guide
 from models.forecast import MIN_POINTS
 from models.repository import AnalyticsRepository
 from models.sources import Source, table_source
+from models.table_shape import from_cells
 
 PATH = "/tables"
 NAME = "Table Explorer"
@@ -23,7 +25,8 @@ HUB = "tables-table"
 
 
 def layout(tab: str = "", **_kwargs) -> html.Div:
-    """Tabs: Table (the picker, the table's facts and its cells), About this table (what it measures), About."""
+    """Tabs: Table (the picker, the table's facts and its cells), Graphs (the table drawn as graphs), About this table (what it
+    measures), About."""
     table = [
         html.Div(
             hub.command_hub(
@@ -57,6 +60,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             ("Read the values", ["The Values card shows the table's cells laid out as they were printed: its columns across the top, its "
                                  "rows down the side, and a Group column when the table has row groups. Every cell is the text exactly as "
                                  "it was read from the PDF, so symbols and footnote marks are kept.", SORT_TABLE]),
+            tg.how_step("the table open on the Table tab"),
             ("The About this table tab", ["Explains the open table: the section of the report it comes from, what it measures, what its "
                                           "numbers mean and how it changed over the years. It follows whichever table is open on the "
                                           "Table tab."]),
@@ -78,6 +82,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             page_header(NAME, "Any table from any Household Diary Study report, laid out exactly as it was printed."),
             subpages("tables", [
                 Subpage("table", "Table", table),
+                Subpage("graphs", "Graphs", [tg.gallery("tables")]),
                 Subpage("guide", "About this table", guide),
                 Subpage("about", "About", info),
             ], tab),
@@ -87,8 +92,21 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
-    """Callbacks for the lazy report/table catalog and showing a table."""
+    """Callbacks for the lazy report/table catalog, showing a table, and its Graphs tab."""
     hub.register(app, HUB)
+
+    def graphs_for(table_id, _filter_state):
+        """The open table, read for the Graphs tab (one report's printing)."""
+        table = repo.get_table(table_id) if isinstance(table_id, str) and table_id else None
+        if table is None:
+            return tg.Loaded(None, empty="Pick a report and a table on the Table tab to see its graphs here.")
+        shape = from_cells(repo.get_chart_cells(table_id=table_id), title=table["title"] or "", table_number=table["table_number"],
+                           units=table["units"] or "")
+        return tg.Loaded(shape, "table")
+
+    tg.register(app, repo, "tables", [Input(HUB, "data")], graphs_for, page="tables",
+                name=lambda table_id: (lambda t: f"{t['report_id']} {t['table_number']}: {t['title']}" if t else "Table graph")(
+                    repo.get_table(table_id) if isinstance(table_id, str) and table_id else None))
 
     @app.callback(
         Output(f"{HUB}-catalog", "data"),

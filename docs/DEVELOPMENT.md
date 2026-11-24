@@ -148,6 +148,8 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **The job backend** | Medium | Replace `utils/jobs.py` keeping `submit`, `status` (owner-checked) | AI scans, assistant runs |
 | **A dropdown → command hub** | Medium | `dashboard/command_hub.py` (trigger + stores; `catalog()`), read `Input(hub_id, "data")` | `assets/command_hub.js` overlay, Ctrl/Cmd+K |
 | **"Save to My files" on a chart** | Low | `library_view.save_button(prefix)` + `register_save_chart(...)` | My files (reopens as a live chart) |
+| **A Graphs tab on a page that picks a table** | Low | `table_graphs.gallery(prefix)` in a `Subpage`, and `table_graphs.register(app, repo, prefix, inputs, load, page=, name=)` with a `load` that returns `Loaded(from_cells(repo.get_chart_cells(...)), mode)` (section 5.11) | The big graph and its cards, the source line, Save to My files, the page's permission |
+| **A kind of table graph** | Low–Medium | A rule in `models/table_charts.recommend` that adds a `Chart(kind=...)`, a builder in `dashboard/table_graphs.figure`, and a `KIND_LABELS` entry (section 5.11) | Every Graphs tab whose tables suit it |
 
 **Not plug-and-play** (touch several files and need care): a new change-request operation, a new My files kind, a new
 role, schema changes, anything in the request pipeline (security, auth, sync), the Topics stitching rules.
@@ -224,6 +226,32 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
 - **Editing documents** isn't built yet: **TipTap** (an open-source, self-hosted rich-text editor) is the chosen direction for
   write-ups and memos, discussed next. Cloud editing (Microsoft 365 / Google Workspace) can be added later behind the same
   "the dashboard keeps the file and the permissions, the editor borrows it" idea; nothing here assumes a cloud provider.
+
+### 5.11 The Graphs tab (a whole table as a set of graphs)
+
+The Table Explorer, Compare Across Years and Future Insights each have a **Graphs** tab: the picked table drawn as one big
+graph with the table's other graphs as cards below; clicking a card swaps it with the big graph. Three layers:
+
+1. **`models/table_shape.py`** reads a table's cells (`AnalyticsRepository.get_chart_cells(table_id=|title_key=)`) as rows ×
+   measures × years. It repairs two extraction faults **when reading** (the data isn't changed): years left inside the column
+   header ("Pieces Per Household Per Week | 1987 Financial:" → measure + 1987, `split_column`), and cells whose column header
+   was replaced by a row-group heading ("Merchants:" → the same column's real header, `_restore_headings`). Rows are matched
+   across reports by their tidied label (the group only when a label repeats in one printing); measure spellings that differ
+   only by case, spacing or line breaks are merged; `newest` marks the value the newest report printed for each row, measure
+   and year. Totals ("Total …") are found and kept out of graphs beside their parts.
+2. **`models/table_charts.py`** decides which graphs suit the table (`recommend(shape, mode)`, modes `table` / `years` /
+   `forecast`): bars, lines, every column side by side, split to 100%, shares, change, heat map, forecast, plus one graph per
+   row group; at most 12. Forecasts only use rows with `fc.MIN_POINTS` years that are still printed (`STALE_YEARS`); columns
+   that can't be forecast are named in `Plan.notes` instead of drawing an empty chart.
+3. **`dashboard/table_graphs.py`** draws them (`figure(shape, chart, mini=...)`) and runs the tab. Cards are fixed slots
+   (`<prefix>-tg-card-<i>`) whose contents change, so a click is a plain n_clicks input and the callback can be fired in tests
+   with `tests/test_auth.py:_fire`. The order of graphs lives in `<prefix>-tg-order` (browser memory, untrusted): it's used
+   only when it names exactly the current table's graphs. Long tables get taller graphs (`_category_height`); with more than
+   eight rows only the largest are coloured (`COLORED`), the rest grey; the left margin is sized from the longest label.
+
+To add a **graph kind**: a rule in `recommend` that appends a `Chart(key, kind, title, blurb, measure=, group=)` (keys must be
+unique and stable for the same table), a builder in `figure`'s table returning `(figure, height)`, and a `KIND_LABELS`
+entry; `_mini` turns any figure into a card preview. `tests/test_table_graphs.py` draws every kind big and small.
 
 ### 5.9 Show where a view's numbers come from
 
@@ -327,6 +355,7 @@ Update `utils/mock_data.py` so mock mode has it too.
 | `models/schema.py` | Versions (migrated on next publish), mock data, ETL | See §5.7 |
 | `dashboard/theme.py` palette (`SERIES` order) | Every chart's colours | The order is validated for colour-blind separation: don't reorder casually |
 | `dashboard/indicator_view.py` | Topic pages, PDFs, write-up facts, the assistant's report tool | They're meant to match: change once here |
+| `models/table_shape.py` / `table_charts.py` | Every Graphs tab (Table Explorer, Compare, Future Insights) | `tests/test_table_graphs.py`; check a change against real tables (the extraction's quirks are many), not only mock data |
 | `ai/guard.py` lock patterns | Accounts get locked on a match | Check against every distinct text in the real data and every tool message (no match allowed); else use "warn" |
 | `ai/guard.py:ACTIONS` | Which assistant actions the user's words unlock | Tests in `test_guard.py`, `test_assistant.py` |
 | `dashboard/assistant.py:system_prompt` | Model behaviour | Enforce anything important in code too |
@@ -418,6 +447,9 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **`dcc.Store` contents are client-editable** (session storage): validate types and ranges, and never trust a stored
   "already running" or "allowed" flag.
 - **Mock mode uses a fresh temp folder per boot**: versions, requests and My files vanish on restart.
+- **Column headers aren't always what they seem.** About 830 tables keep their years inside the header text and about 490
+  have cells whose header is a row-group heading. The Graphs tab repairs both when reading (`models/table_shape.py`); the
+  older Compare and Future Insights pickers still list those columns as printed (one "column" per year).
 - **SQLite WAL files** (`-wal`, `-shm`) appear next to `users.db`, `audit.db`, `workspace.db` (gitignored).
 - **`HOST` defaults to `0.0.0.0`** (shared on the network, by design). `DEBUG=true` is refused unless `HOST` is loopback.
 - **`etl.load_hds` refuses to run** once `data/versions/CURRENT` exists (`--force` overrides; it only rewrites version 0).

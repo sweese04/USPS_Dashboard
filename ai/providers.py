@@ -125,14 +125,18 @@ class OllamaProvider(Provider):
                 self.model = self._pick(self._installed()) or self.model
             except Exception:
                 pass  # the request below reports the connection problem
-        reply = self._post(f"{self.base_url}/api/chat", {
+        payload = {
             "model": self.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "format": schema,  # Ollama constrains the answer to this JSON schema
             "stream": False,
             # Room for a topic's numbers (Ollama's default window is smaller); AI_NUM_CTX raises it for a big model on a server.
             "options": {"temperature": 0.2, "num_ctx": _int_env("AI_NUM_CTX", 8192)},
-        })
+        }
+        think = _bool_env("AI_THINK")
+        if think is not None:  # thinking models (qwen3.5, ...) think by default; it's slow on a laptop, so it can be switched off
+            payload["think"] = think
+        reply = self._post(f"{self.base_url}/api/chat", payload)
         return parse_json(reply.get("message", {}).get("content", ""), self.label)
 
 
@@ -273,6 +277,12 @@ def use_provider(provider: Optional[Provider]) -> None:
     """Swap the provider (tests; or None to re-read the environment)."""
     global _current
     _current = provider
+
+
+def _bool_env(key: str) -> Optional[bool]:
+    """A true/false setting from the environment, or None when it's unset or unrecognised (the model's own default applies)."""
+    value = (os.environ.get(key) or "").strip().lower()
+    return True if value in ("1", "true", "yes", "on") else False if value in ("0", "false", "no", "off") else None
 
 
 def _int_env(key: str, default: int) -> int:

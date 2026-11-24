@@ -610,6 +610,25 @@ class AnalyticsRepository:
         """Every table's id, report, number and title."""
         return self.db.query("SELECT table_id, report_id, table_number, title FROM hds_tables ORDER BY report_id DESC, table_id")
 
+    def get_chart_cells(self, *, table_id: Optional[str] = None, title_key: Optional[str] = None,
+                        filters: HdsFilters = NO_FILTERS) -> pl.DataFrame:
+        """Every numeric cell of one table (`table_id`) or of every printing of a title (`title_key`), for
+        `models.table_shape.from_cells`: newest report first, then printed order."""
+        if not (table_id or title_key):
+            return pl.DataFrame()
+        where, params = filters.where()
+        column, key = ("table_id", table_id) if table_id else ("title_key", title_key)  # fixed fragments only
+        return self.db.query(
+            f"""
+            SELECT report_id, fiscal_year, table_id, row_idx, col_idx, row_group, row_label, column_group, column_label,
+                   period_year, value, unit
+            FROM v_hds_values
+            WHERE {column} = ? AND {where} AND value IS NOT NULL AND row_label IS NOT NULL
+            ORDER BY fiscal_year DESC, table_id, row_idx, col_idx
+            """,
+            [key, *params],
+        )
+
     def get_table_cells(self, table_id: str) -> pl.DataFrame:
         """A table's cells in long form, in printed order."""
         return self.db.query(
