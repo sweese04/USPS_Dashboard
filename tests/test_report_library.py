@@ -183,6 +183,23 @@ class LibraryAppTest(unittest.TestCase):
         self.assertNotIn("pdfjs", page("analyst", "?grave=1"))         # the GraveYard: administrators only
         self.assertIn("isn't available", page("viewer", "?doc=../../app.py"))
 
+    def test_pdfs_open_in_the_same_tab_with_back_and_full_screen(self):
+        from dashboard.sources_view import pdf_links
+
+        links = json.dumps([c.to_plotly_json() for c in pdf_links("FY2024", 12, True)], default=str)
+        self.assertNotIn("_blank", links)                              # "Open at page 12" stays in this tab
+        self.assertIn("/viewer?doc=FY2024&page=12", links)
+        page = json.dumps(_fire(self.clients["viewer"], self.deps, "_pages_content", {
+            ("_pages_location", "pathname"): "/viewer", ("_pages_location", "search"): "?doc=FY2024&page=12"}).get_json())
+        for part in ("viewer-back", "viewer-full", "viewer-exit-full", "zoom=page-width"):
+            self.assertIn(part, page)
+        script = self.clients["viewer"].get("/assets/viewer.js")
+        self.assertIn("requestFullscreen", script.get_data(as_text=True))
+        script.close()
+        for path in ("/overview", "/library"):                       # tables' PDF links stay in this tab too
+            self.assertNotIn('"link_target": "_blank"', json.dumps(_fire(self.clients["root"], self.deps, "_pages_content", {
+                ("_pages_location", "pathname"): path, ("_pages_location", "search"): ""}).get_json()))
+
     def test_pdfjs_is_served_with_scripting_off_and_only_framed_by_the_dashboard(self):
         viewer = self.clients["viewer"].get("/pdfjs/web/viewer.html")
         self.assertEqual(viewer.status_code, 200)

@@ -104,8 +104,8 @@ def _import_preview(op: dict) -> html.Div:
     rows = []
     for t in op.get("tables", [])[:PREVIEW_ROWS * 4]:
         pages = (f"{t['page_start']}" + (f"–{t['page_end']}" if t.get("page_end") and t["page_end"] != t["page_start"] else "")) if t.get("page_start") else "—"
-        link = (html.A(f"Open page {t['page_start']} ↗", href=viewer_href(pub=doc_id, page=t["page_start"]), target="_blank", rel="noopener",
-                       className="source-link") if doc_id and t.get("page_start") else "")
+        link = (dcc.Link(f"Open page {t['page_start']}", href=viewer_href(pub=doc_id, page=t["page_start"]), className="source-link")
+                if doc_id and t.get("page_start") else "")
         rows.append(html.Tr([html.Td(t["table_number"]), html.Td(t.get("title") or ""), html.Td(pages), html.Td(f"{t.get('values', 0):,}"), html.Td(link)]))
     shown = len(op.get("tables", []))
     more = html.P(f"…and {shown - len(rows)} more tables, not listed here.", className="guide-text") if shown > len(rows) else None

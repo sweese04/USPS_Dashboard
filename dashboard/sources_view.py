@@ -73,13 +73,13 @@ def viewer_href(*, doc: Optional[str] = None, file: Optional[int] = None, pub: O
 
 
 def pdf_links(key: str, page: Optional[int], available: bool, page_label: Optional[str] = None) -> list:
-    """"Open at page N" (the dashboard's viewer, in a new tab) and "Download PDF", or a note that the PDF isn't on this server."""
+    """"Open at page N" (the dashboard's viewer, in the same tab: its Back button returns here) and "Download PDF", or a note
+    that the PDF isn't on this server."""
     if not available:
         return [html.Span("The PDF isn't on this server", className="source-missing")]
     label = page_label or (f"Open at page {page}" if page else "Open the PDF")
     return [
-        html.A([label, html.Span(" ↗", **{"aria-hidden": "true"})], href=viewer_href(doc=key, page=page), target="_blank", rel="noopener",
-               className="source-link", title="Opens the report in the dashboard's viewer, in a new tab"),
+        dcc.Link(label, href=viewer_href(doc=key, page=page), className="source-link", title="Opens the report in the dashboard's viewer"),
         html.A("Download PDF", href=pdf_href(key, download=True), className="source-link", title="Saves the whole report to your computer"),
     ]
 

@@ -216,7 +216,8 @@ Health check: `GET /healthz` (no sign-in needed) returns `{"ok": ...}`; administ
 Every number can be traced to the page it was printed on:
 
 - **Every view of table data shows its sources**: the report, table number and title, the PDF pages it's printed on and the years it
-  supplied, with **Open at page N** (the report opens in a new tab at that page) and **Download PDF**. A line under each chart names
+  supplied, with **Open at page N** (the report opens in the dashboard's viewer at that page, in the same tab: **‹ Back** returns, **⛶ Full
+  screen** fills the screen with the PDF) and **Download PDF**. A line under each chart names
   its newest source; the full list is on the page's numbers tab (Topic pages: Numbers & sources; Compare: Values, where every value
   also links to its page; Future Insights: Forecast details, and the Category tracker's sources box; the Graph builder's preview).
   Table Explorer shows "Printed in" for the open table; Data Quality links each issue to its page. Tables added later through a

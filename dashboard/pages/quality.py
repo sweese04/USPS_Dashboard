@@ -83,8 +83,8 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
 
 
 def _linked(table):
-    """A table whose markdown links (to report PDFs) open in a new tab."""
-    table.markdown_options = {"link_target": "_blank", "html": False}
+    """A table whose markdown links (to report PDFs) open in the same tab (the viewer's Back button returns here)."""
+    table.markdown_options = {"link_target": "_self", "html": False}
     return table
 
 

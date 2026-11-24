@@ -44,8 +44,8 @@ MAX_UPLOAD = 36 * 1024 * 1024  # bytes of a PDF (uploads arrive base64-encoded; 
 
 
 def _linked(table):
-    """A table whose markdown links open in a new tab (downloads still download)."""
-    table.markdown_options = {"link_target": "_blank", "html": False}
+    """A table whose markdown links open in the same tab (downloads still download; the viewer's Back button returns here)."""
+    table.markdown_options = {"link_target": "_self", "html": False}
     return table
 
 
@@ -224,7 +224,7 @@ def _template_card(title: str, text: str, href: str, filename: str, viewer: Opti
     """One template to download (and, for the example, to open in the viewer)."""
     actions = [html.A("⤓ Download", href=href, className="btn btn-primary template-btn", title=filename)]
     if viewer:
-        actions.append(html.A("Open ↗", href=viewer, target="_blank", rel="noopener", className="btn btn-ghost template-btn"))
+        actions.append(dcc.Link("Open", href=viewer, className="btn btn-ghost template-btn"))
     return html.Div([html.H3(title, className="template-title"), html.P(text, className="guide-text"),
                      html.Div(filename, className="template-file"), html.Div(actions, className="template-actions")], className="template-card")
 
@@ -339,7 +339,7 @@ def register_callbacks(app: Dash, repo) -> None:
             html.H3(doc.title, className="subhead"),
             html.P(doc.summary, className="guide-text") if doc.summary else None,
             html.Dl([p for k, v in facts if v for p in (html.Dt(k), html.Dd(str(v)))], className="facts"),
-            html.Div([html.A("Open in the viewer ↗", href=viewer_href(pub=doc.id), target="_blank", rel="noopener", className="source-link"),
+            html.Div([dcc.Link("Open in the viewer", href=viewer_href(pub=doc.id), className="source-link"),
                       html.A("Download PDF", href=f"/library/{doc.id}/pdf?download=1", className="source-link")], className="source-actions"),
         ], className="stack-sm")
         can_remove = doc.author_id == user.id or user.can("manage_library")
@@ -431,7 +431,7 @@ def register_callbacks(app: Dash, repo) -> None:
         except (DocumentError, LibraryError) as exc:
             return callout(str(exc), tone="warn"), no_update
         return (html.Div([callout(f"“{doc.title}” is published in User reports, marked ★ Unreviewed until a reviewer reads it.", tone="good"),
-                          html.A("Open it in the viewer ↗", href=viewer_href(pub=doc.id), target="_blank", rel="noopener", className="source-link")],
+                          dcc.Link("Open it in the viewer", href=viewer_href(pub=doc.id), className="source-link")],
                          className="stack-sm"), (changed or 0) + 1)
 
     @app.callback(

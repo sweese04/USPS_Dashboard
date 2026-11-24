@@ -6,6 +6,10 @@
     /viewer?grave=40               a GraveYard file (administrators and root)
     /viewer?example=1              the report template's example PDF
 
+Links to the viewer open in the same tab. Its Back button returns to wherever the person came from (browser history; the
+fixed page named on the button when the viewer was opened directly), and Full screen fills the screen with the PDF
+(dashboard/assets/viewer.js; Esc or the button leaves it). PDFs open fitted to the page width.
+
 Every value in the address comes from the browser, so each is checked here before anything is shown: the source report
 must be one the library knows, a My files item must be the signed-in user's own (LibraryStore), a library report must
 be published (or the viewer an administrator), and GraveYard files need `manage_library`. The PDF itself is then loaded
@@ -17,7 +21,7 @@ from __future__ import annotations
 from typing import Optional
 from urllib.parse import quote
 
-from dash import dcc, html
+from dash import html
 
 from dashboard import viewer_route
 from dashboard.auth import audit, can, current_user
@@ -52,15 +56,26 @@ def _pdf_frame(pdf_url: str, page: int, title: str) -> html.Div:
     if not viewer_route.installed():
         return callout(["The in-dashboard viewer isn't installed on this server (run scripts/fetch_pdfjs.py). ",
                         html.A("Open the PDF in your browser instead", href=f"{pdf_url}#page={page}", target="_blank", rel="noopener")])
-    src = f"{viewer_route.VIEWER}?file={quote(pdf_url, safe='')}#page={page}"
-    return html.Div(html.Iframe(src=src, title=title, className="pdf-frame"), className="pdf-stage card")
+    src = f"{viewer_route.VIEWER}?file={quote(pdf_url, safe='')}#page={page}&zoom=page-width"
+    leave = html.Button("✕ Exit full screen", className="btn btn-primary viewer-exit-full", type="button", title="Leave full screen (Esc)")
+    return html.Div([leave, html.Iframe(src=src, title=title, className="pdf-frame", allow="fullscreen")], className="pdf-stage card")
 
 
-def _actions(download_url: str, back: Optional[tuple[str, str]] = None) -> html.Div:
+def _back(back: tuple[str, str]) -> html.A:
+    """‹ Back: to the previous page in this tab (viewer.js), or to `back`'s page when the viewer was opened directly."""
+    href, label = back
+    return html.A("‹ Back", href=href, className="btn btn-ghost viewer-btn viewer-back", title=f"Back (or to {label.lstrip('‹ ')})")
+
+
+def _actions(download_url: str, back: Optional[tuple[str, str]] = None, full_screen: bool = True) -> html.Div:
+    """Back, Download, and (for a PDF) Full screen."""
     label = "⤓ Download the Word template" if download_url.endswith("/template/report") else "⤓ Download PDF"
     parts = [html.A(label, href=download_url, className="btn btn-primary viewer-btn")]
+    if full_screen and viewer_route.installed():
+        parts.append(html.Button("⛶ Full screen", className="btn btn-ghost viewer-btn viewer-full", type="button",
+                                 title="Show the PDF on the whole screen (Esc to leave)"))
     if back:
-        parts.insert(0, dcc.Link(back[1], href=back[0], className="btn btn-ghost viewer-btn"))
+        parts.insert(0, _back(back))
     return html.Div(parts, className="viewer-actions")
 
 
@@ -126,8 +141,7 @@ def layout(doc: Optional[str] = None, file: Optional[str] = None, pub: Optional[
         if item.kind == "sheet":
             return html.Div([
                 page_header(item.name, "A read-only preview of the spreadsheet. Download it to edit it, or open it in Add data.", eyebrow=eyebrow),
-                html.Div([dcc.Link(back[1], href=back[0], className="btn btn-ghost viewer-btn"),
-                          html.A("⤓ Download", href=base, className="btn btn-primary viewer-btn")], className="viewer-actions"),
+                html.Div([_back(back), html.A("⤓ Download", href=base, className="btn btn-primary viewer-btn")], className="viewer-actions"),
                 _sheet_preview(item, data),
             ], className="stack viewer-page")
         return _not_found("This kind of file can't be shown in the viewer. Download it instead.")

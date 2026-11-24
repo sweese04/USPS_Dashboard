@@ -199,9 +199,9 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
 
 
 def _linked_table(table_id: str):
-    """A values table whose markdown links (to report PDFs) open in a new tab."""
+    """A values table whose markdown links (to report PDFs) open in the same tab (the viewer's Back button returns here)."""
     table = data_table(table_id, page_size=LARGE_TABLE_PAGE)
-    table.markdown_options = {"link_target": "_blank", "html": False}
+    table.markdown_options = {"link_target": "_self", "html": False}
     return table
 
 

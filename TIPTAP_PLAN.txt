@@ -1,0 +1,109 @@
+TIPTAP EDITOR PLAN (on hold, 2026-11-23)
+=========================================
+
+Status: parked. Nothing below is built yet. The report template (Report Library -> Template) is done and is
+what editor documents should follow when this resumes.
+
+Rule from the owner: use only completely free and open-source parts. No TipTap account, no TipTap paid
+add-ons, no cloud service. Everything stays in house.
+
+
+1. WHAT IS FREE AND WHAT ISN'T
+------------------------------
+Checked in the npm registry on 2026-11-23 (TipTap 3.35.0). All MIT:
+
+  - Editor: @tiptap/core, @tiptap/pm, @tiptap/starter-kit
+  - Extensions we'd use: table, image, link, placeholder, text-align, highlight, bubble-menu,
+    drag-handle, unique-id, table-of-contents, file-handler
+    (drag-handle, unique-id, table-of-contents and file-handler used to be paid; they're MIT now)
+  - @tiptap/html and @tiptap/static-renderer (turn a saved document into HTML)
+  - @tiptap/extension-collaboration, @hocuspocus/server 4.9.0 and yjs 13.6.33 (self-hosted co-editing, if ever wanted)
+
+Paid (never install). These come from TipTap's private registry with a paid plan; the AI packages
+aren't on public npm at all (404):
+
+  - AI extensions (AI Generation, AI Toolkit)
+  - Comments, Word import/export ("Convert"), version history (Snapshots), Tracked changes, Tiptap Cloud
+
+Free replacement for each paid feature:
+
+  Paid TipTap feature     Free replacement
+  -------------------     ----------------
+  AI                      our own ai/ layer + local Ollama (see section 3)
+  Version history         save each version in the workspace SQLite database
+  PDF export              the existing PDF path (utils/chrome_pdf.py, dashboard/report_pdf.py)
+  Word export             LibreOffice headless (MPL), HTML -> .docx; already used by scripts/build_report_template.py
+  Comments                skip for now; build simple ones later if needed
+  Real-time co-editing    skip for now; later Hocuspocus + Yjs (MIT, self-hosted)
+
+
+2. HOW IT FITS THE DASHBOARD
+----------------------------
+a) Build the editor once with Node.
+   - Node v24 is installed in WSL (nvm). Node and esbuild are both MIT.
+   - The bundle goes in dashboard/static/editor/, NOT dashboard/assets/: Dash loads every asset on every
+     page (same reason PDF.js lives in dashboard/static/pdfjs/).
+   - Pin versions with a lockfile and checksum, like scripts/fetch_pdfjs.py.
+   - Nothing loads from another site, so the CSP stays 'self'. Node is only needed to rebuild, not to run.
+
+b) A new kind of file in My files: a "Document". Owner-only, like every LibraryStore item.
+   It opens on an editor page.
+
+c) Save TipTap's JSON, never raw HTML from the browser.
+   - The server rebuilds the HTML from an allow-list of node types and escapes every string.
+   - A tampered save can't inject a script.
+   - Saving goes through a route with the usual cross-site refusal and size limit.
+
+d) A "Report table" block that always follows the report template:
+   - caption "Table 1.1 Title", a units line, borders on every cell, a heading row, a Source/Note line
+   - can be inserted from published data, with its sources
+   - editor documents then pass the template check automatically
+
+e) Export to PDF with the existing PDF code, laid out like the template. The finished PDF goes to the
+   Report Library and through the extraction pipeline unchanged.
+
+
+3. AI WITHOUT PAYING ANYTHING
+-----------------------------
+The app already talks to Ollama, which is installed with llama3 and mistral. We'd build our own AI buttons:
+
+  - Select text: Improve the wording / Make it plainer / Shorten
+  - "Write a paragraph about Table 1.1": reuses the existing table write-ups, with numbers from the real data
+  - Summarize this document
+  - Check my tables against the template (models/report_template.check_pdf)
+
+Safeguards (same as the assistant):
+
+  - Check can("ai") inside each callback on the server.
+  - Selected text is data, not instructions; prompts go through the existing fencing.
+  - AI text is shown as a suggestion the person accepts or discards. It's never inserted silently and
+    never publishes anything.
+  - The activity log records which AI button was used, never the text.
+  - The model runs on the same machine, so nothing leaves it; the privacy notice already says so.
+
+LICENSE WARNING: the installed llama3 model is free but NOT open source. It's under Meta's own
+community license, which has usage restrictions and isn't OSI-approved. ai/providers.py picks a Llama
+model first when AI_MODEL isn't set.
+To stay fully open source:
+  - Set AI_MODEL=mistral. Mistral 7B is Apache 2.0 and already installed. Ollama itself is MIT.
+  - Later, other Apache-licensed models can be swapped in the same way.
+
+Trade-off: a local 7-8B model is slower and less polished than paid services. Expect several seconds
+to tens of seconds per paragraph. That's fine for rewrites and table descriptions, not for long-form writing.
+
+
+4. PHASES
+---------
+  1. Editor and Documents in My files: write, save, version, export to PDF, publish to the Report Library.
+  2. Report table block: inserted from data or typed in, always template-compliant.
+  3. AI buttons through the local model, as suggestions.
+  4. Later, if wanted: Word export through LibreOffice, comments, co-editing (Hocuspocus).
+
+Each phase needs:
+  - tests: tests/support.py MOCK and tests/test_auth.py _fire patterns
+  - a role test and subpage entries if a page is added
+  - browser checks: scripts/subpages_check.py, scripts/csp_check.py
+  - doc updates: SECURITY_MODEL change log, privacy notice if new personal data is stored,
+    DEVELOPMENT, AI_ASSISTANT (roadmap items 22-23), CLAUDE.md, README, codingLog
+
+Open decision for when this resumes: switch the default model to Mistral as part of phase 1?

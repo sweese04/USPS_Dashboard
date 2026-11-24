@@ -199,8 +199,8 @@ def _size(n: int) -> str:
 
 
 def _linked(table):
-    """A table whose markdown links open in a new tab (downloads still download)."""
-    table.markdown_options = {"link_target": "_blank", "html": False}
+    """A table whose markdown links open in the same tab (downloads still download; the viewer's Back button returns here)."""
+    table.markdown_options = {"link_target": "_self", "html": False}
     return table
 
 

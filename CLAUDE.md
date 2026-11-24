@@ -110,7 +110,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   (`transfer_to_graveyard`), and only `manage_library` reaches them, through `LibraryStore.as_graveyard(actor, graveyard)`.
 - **Report Library:** publishing changes no data, so it isn't reviewed (the ★ star and the reviewers' alert cover it), but bringing a
   report's tables into the data is always a change request a reviewer approves. Every library action is checked in `DocumentStore`.
-  Link PDFs into the viewer with `sources_view.viewer_href`; only `/pdfjs/` may be framed (security.FRAMEABLE).
+  Link PDFs into the viewer with `sources_view.viewer_href` in the same tab (`dcc.Link`, not `target="_blank"`; the viewer has Back and Full screen); only `/pdfjs/` may be framed (security.FRAMEABLE).
 - **Privacy:** the privacy notice (`dashboard/privacy.py`) states what is collected, how long it's kept and where it goes.
   Anything that changes one of those (a new logged field, a new store of personal data, a retention period, a new
   external service) updates the notice's template and `docs/SECURITY_MODEL.md` section 12 in the same change. Nothing may

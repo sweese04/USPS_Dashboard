@@ -135,7 +135,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
     ]
     grave_table = data_table("users-grave", page_size=50)
-    grave_table.markdown_options = {"link_target": "_blank", "html": False}
+    grave_table.markdown_options = {"link_target": "_self", "html": False}
     graveyard = [
         panel(
             "GraveYard",

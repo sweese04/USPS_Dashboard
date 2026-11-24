@@ -68,3 +68,15 @@
 .template-rules { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
 .template-rules li { line-height: 1.5; color: var(--ink); }
 .rule-why { color: var(--ink-3); font-style: italic; }
+
+/* The viewer's full screen (dashboard/assets/viewer.js): the browser's Fullscreen API, or filling the window where it's missing. */
+.viewer-exit-full { display: none; }
+.pdf-stage:fullscreen, .pdf-stage.pdf-expanded { position: relative; border-radius: 0; background: #525659; }
+.pdf-stage.pdf-expanded { position: fixed; inset: 0; z-index: 10000; margin: 0; }
+.pdf-stage:fullscreen .pdf-frame, .pdf-stage.pdf-expanded .pdf-frame { height: 100vh; height: 100dvh; min-height: 0; }
+.pdf-stage:fullscreen .viewer-exit-full, .pdf-stage.pdf-expanded .viewer-exit-full {
+  display: inline-flex; position: absolute; bottom: 18px; right: 24px; z-index: 2; padding: 6px 12px; font-size: 13px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+body.pdf-expanded-body { overflow: hidden; }
+body.pdf-expanded-body .topbar, body.pdf-expanded-body .sidebar { visibility: hidden; }  /* the stage sits in the content's stacking context */
