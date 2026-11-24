@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from dash import Dash, Input, Output, dcc, html
 
-from dashboard.components import LARGE_TABLE_PAGE, Subpage, about_card, data_table, page_header, panel, subpages, table_columns
+from dashboard.components import (
+    LARGE_TABLE_PAGE, OPEN_PAGE, SORT_TABLE, Subpage, about_card, data_table, how_it_works, page_header, panel, subpages, table_columns,
+)
 from dashboard.sources_view import markdown_pdf_link, source_library
 from dashboard.state import STATE_INPUTS
 from models.repository import AnalyticsRepository, HdsFilters
@@ -59,6 +61,19 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
               subtitle="How many issues of each kind were found across all the reports, and what each kind means."),
     ]
     info = [
+        how_it_works([
+            ("Choose which kinds of issue to list", ["The box above the Issues list holds the kinds of issue being shown. It starts with "
+                                                     "the kinds most likely to affect a number. Click the box to add another kind from the "
+                                                     "list, or click the × on a kind to take it out. Empty the box to list every kind. "
+                                                     "The list updates as you change it."]),
+            ("Read the Issues list", ["One line per issue: the report and table it's in, the page, what kind of issue it is and a short "
+                                      "description, with a link to open the report at that page.", SORT_TABLE, OPEN_PAGE]),
+            ("The Issue types tab", ["How many issues of each kind were found across all the reports, and what each kind means, so you "
+                                     "can decide which kinds to look at."]),
+            ("When you find a real error", ["Open the report at the page to compare the number with what was printed. If the dashboard's "
+                                            "number is wrong, propose a fix with Add data → Correct cells (accounts that can propose "
+                                            "changes); a reviewer approves it before it's published."]),
+        ], page="Data Quality"),
         about_card("About Data Quality", [
             "Every problem the PDF extraction noticed while reading the reports, so that anyone can check the affected numbers "
             "against the original documents.",
@@ -117,7 +132,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         """Types picked and filters -> the matching issues, each linked to its page of the report's PDF."""
         issues = repo.get_issues(HdsFilters.from_state(filter_state), tuple(kinds or ()))
         available = source_library().available()
-        rows = [{**r, "pdf": markdown_pdf_link(r["report"], r["page"], r["report"] in available, f"Open page {r['page']} ↗") if r.get("page") else ""}
+        rows = [{**r, "pdf": markdown_pdf_link(r["report"], r["page"], r["report"] in available, f"Open page {r['page']}") if r.get("page") else ""}
                 for r in issues.to_dicts()]
         columns = table_columns(issues) + ([{"name": "In the PDF", "id": "pdf", "presentation": "markdown"}] if rows else [])
         return rows, columns

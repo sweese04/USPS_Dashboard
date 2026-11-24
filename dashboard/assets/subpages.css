@@ -70,3 +70,24 @@
    hidden while About is open. Their own panels are empty markers. */
 .req-tabs .cx-panel:has(.req-view-marker) { display: none !important; }
 .req-tabs:has(.cx-panel:not([hidden]) .req-about) .req-shared { display: none; }
+
+/* "How this page works" (components.how_it_works): numbered steps, folded until clicked. */
+.how-steps { display: flex; flex-direction: column; gap: 8px; max-width: 110ch; }
+.how-lead { margin-bottom: 4px; }
+.how-step { border: 1px solid var(--line); border-radius: 4px; background: rgba(255, 255, 255, 0.6); }
+.how-step[open] { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.85); }
+.how-summary {
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer; list-style: none;
+  font-weight: 600; color: var(--navy);
+}
+.how-summary::-webkit-details-marker { display: none; }
+.how-summary::after { content: "▸"; margin-left: auto; color: var(--ink-3); transition: transform 0.15s ease; }
+.how-step[open] > .how-summary::after { transform: rotate(90deg); }
+.how-summary:hover { color: var(--postal-blue); }
+.how-summary:focus-visible { outline: 2px solid var(--postal-blue); outline-offset: 2px; }
+.how-num {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  border-radius: 50%; background: var(--navy); color: #fff; font-size: 12.5px; font-weight: 700;
+}
+.how-body { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 14px 50px; }
+.how-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--ink-2); line-height: 1.5; }

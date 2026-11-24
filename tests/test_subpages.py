@@ -106,6 +106,21 @@ class PagesTest(unittest.TestCase):
                 self.assertEqual(tabs, expected)
                 self.assertEqual(shown, [expected[0]])
 
+    def test_every_about_tab_explains_how_its_page_works_folded(self):
+        import json
+
+        for path, expected in ROOT_TABS.items():
+            if "about" not in expected:
+                continue
+            with self.subTest(path=path):
+                panel = next(p for p in _find(self.layout("root", path), SUBPAGE_PANEL) if p["id"]["tab"] == "about")
+                text = json.dumps(panel, ensure_ascii=False)
+                self.assertIn("how-card", text)                       # components.how_it_works ...
+                other = text.find('about-card"')                      # ... before the page's other About cards
+                self.assertTrue(other == -1 or text.index("how-card") < other)
+                self.assertGreaterEqual(text.count('"how-step"'), 3)  # numbered steps
+                self.assertNotIn('"open": true', text.split("how-card", 1)[1].split('about-card"', 1)[0])  # all folded
+
     def test_a_deep_link_opens_its_tab(self):
         for path, expected in ROOT_TABS.items():
             with self.subTest(path=path):

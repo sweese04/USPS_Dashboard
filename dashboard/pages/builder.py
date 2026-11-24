@@ -16,7 +16,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from dashboard import change_view as cv
 from dashboard import indicator_view as iv
 from dashboard.auth import current_user
-from dashboard.components import Subpage, about_card, callout, data_table, graph, page_header, panel, step_nav, subpages
+from dashboard.components import CHART_HOVER, Subpage, about_card, callout, data_table, graph, how_it_works, page_header, panel, step_nav, subpages
 from dashboard.library_view import save_button, saved_message
 from dashboard.sources_view import source_library
 from dashboard.state import FILTER_STORE, current_repo, library
@@ -147,6 +147,43 @@ def layout(file: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:
         step_nav("builder", "preview", back="lines"),
     ]
     info = [
+        how_it_works([
+            ("Moving through the steps", ["The page works in three numbered steps: 1 Start, 2 Lines, 3 Preview & submit. Click a step's "
+                                          "tab, or use the ‹ Back and Next buttons at the bottom of each step. Nothing is lost when you "
+                                          "move between steps."]),
+            ("Step 1: start a graph", [["Start from: leave it on “A new graph”, or pick a published graph to change it. Its details and "
+                                        "lines are loaded for you to edit.",
+                                        "About the graph: the Title; the Topic it sits under; the question it answers (one plain "
+                                        "sentence shown under the title); the Axis title (its units); Show as a Chart or a Table; tick "
+                                        "Percentages if the values are percentages; and an optional Caveat shown with it."]]),
+            ("Step 2: add lines from the data", ["Each line is one row of one table. In Add a line from the data:",
+                                                 ["Table: pick a table (type to search the titles).",
+                                                  "Also read from these titles: other names the same table was printed under; they're "
+                                                  "picked for you, so the line runs across every year. Take any out that don't belong.",
+                                                  "Measure: the column to read.",
+                                                  "Row: the row that becomes the line. Picking it fills in a Line name, which you can "
+                                                  "change; it's the name in the chart's key.",
+                                                  "Press Add line. It appears in the Lines table underneath."]]),
+            ("Step 2: combine lines (optional)", ["In Combine lines, give the new line a name, choose How (sum, first minus the rest, "
+                                                  "first divided by the second, or first as a % of the second), pick the lines in order, "
+                                                  "and press Add combined line. It's worked out year by year, for the years every chosen "
+                                                  "line has. Tick “Hide the lines it combines” to draw only the result.",
+                                                  "The Lines table lists every line and where it's read from. Click the × at the start of a "
+                                                  "row to remove that line."]),
+            ("Step 3: preview and check", ["The Preview draws the graph exactly as it will look on its Topics page, with its numbers "
+                                           "underneath. Problems, such as a line with no data, are listed below it to fix before you "
+                                           "submit. “Show the sources” lists the printed tables and pages the lines are read from.",
+                                           CHART_HOVER]),
+            ("Step 3: save or send it", [["Save draft to My files: keeps the graph as it stands so you can reopen it later from My files "
+                                          "and carry on. Nobody else sees it.",
+                                          "Send for review: give the request a short title and, optionally, a message for the reviewer, "
+                                          "then press Submit for review. Save draft keeps the request on the Requests page for you to "
+                                          "finish first.",
+                                          "Request removal of this graph appears when you've loaded a published graph: it asks a "
+                                          "reviewer to take it off Topics."],
+                                         "A message underneath confirms what was saved or sent. Nothing changes on Topics until a "
+                                         "reviewer other than you approves the request; follow it on the Requests page."]),
+        ], page="the Graph builder"),
         about_card("About the Graph builder", [
             "Build a new graph or table for the Topics page from data that is already published, or change one of the existing graphs.",
             "A graph is made of lines, and each line is read from one row of one table. Because the Postal Service sometimes renamed "

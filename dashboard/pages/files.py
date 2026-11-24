@@ -27,7 +27,7 @@ from flask import current_app, session
 
 from auth import google
 from dashboard.auth import audit, can, current_user
-from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
+from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
 from dashboard.sources_view import viewer_href
 from dashboard.google_auth import drive_tokens
 from dashboard.library_view import clean_figure
@@ -106,6 +106,31 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
     ]
     info = [
+        how_it_works([
+            ("Find your files", [["Folders (the first button above the list) shows one folder at a time. Click a folder in the list to "
+                                  "open it; the path above the list shows where you are, and clicking a part of it goes back up.",
+                                  "Reports, Charts, Graph drafts and Spreadsheets list every file of that kind, wherever it's filed."],
+                                 "The list shows each file's name, kind, when it was last changed and its size. " + SORT_TABLE]),
+            ("Add files", [["New folder: type a name in the box and press New folder. It's made inside the folder you have open.",
+                            "⤒ Upload: choose CSV or Excel spreadsheets and PDFs (several at once if you like) to put them in the open "
+                            "folder. A message says what was uploaded, and what wasn't and why.",
+                            "Elsewhere in the dashboard: building a report on the Reports page, Save to My files beside a chart, and "
+                            "Save draft to My files in the Graph builder all put their result here."]]),
+            ("Open a file", ["Click any file to show it underneath the list, with what it is and when it was made. What you can do "
+                             "depends on its kind:",
+                             ["Report (PDF): Open in the viewer, or Publish to the Report Library to share it with everyone.",
+                              "Chart: the chart itself is drawn, just as you saved it.",
+                              "Graph draft: Open in the Graph builder to carry on with it (Analyst accounts and above).",
+                              "Spreadsheet: Preview in the viewer, or Open in Add data to propose it as data (Analyst accounts and above)."]]),
+            ("Download, rename, move or delete", [["⤓ Download saves the file to your computer.",
+                                                   "Rename: type the new name and press Rename.",
+                                                   "Move to: pick a folder (or the top level) and press Move.",
+                                                   "Delete: asks you to confirm, then deletes it for good. Deleting a folder deletes "
+                                                   "everything inside it."]]),
+            ("Google Drive (when it's set up)", ["On the Google Drive tab, Connect Google Drive once; after that, Save to Google Drive "
+                                                 "appears next to Download for a file you've opened. The dashboard can only see the files "
+                                                 "it saves there. Disconnect ends the connection."]),
+        ], page="My files"),
         about_card("About My files", [
             "Your own private space for the work you do in the dashboard: PDF reports, saved charts, graph drafts and spreadsheets. "
             "Everything here is kept with your account, so it is still here the next time you sign in.",

@@ -18,7 +18,7 @@ from dash import Dash, Input, Output, State, dcc, html, no_update
 from auth.audit import CATEGORIES, OUTCOMES, Filters
 from auth.users import ROLE_LABELS, assignable_roles
 from dashboard.auth import audit, audit_log, current_user, user_store
-from dashboard.components import Subpage, about_card, callout, data_table, kpi_card, page_header, panel, subpages
+from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, kpi_card, page_header, panel, subpages
 
 PATH = "/audit"
 NAME = "Activity log"
@@ -149,6 +149,24 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
     ]
     info = [
+        how_it_works([
+            ("Narrow down the events", [["Period: the last hour, 24 hours, 7 days, 30 days, or everything.",
+                                         "Person: one account, or everyone.",
+                                         "Kind: the kind of activity, such as sign-ins, data changes or security.",
+                                         "Outcome: for example only refused or failed entries.",
+                                         "Search: type part of an action, page, network address or detail and press Enter."],
+                                        "The tiles at the top count sign-ins, failed sign-ins, refused actions and active people for "
+                                        "the period you chose. Refresh re-reads the log."]),
+            ("Read the events", ["Events lists the matching entries, newest first (the count above it says how many; the table shows the "
+                                 "latest 2,000). Each entry shows when, who, what they did and to what, the outcome, and their network "
+                                 "address. Refused or failed entries are shaded. " + SORT_TABLE]),
+            ("See and end sessions", ["Signed in now lists everyone currently signed in, in every browser, with when they signed in and "
+                                      "were last active. To sign someone out, pick the session, press End session and confirm."]),
+            ("Check and export the log", [["Check the log hasn't been edited: tests the seal on every entry from the very first one and "
+                                           "says whether the chain is unbroken.",
+                                           "Export CSV: downloads the entries matching the filters on the Events tab (up to 50,000) as "
+                                           "a spreadsheet file."]]),
+        ], page="the Activity log"),
         about_card("About the Activity log", [
             "A permanent record of everything people do in the dashboard: every sign-in, page visit, control used and change, with "
             "the newest first.",

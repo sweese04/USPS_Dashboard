@@ -15,6 +15,7 @@ from dashboard import command_hub as hub
 from dashboard import forecast_explain
 from dashboard.charts import forecast_figure
 from dashboard.components import (
+    CHART_HOVER, CHART_TYPE, CTRL_K, OPEN_PAGE, PICK_MANY, PICK_ONE, SAVE_CHART, SORT_TABLE, how_it_works,
     Subpage, about_card, bump_clicks, callout, chart_type_picker, context_line, data_table, graph, page_header, panel, short_list, showing,
     subpage_tab_id, subpages, table_columns,
 )
@@ -163,6 +164,39 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
     ]
     info = [
+        how_it_works([
+            ("Forecast: pick what to project", [PICK_ONE, CTRL_K,
+                                                ["Table lists the tables with at least four years of data, grouped by topic. Picking one "
+                                                 "fills Column and Rows with that table's own and picks a starting column and rows.",
+                                                 "Column: the column to forecast, one at a time.",
+                                                 "Rows: as many rows as you like; each gets its own forecast line. " + PICK_MANY]]),
+            ("Forecast: set how it's calculated", [["Learn from years starting: leave it on “Every available year”, or pick a later "
+                                                    "year so the forecast learns only from recent history.",
+                                                    "Formula: Auto (the default) tests every formula on each row's own recent years "
+                                                    "and uses whichever predicted them best. Pick a formula to use that one for every row; "
+                                                    "each card in the picker says what it does.",
+                                                    "Years ahead: drag the slider to forecast 1 to 10 years past the latest reported year."],
+                                                   "Every change redraws the chart straight away."]),
+            ("Forecast: read the chart", ["Solid lines are the values the reports printed; dashed lines are the forecast; the shaded band "
+                                          "around each dashed line is the range the value is 80% likely to fall in. Notes under the chart "
+                                          "flag rows that didn't have enough years to forecast.", CHART_HOVER, CHART_TYPE, SAVE_CHART]),
+            ("The Forecast details tab", ["Everything behind the chart on the Forecast tab:",
+                                          ["Forecast values: each row's forecast for every year ahead, with the low and high ends of its range.",
+                                           "How each formula did on recent years: each formula predicted the last few known years from the "
+                                           "years before them; the table shows how close each one came, as an average error (lower is better), so you can see how far to trust it.",
+                                           "Sources: the printed tables the forecast learned from, with their pages.",
+                                           "How this forecast was calculated: one section per row with its formula, fitted numbers and range."],
+                                          SORT_TABLE, OPEN_PAGE]),
+            ("Category tracker: rank a group of rows", [["Table and Column: as on the Forecast tab.",
+                                                         "Category: one of the table's row groups. Every row in it is forecast.",
+                                                         "Formula and Years ahead: as on the Forecast tab."],
+                                                        "Projected change by row is a bar per row: how much it's expected to change from its "
+                                                        "latest reported value to the last forecast year. Green bars rise, red bars fall, "
+                                                        "grey bars are rows without enough history.",
+                                                        "The Category tracker table lists every row with its history, forecast and past "
+                                                        "accuracy. Click a row to open its full forecast on the Forecast tab. Under the "
+                                                        "table, two folded sections show the sources and the arithmetic behind each row's change."]),
+        ], page="Future Insights"),
         about_card("About Future Insights", [
             "Where any number in the Household Diary Study is heading if its past pattern continues, and which rows in a category "
             "are rising or falling fastest.",

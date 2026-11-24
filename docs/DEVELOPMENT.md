@@ -195,7 +195,8 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
    Optional: `NAV = False` (no sidebar link), `PATH_TEMPLATE = "/x/<id>"`, `PARENT` (sidebar entry to highlight),
    `warm(repo, filters)` (fill the cache at start-up).
 2. Add it to `PAGES` in `dashboard/pages/__init__.py` (sidebar order).
-3. **Lay it out as tabs** (section 5.8): a short header, the working view as the first tab, explanation in an About tab last.
+3. **Lay it out as tabs** (section 5.8): a short header, the working view as the first tab, explanation in an About tab last,
+   starting with `how_it_works` (how to use the page).
    Add the page and its tabs to `ROOT_TABS` in `tests/test_subpages.py` and to `PAGES` in `scripts/subpages_check.py`.
 4. Data-bound callbacks take `*STATE_INPUTS` (the filter state is always `{}` now; keep taking it).
 5. If one callback needs **more** than the page's permission, check `can("<permission>")` inside it and `audit(...)` the refusal.
@@ -261,6 +262,12 @@ label, content, badge=None), ...], tab, steps=False)`. How it works and the rule
 - **Shared content under several tabs** (Topics' All, Requests' three lists): marker panels plus a CSS rule in
   `assets/subpages.css`; prefer separate content per tab unless it would be drawn twice.
 - **Badges:** `Subpage(..., badge="<id>")` draws an empty count a callback fills (`To review`, `Locked`).
+- **About tabs start with "How <page> works"**: `components.how_it_works([(heading, text), ...], page=...)`, numbered steps that
+  start folded. Write it about *using* the page (what you can click, choose or type, and what you get back), with the controls'
+  on-screen names; describe tables generally, not by name. Shared controls use the shared sentences (`PICK_ONE`, `PICK_MANY`,
+  `CTRL_K`, `CHART_TYPE`, `CHART_HOVER`, `SAVE_CHART`, `SORT_TABLE`, `OPEN_PAGE` in `components.py`). **When you change a page's
+  controls, labels or outputs, update its steps in the same change.** The page's own background ("About …" card) follows it.
+  `tests/test_subpages.py` checks every About tab has the card, first, folded.
 
 ### 5.2 Add a query
 

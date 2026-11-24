@@ -26,7 +26,7 @@ from ai import providers, sheet_scan
 from dashboard import change_view as cv
 from dashboard.auth import audit, current_user
 from dashboard.components import (
-    FONT, INK, INK_SECONDARY, Subpage, about_card, bump_clicks, callout, page_header, panel, step_nav, subpage_tab_id, subpages,
+    FONT, INK, INK_SECONDARY, Subpage, about_card, how_it_works, bump_clicks, callout, page_header, panel, step_nav, subpage_tab_id, subpages,
 )
 from dashboard.state import current_repo, library, uploads_dir
 from models import changes, matching, tabular
@@ -232,6 +232,44 @@ def layout(file: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:
         step_nav("add-data", "submit", back="details"),
     ]
     info = [
+        how_it_works([
+            ("Moving through the steps", ["Four numbered steps: 1 Source, 2 Data, 3 Details & matches, 4 Check & submit. Click a step's "
+                                          "tab or use ‹ Back and Next at the bottom of each one. Your work stays as you move between them."]),
+            ("Step 1: choose how the data comes in", ["Pick one of the five buttons at the top:",
+                                                      ["Upload a file: drop a CSV or Excel file on the box, pick the Sheet, then press "
+                                                       "Read the sheet. For a messy sheet, press Scan with AI instead: the AI lays out the "
+                                                       "tables it finds (pick one from the list if it finds several), and any value it "
+                                                       "returns that isn't on the sheet is flagged.",
+                                                       "Paste a table: paste cells copied from a spreadsheet or document into the box, then "
+                                                       "press Read the table (or Scan with AI).",
+                                                       "Add a year to a table: pick a published table and the year of the new values, then "
+                                                       "press Set up the grid: you get its rows and columns, empty, to fill in.",
+                                                       "Build a new table: type the column headings (commas between them) and how many rows, "
+                                                       "then press Set up the grid.",
+                                                       "Correct cells: pick a published table and type the right number into the Value "
+                                                       "column of each cell to fix. Only the cells you change go into the request; then go "
+                                                       "straight to Check & submit."],
+                                                      "Reading or setting up a grid takes you to step 2 by itself. A spreadsheet in My "
+                                                      "files can also be opened here (Open in Add data)."]),
+            ("Step 2: check and edit the grid", [["Click any cell to type over it.",
+                                                  "Click a column heading to rename it. If all of a column's values belong to one year, end "
+                                                  "its heading with the year, e.g. “Received | 2025”, so each value is filed under that year.",
+                                                  "Add a row and Add a column add empty ones; the × at the start of a row deletes it."],
+                                                 "Check every value against the original before going on."]),
+            ("Step 3: describe the table and match it", ["Details: the Edition and Edition year it belongs to, its Table number, Title, "
+                                                         "Units and Notes / source.",
+                                                         "Matches lists published tables that look like your data, most alike first. Pick "
+                                                         "one, then Use this table's title and number (so your years join that table's "
+                                                         "lines on Topics and Compare), and Rename rows to match if your row names are "
+                                                         "spelled differently from its. The renames are listed underneath."]),
+            ("Step 4: check and submit", ["Run the checks looks for cells that aren't numbers, percentages outside 0 to 100, values far "
+                                          "from the last published year, and years that would replace published values. Problems that "
+                                          "must be fixed are marked; the checks run again when you save or submit.",
+                                          "Send for review: give the request a title and, optionally, a message for the reviewer (say "
+                                          "which report and page the numbers came from), then press Submit for review, or Save draft to "
+                                          "finish it later on the Requests page. Nothing is published until a reviewer other than you "
+                                          "approves it."]),
+        ], page="Add data"),
         about_card("About Add data", [
             "Bring new data into the dashboard, or correct a value that was published wrongly. You can upload a spreadsheet, paste a "
             "table, type in a new year of an existing table, build a table from scratch, or fix individual cells.",

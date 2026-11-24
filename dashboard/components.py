@@ -152,6 +152,54 @@ def about_card(title: str, paragraphs: Any, *, subtitle: Optional[str] = None) -
     return panel(title, html.Div(body, className="guide"), subtitle=subtitle, class_name="about-card")
 
 
+# How the shared controls are used, said the same way on every About tab that has them (how_it_works steps).
+PICK_ONE = ("Click the button to open the picker: categories down the left, choices as cards on the right, and a search box at the top "
+            "(type any part of a name or number). Click a card and press Confirm selection, or double-click it. Esc closes the picker "
+            "without changing anything.")
+PICK_MANY = ("This picker takes several choices: click cards to tick or untick them (Select shown ticks everything the search is "
+             "showing, Clear unticks them), then press Confirm selection, or Ctrl+Enter.")
+CTRL_K = "Ctrl+K (⌘K on a Mac) opens the page's main picker from anywhere on the page."
+CHART_TYPE = ("The Line / Bar / Dots / Area / Step switch above the chart changes only how the values are drawn, never the values. "
+              "Your choice is kept while the browser tab is open.")
+CHART_HOVER = ("Hover over a point to see its exact value. Drag across the chart to zoom into part of it, and double-click to zoom back "
+               "out. Where there's a legend, click a name in it to hide or show that line. The camera icon in the chart's corner saves "
+               "a picture of it.")
+SAVE_CHART = ("Save to My files keeps a copy of the chart exactly as it is now, so you can open it again in a later session (My files, "
+              "where it's listed as a Chart). A message under the button confirms it was saved.")
+SORT_TABLE = "Click a column heading to sort the table by it; click again to reverse the order. Long tables are split into pages, with page buttons underneath."
+OPEN_PAGE = ("Links such as “Open at page 12” open the report the numbers came from in the dashboard's PDF viewer, at that page, in the "
+             "same tab. Use ‹ Back to return, and ⛶ Full screen to read it on the whole screen. Download PDF saves the whole report.")
+
+
+def how_it_works(steps: list[tuple[str, Any]], *, page: str, lead: Optional[str] = None) -> html.Section:
+    """The "How this page works" card at the top of an About tab: numbered, folded sections (click a heading to open it).
+
+    Each step is (heading, text): text is a string, a list of strings (one paragraph each, or a list inside the list for
+    bullet points), or ready-made components. Write it about using the page (what you can click, choose or type, and what
+    you get back), not about the data; keep it in step with the page's controls (docs/DEVELOPMENT.md §5.8).
+    """
+    def body(text):
+        """One step's text as paragraphs, bullet lists and components."""
+        items = [text] if isinstance(text, str) else list(text or [])
+        out = []
+        for t in items:
+            if isinstance(t, str):
+                out.append(html.P(t, className="guide-text"))
+            elif isinstance(t, (list, tuple)):
+                out.append(html.Ul([html.Li(x) for x in t], className="how-list"))
+            else:
+                out.append(t)
+        return out
+
+    sections = [html.Details([html.Summary([html.Span(f"{i}", className="how-num", **{"aria-hidden": "true"}), html.Span(heading)],
+                                           className="how-summary"),
+                              html.Div(body(text), className="how-body")], className="how-step")
+                for i, (heading, text) in enumerate(steps, start=1)]
+    intro = [html.P(lead, className="guide-text how-lead")] if lead else []
+    return panel(f"How {page} works", html.Div(intro + sections, className="how-steps"),
+                 subtitle="Click a step to open it.", class_name="about-card how-card")
+
+
 def explainer(sections: list[tuple[str, Any]], lead: Optional[str] = None) -> html.Div:
     """Headed paragraphs of explanation ("What it measures", "How to read it", ...) for a panel body.
 

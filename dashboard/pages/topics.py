@@ -12,7 +12,7 @@ from typing import Optional
 from dash import Dash, Output, dcc, html
 
 from dashboard import sparkline
-from dashboard.components import Subpage, about_card, page_header, subpages
+from dashboard.components import Subpage, about_card, how_it_works, page_header, subpages
 from dashboard.state import STATE_INPUTS
 from dashboard.theme import color_map
 from models import indicators as ind
@@ -39,6 +39,23 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
     topic_tabs = [Subpage(topic_key(topic), TAB_LABELS.get(topic, topic), [html.Div(id=f"topics-{topic_key(topic)}", className="topics")])
                   for topic in ind.TOPICS]
     info = [
+        how_it_works([
+            ("Choose a topic", ["The tabs along the top are the subjects. All topics shows every card on one page; pick a topic's tab to "
+                                "see only its cards. The tab you're on is kept in the address, so a refresh or a shared link opens the same one."]),
+            ("Read a card", ["Each card is one graph, summed up:",
+                             ["its title and the question it answers;",
+                              "a small chart of its history, one coloured line per line of the graph (up to a few, with “+N more” "
+                              "when there are others), or a small table for graphs shown as tables;",
+                              "the latest value of its first line, with the year, and how much it has moved since the first year shown;",
+                              "a key naming each coloured line."],
+                             "A card that says no data has been published yet has a graph defined but no numbers behind it so far."]),
+            ("Open a graph", ["Click anywhere on a card to open that graph's own page. There you can choose which lines to show, turn on "
+                              "a forecast, see every number and the report pages it came from, draft a written summary, and export the "
+                              "page as a PDF. “← All topics” on that page brings you back here."]),
+            ("Where the cards come from", ["Every card is a published graph. Analysts add new ones and change existing ones in the Graph "
+                                           "builder; a reviewer approves each change before it appears here. After an update is "
+                                           "published, the cards redraw on their own, or press Refresh data in the top bar."]),
+        ], page="Topics"),
         about_card("About Topics", [
             "The long-running trends in America's household mail, gathered from more than two decades of the Household Diary "
             "Study and grouped by subject so you can see the whole picture at a glance.",

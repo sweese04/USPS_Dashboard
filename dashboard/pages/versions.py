@@ -4,7 +4,7 @@ from __future__ import annotations
 from dash import Dash, Input, Output, State, dcc, html, no_update
 
 from dashboard.auth import current_user
-from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
+from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
 from dashboard.state import data_service
 from models.requests import RequestError
 from utils.versions import VersionError
@@ -53,6 +53,16 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
     ]
     info = [
+        how_it_works([
+            ("Read the history", ["The History tab lists every published version, newest first: who wrote the change, who approved "
+                                  "it, and a summary of what changed. The version marked live is the one everyone sees now. " + SORT_TABLE,
+                                  "The “Data v…” chip in the top bar always shows the live version; click it to come here."]),
+            ("Roll back (root only)", ["On the Roll back tab, pick a version in the list and press Make this version live, then "
+                                       "confirm. Everyone switches to it the next time their page refreshes, and a message says it's "
+                                       "done. Nothing is deleted, so you can switch forward again the same way."]),
+            ("Where new versions come from", ["A new version is published each time a reviewer approves a change request on the "
+                                              "Requests page. To change the data, use Add data or the Graph builder, not this page."]),
+        ], page="Data versions"),
         about_card("About Data versions", [
             "A complete history of the data. Every time a reviewer approves a change request, a new version of the data is "
             "published, and every earlier version is kept.",

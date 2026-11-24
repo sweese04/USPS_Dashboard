@@ -147,7 +147,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 1. Create `dashboard/pages/<name>.py` with `PATH`, `NAME`, `ICON`, `layout(tab="", **kwargs)`,
    `register_callbacks(app, repo)`, and `PERMISSION` / `SECTION` as needed (see
    `dashboard/pages/__init__.py` for every option). Lay it out with `components.subpages`: a one-sentence header, the
-   working view as the first tab, explanation in an About tab last (`docs/DEVELOPMENT.md` §5.8 has the rules).
+   working view as the first tab, explanation in an About tab last, starting with `components.how_it_works` (numbered, folded steps on
+   how to use the page: what to click and what you get; keep it in step when the page changes). `docs/DEVELOPMENT.md` §5.8 has the rules.
 2. Add it to `PAGES` (sidebar order) in `dashboard/pages/__init__.py`.
 3. Data-bound callbacks take `*STATE_INPUTS` (filter state + refresh) from `dashboard/state.py`. The sidebar filters were removed, so the
    filter state is always `{}` (every report and year); keep taking it so filtering still works if it comes back on a page.

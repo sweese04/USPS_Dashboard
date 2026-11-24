@@ -17,7 +17,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserError, assignable_roles
 from dashboard import google_auth
 from dashboard.auth import audit, current_user, user_store
-from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
+from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
 from dashboard.state import library, uploads_dir
 from models import retention
 from models.library import LibraryError
@@ -154,6 +154,29 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
     ]
     roles = [
+        how_it_works([
+            ("See every account", ["The Accounts tab lists everyone who can sign in: username, display name, role, whether the account "
+                                   "is enabled, and when they last signed in. " + SORT_TABLE]),
+            ("Add an account", ["On Add account, type a Username, an optional Display name, and a Password (or, when Google sign-in is "
+                                "on, their Google email instead), pick a Role, and press Add account. Tell the person their username and "
+                                "password yourself; the dashboard doesn't send emails. Pick the lowest role that covers their work "
+                                "(the role cards below say what each can do)."]),
+            ("Change an account", [["Pick the Account. Its current role and status fill in.",
+                                    "Change its Role or Status (enabled or disabled), then press Save role and status. A disabled "
+                                    "account can't sign in, and its open sessions end.",
+                                    "Reset password: type a New password and press Reset password; tell the person the new one.",
+                                    "Delete account: asks you to confirm. Their files move to the GraveYard rather than being deleted, "
+                                    "and their published reports and history stay."],
+                                   "You can't change your own account here, and only root can change administrator and root accounts."]),
+            ("Unlock an account the AI locked", ["The Locked tab (its number counts them) shows each account the AI assistant locked "
+                                                 "after finding text that tried to give it instructions: the text found, where it came "
+                                                 "from, and what the person actually asked. If you're satisfied they didn't plant it, "
+                                                 "pick the account, press Unlock account and confirm. They can sign in again straight away."]),
+            ("Review a deleted account's files", ["The GraveYard tab lists the files of deleted accounts, in a folder per account. Use "
+                                                  "the Open and Download links to review a file, click its row, then press Delete the "
+                                                  "selected item permanently and confirm when it's no longer needed. Deleting a folder "
+                                                  "deletes everything in it."]),
+        ], page="account management"),
         about_card("About accounts and roles", [
             "Manage who can sign in to the dashboard and what each person is allowed to do.",
             "Every account has one role, described below, and the role decides which pages and actions are open to that person. Give "

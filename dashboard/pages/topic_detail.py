@@ -20,7 +20,10 @@ from dashboard import forecast_explain, report_pdf
 from dashboard import indicator_view as iv
 from dashboard.auth import audit, can, current_user
 from dashboard.library_view import register_save_chart, save_button, saved_message
-from dashboard.components import Subpage, callout, chart_type_picker, data_table, explainer, graph, page_header, panel, subpages
+from dashboard.components import (
+    CHART_HOVER, CHART_TYPE, CTRL_K, OPEN_PAGE, PICK_MANY, SAVE_CHART, SORT_TABLE, Subpage, callout, chart_type_picker, data_table,
+    explainer, graph, how_it_works, page_header, panel, subpages,
+)
 from dashboard.sources_view import source_library, source_line
 from dashboard.state import FILTER_STORE, STATE_INPUTS, current_repo, library
 from models import indicators as ind
@@ -134,7 +137,7 @@ def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
                 Subpage("numbers", "Numbers & sources", numbers),
                 Subpage("forecast", "Forecast working", working),
                 Subpage("write-up", "Write-up & PDF", write_up),
-                Subpage("about", "About this graph", [_about(indicator)]),
+                Subpage("about", "About this graph", [_how(), _about(indicator)]),
             ], tab),
         ],
         className="stack",
@@ -289,6 +292,38 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
             except LibraryError as exc:  # the download still goes ahead
                 status.append(callout(f"The report downloaded, but a copy couldn't be kept in My files: {exc}", tone="warn"))
         return dcc.send_bytes(pdf, filename), html.Div(status, className="stack-sm")
+
+
+def _how():
+    """The "How this page works" card: the same for every graph's page."""
+    return how_it_works([
+        ("Choose the lines", [PICK_MANY, CTRL_K, "Lines shown starts with every line of the graph ticked. Untick lines to compare "
+                                                 "fewer, and the chart, numbers and sources all follow your choice."]),
+        ("Add a forecast", [f"Tick “Show the next {HORIZON} years” to extend each line with a forecast: a dashed line, with a shaded band "
+                            "for the range the value is likely to fall in. The Forecast working tab then shows how each line's forecast was "
+                            "calculated. Untick it to go back to the printed values only."]),
+        ("Read the chart", ["The years run along the bottom and the values up the side, in the units named above the chart. Each line is "
+                            "its own colour. Notes under the chart point out anything to keep in mind, such as a change in how a "
+                            "question was asked.", CHART_HOVER, CHART_TYPE]),
+        ("Save the chart and check its source", [SAVE_CHART, "The line under the chart names the newest report table it uses.", OPEN_PAGE]),
+        ("The Numbers & sources tab", ["The numbers: every value on the chart, one row per year, newest first, with a column per line "
+                                       "(printed values only: the forecast's figures are on the Forecast working tab). " + SORT_TABLE,
+                                       "Where this comes from: every report table that supplied a value, with its pages and links to open "
+                                       "or download the report."]),
+        ("The Forecast working tab", ["With the forecast on, there's one section per line (click its name to open it): the formula "
+                                      "used, the numbers it was fitted with, the forecast values year by year with their likely range, "
+                                      "and why that formula was picked over the others. “What the five formulas do” explains each one "
+                                      "in plain words. With the forecast off, the tab says how to turn it on."]),
+        ("The Write-up & PDF tab", [["Draft with AI writes a short summary from the numbers on this page only (Analyst, Reviewer, "
+                                     "Administrator and Root accounts). It takes a little while; the status next to the button says "
+                                     "whether the AI is ready.",
+                                     "You can edit the summary, or write your own, in the box. Every number in it is checked against the "
+                                     "data as you type, and any that don't match are flagged underneath.",
+                                     "Export this page as PDF makes a report of the graph as you've set it up: the lines and chart type, "
+                                     "the forecast and its working if it's on, the numbers, the sources and your summary. Leave “Keep a "
+                                     "copy in My files” ticked to be able to download it again later."]]),
+        ("The About this graph section below", ["Explains what this particular graph measures, why it was chosen and how to read it."]),
+    ], page="this page")
 
 
 def _about(indicator: ind.Indicator):

@@ -9,7 +9,9 @@ from dash import Dash, Input, Output, html
 
 from dashboard import crystal_chart
 from dashboard.auth import current_user
-from dashboard.components import Subpage, about_card, callout, data_table, kpi_card, page_header, panel, subpages, table_columns
+from dashboard.components import (
+    OPEN_PAGE, SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, kpi_card, page_header, panel, subpages, table_columns,
+)
 from dashboard.sources_view import markdown_pdf_link, pdf_href, report_files, source_library, viewer_href
 from dashboard.state import REFRESH_STORE, STATE_INPUTS
 from models.repository import AnalyticsRepository, HdsFilters
@@ -63,6 +65,23 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
                        "first. Only you can see them. Build a new one on the Reports page; it appears here when it's kept in My files."),
     ]
     info = [
+        how_it_works([
+            ("The Summary tab", ["Four tiles count what the dashboard holds: report editions, tables, values and the span of years they "
+                                 "describe. Under them, Values by data year has one column per year: the taller the column, the more "
+                                 "values describe that year; the darker its stone, the more reports printed them. It's a picture, so "
+                                 "scroll sideways if it's wider than the screen. The counts are explained under “How these numbers are "
+                                 "counted” below."]),
+            ("The Reports tab", ["One row per report edition: how many tables, cells and values were read from it, how many extraction "
+                                 "issues are waiting for a look, and its PDF (Open shows it in the dashboard's viewer, Download saves "
+                                 "it). " + SORT_TABLE]),
+            ("The PDF library tab", ["Household Diary Study reports: every report PDF on this server, newest first, with its size and a "
+                                     "Status saying whether it's the same file the data was read from (so its page links are right). "
+                                     "Open or download each one.",
+                                     "Reports built in the dashboard: the PDF reports you built on the Reports page, or that the AI "
+                                     "assistant built for you, and kept in My files. Only you see your own list.", OPEN_PAGE]),
+            ("Keeping it current", ["Everything on this page updates on its own when a new version of the data is published. Refresh "
+                                    "data in the top bar re-reads it straight away."]),
+        ], page="the Overview"),
         about_card("About the Overview", [
             "A summary of everything that has been extracted from the Household Diary Study reports: how many reports, tables and "
             "values the dashboard holds, and which years they describe.",

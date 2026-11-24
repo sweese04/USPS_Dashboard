@@ -9,7 +9,7 @@ from dash import Dash, Input, Output, State, dcc, html
 
 from dashboard import command_hub as hub
 from dashboard.components import (
-    LARGE_TABLE_PAGE, Subpage, about_card, chart_type_picker, context_line, data_table, graph, page_header, panel, short_list, showing,
+    CHART_HOVER, CHART_TYPE, CTRL_K, LARGE_TABLE_PAGE, OPEN_PAGE, PICK_MANY, PICK_ONE, SAVE_CHART, Subpage, about_card, how_it_works, chart_type_picker, context_line, data_table, graph, page_header, panel, short_list, showing,
     subpages, table_columns,
 )
 from dashboard.library_view import register_save_chart, save_button
@@ -83,6 +83,31 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
               subtitle="Exactly which printed values were used for the chart, and which were passed over."),
     ]
     info = [
+        how_it_works([
+            ("Pick a table", [PICK_ONE, CTRL_K,
+                              "The Table picker lists only tables printed in two or more reports, grouped by topic. Choosing one fills the "
+                              "Column and Rows pickers with that table's own columns and rows, and starts you off with its first column "
+                              "and first few rows. The table you pick is remembered while the tab is open."]),
+            ("Pick the column to follow", ["The Column picker lists the table's columns. You follow one column at a time; pick another "
+                                           "and the chart and values redraw for it."]),
+            ("Pick the rows", [PICK_MANY, "The Rows picker lists the table's rows, with its row groups down the left. Pick as many as "
+                                          "you like: each row you pick becomes one line on the chart."]),
+            ("Choose which printings to show", ["Most years were printed by more than one report. Normally each year shows the value from "
+                                                "the newest report that printed it. Tick “Show every report's value” to draw every "
+                                                "printing instead, so you can see where an earlier figure was later changed."]),
+            ("Read the chart", ["The years run along the bottom and the values up the side, in the table's units (named on the axis). "
+                                "Each row you picked is its own coloured line, named at its end, or in a legend when there are many. "
+                                "A gap means no report printed that year.", CHART_HOVER, CHART_TYPE]),
+            ("Save the chart and check its source", [SAVE_CHART, "The line under the chart names the newest printed table it uses, with "
+                                                                 "a link to open that report at the page.", OPEN_PAGE]),
+            ("The Values tab", ["Everything on the chart, as numbers:",
+                                ["Showing: a one-line reminder of the table, column and rows you picked.",
+                                 "Values: one line per value on the chart, with the year, the report it came from and a “Printed on” "
+                                 "link to that page. Click a column heading to sort by it.",
+                                 "Sources: every printed table behind the chart, with its pages.",
+                                 "How these numbers are put together: how many values were used and how many older printings were "
+                                 "passed over."]]),
+        ], page="Compare Across Years"),
         about_card("About Compare Across Years", [
             "Follow any table that was printed in more than one report, with its values lined up by the year they describe rather "
             "than the report they appeared in.",
@@ -187,7 +212,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
             page_of.setdefault(src.report_id, src)
         for record in records:
             src = page_of.get(record.get("report_id"))
-            record["source_pdf"] = (markdown_pdf_link(src.report_id, src.page_start, src.report_id in available, f"{src.pages.capitalize()} ↗")
+            record["source_pdf"] = (markdown_pdf_link(src.report_id, src.page_start, src.report_id in available, f"{src.pages.capitalize()}")
                                     if src and src.from_pdf else "")
         if records:
             columns.append({"name": "Printed on", "id": "source_pdf", "presentation": "markdown"})

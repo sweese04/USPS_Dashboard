@@ -18,7 +18,7 @@ from dashboard import auth
 from dashboard import command_hub as hub
 from dashboard import indicator_view as iv
 from dashboard import report_pdf
-from dashboard.components import Subpage, about_card, callout, chart_type_picker, page_header, subpages
+from dashboard.components import CTRL_K, PICK_MANY, Subpage, about_card, callout, chart_type_picker, how_it_works, page_header, subpages
 from dashboard.pages.topic_detail import page_count, status_line
 from dashboard.library_view import saved_message
 from dashboard.state import FILTER_STORE, current_repo, library
@@ -98,6 +98,29 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
     ]
     info = [
+        how_it_works([
+            ("Pick the graphs to include", [PICK_MANY, CTRL_K, "Graphs to include lists every published Topics graph, grouped by topic, "
+                                                               "and starts with all of them ticked. Untick the ones you don't want; each "
+                                                               "graph left ticked becomes one section of the report, in Topics order."]),
+            ("Give it a title and choose the extras", [["Title: printed on the cover. Type over the suggested one.",
+                                                        "Also include: tick any of five-year forecasts on every chart, an appendix "
+                                                        "showing how each forecast was calculated, a table of the numbers behind each "
+                                                        "chart, and AI write-ups for each graph plus an executive summary (Analyst "
+                                                        "accounts and above).",
+                                                        "Chart type: how every chart in the report is drawn (line, bar, dots, area or step).",
+                                                        "My files: leave “Keep a copy in My files” ticked to be able to download the "
+                                                        "report again later, from My files or Overview → PDF library."]]),
+            ("Build it", ["Press ⤓ Build PDF. The report downloads to your computer when it's ready, and a message underneath says what "
+                          "was built (and where the copy was kept). Without AI write-ups it takes a few seconds. With them, each graph is "
+                          "written in turn, which can take several minutes, so keep the page open until the download starts. The status "
+                          "next to the button says whether the AI is ready."]),
+            ("What's in the PDF", [["a cover with the title, and a contents page;",
+                                    "one section per graph: its chart with every line, what it measures, any notes to keep in mind, and "
+                                    "the report tables and pages its numbers came from;",
+                                    "with AI write-ups, a short summary in each section and an executive summary at the front; any "
+                                    "number in them that couldn't be matched to the data is highlighted;",
+                                    "the extras you ticked (forecasts, the numbers tables, the forecast appendix)."]]),
+        ], page="Reports"),
         about_card("About Reports", [
             "Build a printable PDF report from any of the Topics graphs, complete with charts, the numbers behind them, their "
             "sources and, if you like, forecasts and AI-drafted write-ups.",

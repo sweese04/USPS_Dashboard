@@ -24,7 +24,7 @@ from typing import Optional
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard.auth import audit, current_user
-from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
+from dashboard.components import OPEN_PAGE, SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
 from dashboard.sources_view import source_library, viewer_href
 from dashboard.state import current_repo, data_service, documents, library
 from models import indicators as ind
@@ -187,7 +187,42 @@ def layout(tab: str = "", file: Optional[str] = None, **_kwargs) -> html.Div:
         ], className="form-stack"), subtitle="Reads the PDF exactly as the dashboard will when its tables are imported, and lists every "
                                              "table it found, the page it's on, and anything to fix. Nothing is saved or published."),
     ]
-    info = [about_card("About the Report Library", [
+    info = [how_it_works([
+        ("Read a report", ["Annual reports lists the Household Diary Study reports; User reports lists reports people have published, "
+                           "with ★ Unreviewed on any no reviewer has read yet. Each line has Open (the dashboard's PDF viewer) and "
+                           "Download links.", SORT_TABLE, OPEN_PAGE]),
+        ("See a user report's details", ["Click a report in User reports to show its details underneath: title, summary, who published it "
+                                         "and when, whether it's been reviewed, topic, the year its data covers, pages and file, with Open and Download. The buttons under the details depend on your account:",
+                                         ["Mark as reviewed (reviewers): takes the ★ off once you've read it.",
+                                          "Remove from the library (its author, administrators and root): type why, then press the "
+                                          "button. The report is hidden, not deleted, and the reason is kept.",
+                                          "Extract its tables into the data (accounts that can propose changes): see step 5.",
+                                          "Delete permanently (administrators and root): asks you to confirm first."]]),
+        ("Write a report that reads cleanly: the Template tab", ["Download the Word report template or the Excel tables template, write "
+                                                                 "your report in it, and export it as a PDF. The ten rules on the tab "
+                                                                 "(a caption above each table, units under it, borders on every cell, …) "
+                                                                 "are what let the dashboard read your tables.",
+                                                                 "Check a PDF before you publish it: choose one of your PDFs in My files or "
+                                                                 "upload one, and press Check it. A minute or so later you get a verdict, "
+                                                                 "every table found (number, title, page, rows, values, units) and a list "
+                                                                 "of what to fix. Nothing is saved or published."]),
+        ("Publish a report: the Publish tab", ["Choose A PDF from My files (pick it from the list) or Upload a PDF (drop it on the box). "
+                                               "Fill in the Title, and optionally the Topic, a Summary for readers and the year its data "
+                                               "covers, then press Publish to the Report Library. It appears in User reports straight "
+                                               "away, marked ★ Unreviewed, and reviewers get an alert in their top bar. You can also "
+                                               "publish from My files: open a report there and choose Publish to the Report Library."]),
+        ("Bring a report's tables into the data", ["Extract its tables into the data reads every captioned table in the PDF, with the "
+                                                   "page it's on, and turns them into a draft request on the Requests page. Nothing "
+                                                   "changes until you submit that request and a reviewer approves it. Reports made with "
+                                                   "the template extract best."]),
+        ("Reviewer and administrator tabs", [["Awaiting review (reviewers): every report still marked ★, with a count on the tab. "
+                                              "Open one and read it, then click its row and press Mark the selected report as reviewed.",
+                                              "Removed (administrators and root): reports taken out of the library, with why. Click "
+                                              "one, then Put the selected report back, or Delete the selected report permanently.",
+                                              "Annual reports, for root: Add an annual report (drop the PDF, give its edition id, "
+                                              "fiscal year and title, then Add to the annual reports), and Extract tables from an "
+                                              "annual report (pick it, then Extract its tables)."]]),
+    ], page="the Report Library"), about_card("About the Report Library", [
         "PDF reports published into the dashboard for everyone to read. Annual reports are the Household Diary Study reports "
         "themselves; only the root account adds a new one. User reports are published by anyone from their own work, built in "
         "the dashboard or uploaded.",

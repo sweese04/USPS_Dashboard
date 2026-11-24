@@ -7,7 +7,7 @@ from typing import Optional
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import command_hub as hub
-from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
+from dashboard.components import CTRL_K, OPEN_PAGE, PICK_ONE, SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
 from dashboard.sources_view import pdf_links, source_library, sources_list
 from dashboard.state import REFRESH_STORE
 from models import table_guide
@@ -43,6 +43,26 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
     ]
     guide = [html.Div(id="tables-guide")]
     info = [
+        how_it_works([
+            ("Open a report, then a table", [PICK_ONE, CTRL_K,
+                                             "In this picker the reports run down the left, newest first, with how many tables each has. "
+                                             "Click a report to list its tables on the right, then pick one; searching finds a table by "
+                                             "its title or number within the open report. When you first arrive, the newest report's "
+                                             "first table is open."]),
+            ("Read the table's facts", ["The card above the cells names the table and its report, then lists what's known about it:",
+                                        ["Printed in: the report's PDF file and the pages the table is on, with links to open it there or download it.",
+                                         "Units, Subtitle and Source note, as printed with the table.",
+                                         "Read from: whether the table was read from its ruled grid lines (most reliable) or from the "
+                                         "spacing of the text (worth checking against the PDF)."], OPEN_PAGE]),
+            ("Read the values", ["The Values card shows the table's cells laid out as they were printed: its columns across the top, its "
+                                 "rows down the side, and a Group column when the table has row groups. Every cell is the text exactly as "
+                                 "it was read from the PDF, so symbols and footnote marks are kept.", SORT_TABLE]),
+            ("The About this table tab", ["Explains the open table: the section of the report it comes from, what it measures, what its "
+                                          "numbers mean and how it changed over the years. It follows whichever table is open on the "
+                                          "Table tab."]),
+            ("Taking it further", ["To follow one of this table's rows across every report, open the same table on Compare Across Years. "
+                                   "To propose a correction to a cell, use Add data → Correct cells (accounts that can propose changes)."]),
+        ], page="the Table Explorer"),
         about_card("About the Table Explorer", [
             "Open any table from any Household Diary Study report and see its values laid out as they were printed, along with an "
             "explanation of what the table measures and why the Postal Service tracks it (under About this table).",
