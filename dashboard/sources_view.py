@@ -6,6 +6,13 @@ Routes (sign-in needed; registered by the app factory):
     /source-pdf/<key>?download=1      the same file as a download
     /files/item/<id>/download         one of the signed-in user's own My files (reports built in the dashboard);
                                       ?inline=1 opens a PDF in the browser instead
+    /library/<id>/pdf                 a report in the Report Library (?download=1 to download); removed reports only for
+                                      administrators and root
+    /files/graveyard/<id>/download    a file in the GraveYard (deleted accounts' files), for administrators and root only
+    /library/template/<name>          the report templates (report = Word, tables = Excel, example = the example PDF)
+
+People open PDFs in the dashboard's own viewer (/viewer, pages/viewer.py, PDF.js), which loads these addresses; the
+links pages show go there (`viewer_href`), and "Download PDF" goes straight to the file.
 
 `<key>` is a report id ("FY2024") or the key of a PDF that was never extracted (models.sources.SourceLibrary). It is
 only ever compared with the library's own keys, and the file is found by the name recorded at extraction, so nothing
@@ -50,14 +57,29 @@ def pdf_href(key: str, page: Optional[int] = None, download: bool = False) -> st
     return href + (f"#page={int(page)}" if page else "")
 
 
+def viewer_href(*, doc: Optional[str] = None, file: Optional[int] = None, pub: Optional[int] = None, grave: Optional[int] = None,
+                page: Optional[int] = None) -> str:
+    """The dashboard's PDF viewer (/viewer) for a source report (`doc`), a My files item (`file`), a Report Library report
+    (`pub`) or a GraveYard file (`grave`), opened at `page`. The viewer page checks access again before showing anything."""
+    if doc is not None:
+        query = "doc=" + quote(str(doc), safe="")
+    elif file is not None:
+        query = f"file={int(file)}"
+    elif pub is not None:
+        query = f"pub={int(pub)}"
+    else:
+        query = f"grave={int(grave)}"
+    return f"/viewer?{query}" + (f"&page={int(page)}" if page else "")
+
+
 def pdf_links(key: str, page: Optional[int], available: bool, page_label: Optional[str] = None) -> list:
-    """"Open at page N" (new tab) and "Download PDF", or a note that the PDF isn't on this server."""
+    """"Open at page N" (the dashboard's viewer, in a new tab) and "Download PDF", or a note that the PDF isn't on this server."""
     if not available:
         return [html.Span("The PDF isn't on this server", className="source-missing")]
     label = page_label or (f"Open at page {page}" if page else "Open the PDF")
     return [
-        html.A([label, html.Span(" ↗", **{"aria-hidden": "true"})], href=pdf_href(key, page), target="_blank", rel="noopener",
-               className="source-link", title="Opens the report in a new tab"),
+        html.A([label, html.Span(" ↗", **{"aria-hidden": "true"})], href=viewer_href(doc=key, page=page), target="_blank", rel="noopener",
+               className="source-link", title="Opens the report in the dashboard's viewer, in a new tab"),
         html.A("Download PDF", href=pdf_href(key, download=True), className="source-link", title="Saves the whole report to your computer"),
     ]
 
@@ -122,7 +144,7 @@ def markdown_pdf_link(key: str, page: Optional[int], available: bool, label: Opt
     """A DataTable markdown cell linking to a report's PDF at a page ("" when it isn't on this server)."""
     if not available or not key:
         return ""
-    return f"[{label or (f'Open page {page}' if page else 'Open')}]({pdf_href(key, page)})"
+    return f"[{label or (f'Open page {page}' if page else 'Open')}]({viewer_href(doc=key, page=page)})"
 
 
 # --- routes ---------------------------------------------------------------------------------------------------------
@@ -152,6 +174,60 @@ def init_app(app: Dash, library: SourceLibrary) -> None:
         return send_file(doc.path, mimetype="application/pdf", as_attachment=download, download_name=doc.filename,
                          conditional=True, max_age=3600)
 
+    @server.get("/library/<int:doc_id>/pdf")
+    def library_pdf(doc_id: int):
+        """A Report Library report, in the browser or (?download=1) as a download. Removed ones only for administrators and root."""
+        store = current_app.extensions["cx_documents"]
+        doc = store.get(doc_id)
+        download = request.args.get("download") == "1"
+        visible = doc is not None and can("explore") and (doc.published or can("manage_library"))
+        path = store.file(doc) if visible else None
+        if path is None:
+            audit("download library report" if download else "open library report", category="report", target=str(doc_id),
+                  outcome="failed", detail={"reason": "not found, removed or file missing"})
+            return Response("That report isn't in the library.", status=404, mimetype="text/plain")
+        rng = request.headers.get("Range", "")
+        if not rng or rng.startswith("bytes=0-"):
+            audit("download library report" if download else "open library report", category="report",
+                  target=f"{doc.category} {doc.id}: {doc.title}", detail={"reviewed": doc.reviewed})
+        return send_file(path, mimetype="application/pdf", as_attachment=download, download_name=_safe_name(doc.filename, doc.title),
+                         conditional=True, max_age=3600)
+
+    @server.get("/library/template/<name>")
+    def report_template(name: str):
+        """A report template to download (Word, Excel), or the example PDF (?inline=1 opens it in the browser). Fixed list only."""
+        from models.report_template import TEMPLATES, TEMPLATES_DIR
+
+        if not can("explore") or name not in TEMPLATES:
+            abort(404)
+        filename, mimetype = TEMPLATES[name]
+        path = TEMPLATES_DIR / filename
+        if not path.is_file():
+            return Response("The templates aren't installed on this server (run scripts/build_report_template.py).", status=404, mimetype="text/plain")
+        inline = name == "example" and request.args.get("inline") == "1"
+        if not inline:
+            audit("download report template", category="report", target=filename)
+        return send_file(path, mimetype=mimetype, as_attachment=not inline, download_name=filename, max_age=3600)
+
+    @server.get("/files/graveyard/<int:item_id>/download")
+    def graveyard_file(item_id: int):
+        """A GraveYard file (a deleted account's), for administrators and root only; PDFs can open in the browser (?inline=1)."""
+        from models.library import LibraryError as _LibraryError
+
+        try:
+            grave = library_as_graveyard()
+            item, data = current_app.extensions["cx_library"].read_bytes(grave, item_id)
+        except _LibraryError:
+            audit("download GraveYard file", category="security" if not can("manage_library") else "files", target=str(item_id),
+                  outcome="denied" if not can("manage_library") else "failed")
+            return Response("That file isn't in the GraveYard.", status=404, mimetype="text/plain")
+        name = _download_name(item)
+        is_pdf = name.lower().endswith(".pdf") and data.startswith(b"%PDF-")
+        inline = is_pdf and request.args.get("inline") == "1"
+        audit("download GraveYard file", category="files", target=f"{item.kind} {item.id}: {item.name}", detail={"inline": inline})
+        mime = "application/pdf" if is_pdf else (mimetypes.guess_type(name)[0] or "application/octet-stream")
+        return send_file(io.BytesIO(data), mimetype=mime, as_attachment=not inline, download_name=name, max_age=0)
+
     @server.get("/files/item/<int:item_id>/download")
     def my_file(item_id: int):
         """One of the signed-in user's own My files items (LibraryStore refuses anyone else's), as a download."""
@@ -167,6 +243,21 @@ def init_app(app: Dash, library: SourceLibrary) -> None:
         audit("download file", category="files", target=f"{item.kind} {item.id}: {item.name}", detail={"inline": inline})
         mime = "application/pdf" if is_pdf else (mimetypes.guess_type(name)[0] or "application/octet-stream")
         return send_file(io.BytesIO(data), mimetype=mime, as_attachment=not inline, download_name=name, max_age=0)
+
+
+def library_as_graveyard():
+    """The GraveYard account to act as, for the signed-in administrator or root (LibraryError for anyone else)."""
+    from dashboard.auth import user_store
+
+    return current_app.extensions["cx_library"].as_graveyard(current_user(), user_store().graveyard())
+
+
+def _safe_name(filename: str, title: str) -> str:
+    """A download name for a library report: its original file name, else its title as a .pdf."""
+    name = Path(filename or "").name
+    if name.lower().endswith(".pdf"):
+        return name
+    return (re.sub(r"[^\w .()-]+", "_", title or "report").strip() or "report") + ".pdf"
 
 
 def _download_name(item) -> str:

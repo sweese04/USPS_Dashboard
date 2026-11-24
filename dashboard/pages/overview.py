@@ -10,7 +10,7 @@ from dash import Dash, Input, Output, html
 from dashboard import crystal_chart
 from dashboard.auth import current_user
 from dashboard.components import Subpage, about_card, callout, data_table, kpi_card, page_header, panel, subpages, table_columns
-from dashboard.sources_view import markdown_pdf_link, pdf_href, report_files, source_library
+from dashboard.sources_view import markdown_pdf_link, pdf_href, report_files, source_library, viewer_href
 from dashboard.state import REFRESH_STORE, STATE_INPUTS
 from models.repository import AnalyticsRepository, HdsFilters
 
@@ -151,7 +151,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     )
     def pdf_library(_refresh):
         """Page load or Refresh data -> every report PDF (with its status), and the signed-in user's own built reports."""
-        docs = source_library().documents(verify=True)
+        docs = [d for d in source_library().documents(verify=True) if d.category == "annual"]  # user reports live in the Report Library
         rows = [{
             "edition": d.report_id or "—", "year": d.fiscal_year, "title": d.title, "pages": d.page_count, "tables": d.tables or None,
             "size": _size(d.size) if d.available else "—", "status": d.status_label,
@@ -172,7 +172,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                                  "(the fingerprints don't match). Page numbers may not line up; an administrator should check the file.", tone="warn"))
         built = [{
             "name": item.name, "built": item.created_at.replace("T", " ")[:16], "size": _size(item.size),
-            "open": f"[Open](/files/item/{item.id}/download?inline=1)", "download": f"[Download](/files/item/{item.id}/download)",
+            "open": f"[Open]({viewer_href(file=item.id)})", "download": f"[Download](/files/item/{item.id}/download)",
         } for item in report_files(current_user())]
         built_columns = [{"name": n, "id": i, **({"presentation": "markdown"} if i in ("open", "download") else {})} for n, i in (
             ("Report", "name"), ("Built", "built"), ("Size", "size"), ("Open", "open"), ("Download", "download"))]

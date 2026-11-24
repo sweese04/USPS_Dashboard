@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.screenshots import BASE, OUT, DevTools, login  # noqa: E402
 from utils.chrome_pdf import find_browser  # noqa: E402
 
-PAGES = ["/topics", "/topics/mail-received", "/reports", "/files", "/overview", "/tables", "/compare", "/insights", "/quality",
+PAGES = ["/topics", "/topics/mail-received", "/reports", "/library", "/files", "/overview", "/tables", "/compare", "/insights", "/quality",
          "/requests", "/builder", "/add-data", "/versions", "/users", "/audit", "/account"]
 # Script errors and failed Dash requests, collected in the page.
 WATCH = """
@@ -178,10 +178,31 @@ def check_flows(tools: DevTools, wait: float) -> list[str]:
     # Sources: the Table Explorer links its table to the report PDF at the right page, and the link serves the PDF.
     tools.send("Page.navigate", url=BASE + "/tables")
     time.sleep(wait)
-    href = evaluate(tools, "(document.querySelector('.source-printed a.source-link') || {}).href || ''")
-    fetched = evaluate(tools, f"fetch({json.dumps(href)}).then(r => r.status + ' ' + r.headers.get('content-type'))") if href else ""
-    report("a table's source link opens its PDF", "/source-pdf/" in href and "#page=" in href and fetched == "200 application/pdf",
-           f"({href.replace(BASE, '')} -> {fetched})")
+    links = json.loads(evaluate(tools, "JSON.stringify([...document.querySelectorAll('.source-printed a.source-link')].map(a => a.href))") or "[]")
+    opener = next((h for h in links if "/viewer?" in h), "")
+    download = next((h for h in links if "download=1" in h), "")
+    fetched = evaluate(tools, f"fetch({json.dumps(download)}).then(r => r.status + ' ' + r.headers.get('content-type'))") if download else ""
+    report("a table's source links open the viewer at its page and download its PDF",
+           "doc=FY2024" in opener and "page=12" in opener and fetched == "200 application/pdf",
+           f"({opener.replace(BASE, '')}; {download.replace(BASE, '')} -> {fetched})")
+    # The viewer: PDF.js in the dashboard, at the requested page, with PDF scripting off and nothing kept in browser storage.
+    probe = """(() => { const f = document.querySelector('iframe.pdf-frame'); if (!f) return 'no frame';
+        const app = f.contentWindow.PDFViewerApplication; if (!app || !app.pdfDocument) return 'not loaded';
+        return JSON.stringify({page: app.pdfViewer.currentPageNumber, pages: app.pagesCount,
+            scripting: f.contentWindow.PDFViewerApplicationOptions.get('enableScripting'),
+            stored: Object.keys(window.localStorage).filter(k => k.startsWith('pdfjs'))}); })()"""
+    for label, path, page in (("a source report at its page", "/viewer?doc=FY2024&page=12", 12),
+                              ("a Report Library report", "/viewer?pub=1", 1)):  # serve_check.py seeds report 1
+        tools.send("Page.navigate", url=BASE + path)
+        time.sleep(wait + 4)
+        raw = evaluate(tools, probe)
+        try:
+            state = json.loads(raw)
+        except (TypeError, ValueError):
+            report(f"the viewer opens {label}", False, f"({path}: {raw})")
+            continue
+        report(f"the viewer opens {label}", state["page"] == page and state["pages"] > 0 and state["scripting"] is False and not state["stored"],
+               f"({path}: page {state['page']} of {state['pages']}, scripting {state['scripting']}, stored {state['stored']})")
     errs = [e for e in json.loads(evaluate(tools, STATE))["errs"] if e not in KNOWN]
     report("no errors during the flows", not errs, str(errs))
     return problems

@@ -31,7 +31,10 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 CACHEABLE = ("/assets/", "/_dash-component-suites/", "/_favicon.ico")
 # The report PDFs (public USPS documents, but served only to signed-in people): kept in the person's own browser cache for an
 # hour, never in a shared cache, so reopening a 400-page report at another table's page doesn't download it again.
-PRIVATE_CACHE = ("/source-pdf/",)
+PRIVATE_CACHE = ("/source-pdf/", "/pdfjs/", "/library/")
+# The PDF.js viewer (dashboard/viewer_route.py) is shown in a frame on the dashboard's own /viewer page: only its pages may be
+# framed, and only by this site. Every other page refuses all framing.
+FRAMEABLE = ("/pdfjs/",)
 INLINE_SCRIPT = re.compile(rb"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script>", re.S | re.I)
 CSP = (
     "default-src 'self'; "
@@ -75,7 +78,7 @@ def init_app(server: Flask, cfg: Settings) -> None:
         """Add the security headers to every response, and a CSP with this page's inline-script hashes to HTML."""
         h = resp.headers
         h.setdefault("X-Content-Type-Options", "nosniff")
-        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("X-Frame-Options", "SAMEORIGIN" if request.path.startswith(FRAMEABLE) else "DENY")
         h.setdefault("Referrer-Policy", "same-origin")
         h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         h.setdefault("Cross-Origin-Resource-Policy", "same-origin")
@@ -89,7 +92,10 @@ def init_app(server: Flask, cfg: Settings) -> None:
             h["Pragma"] = "no-cache"
         h.pop("Server", None)
         if resp.mimetype == "text/html" and not resp.direct_passthrough:
-            h["Content-Security-Policy"] = CSP.format(hashes=" ".join(_script_hashes(resp.get_data())))
+            policy = CSP.format(hashes=" ".join(_script_hashes(resp.get_data())))
+            if request.path.startswith(FRAMEABLE):
+                policy = policy.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+            h["Content-Security-Policy"] = policy
         return resp
 
 

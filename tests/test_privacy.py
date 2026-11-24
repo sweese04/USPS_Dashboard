@@ -25,11 +25,11 @@ from auth import audit as audit_mod
 from auth import google
 from auth.audit import AuditLog, attach_text_log
 from auth.google import DriveTokens
-from auth.users import UserStore
+from auth.users import UserError, UserStore
 from dashboard import privacy
 from dashboard.factory import create_app
-from models.library import LibraryStore
-from models.retention import prune_uploads, purge_account
+from models.library import LibraryError, LibraryStore
+from models.retention import prune_uploads, retire_account
 from tests.support import MOCK, PASSWORD, account, signed_in_client
 from tests.test_auth import _csrf, _fire
 
@@ -210,13 +210,13 @@ class RetentionTest(unittest.TestCase):
         self.other = self.users.create("stayer", PASSWORD, "analyst")
         self.library = LibraryStore(self.root / "workspace.db", self.uploads / "library")
 
-    def test_deleting_an_account_removes_what_was_only_theirs(self):
+    def test_deleting_an_account_moves_its_files_to_the_graveyard(self):
         self.library.save_bytes(self.user, "sheet", "mine.csv", b"a,b\n1,2\n")
         self.library.save_json(self.user, "chart", "my chart", {"data": []})
         kept = self.library.save_bytes(self.other, "sheet", "theirs.csv", b"a,b\n3,4\n")
         chat = self.uploads / "assistant" / str(self.user.id) / ("a" * 32)
         chat.mkdir(parents=True)
-        (chat / "upload.csv").write_text("x")
+        (chat / "upload.csv").write_text("x,1")
         other_chat = self.uploads / "assistant" / str(self.other.id) / ("b" * 32)
         other_chat.mkdir(parents=True)
         tokens = DriveTokens(self.root / "users.db", "secret")
@@ -225,16 +225,39 @@ class RetentionTest(unittest.TestCase):
         real, google.transport = google.transport, lambda method, url, data=None, headers=None, timeout=20.0: (calls.append(url) or (200, b"{}"))
         try:
             self.users.delete(self.user.id)
-            removed = purge_account(self.user.id, library=self.library, uploads_dir=self.uploads, drive_tokens=tokens)
+            grave = self.users.graveyard()
+            done = retire_account(self.user.id, "leaver", graveyard=grave, library=self.library, uploads_dir=self.uploads, drive_tokens=tokens)
         finally:
             google.transport = real
-        self.assertEqual(removed, {"my_files_items": 2, "assistant_chats": 1, "google_drive_disconnected": True})
+        self.assertEqual(done, {"my_files_to_graveyard": True, "assistant_files_to_graveyard": 1, "google_drive_disconnected": True})
+        names = {i.name for i in self.library.recent(grave, limit=100)}
+        self.assertEqual(names, {"mine.csv", "my chart", "upload.csv"})       # kept, now the GraveYard's
+        folders = [path for _id, path in self.library.folders(grave)]
+        self.assertTrue(any(p.startswith("leaver (account deleted") for p in folders))
+        self.assertTrue(any(p.endswith("/ AI attachments") for p in folders))
+        sheet = next(i for i in self.library.recent(grave, limit=100) if i.name == "mine.csv")
+        self.assertEqual(self.library.read_bytes(grave, sheet.id)[1], b"a,b\n1,2\n")  # the bytes moved with it
         self.assertFalse((self.uploads / "library" / str(self.user.id)).exists())
         self.assertFalse((self.uploads / "assistant" / str(self.user.id)).exists())
         self.assertIsNone(tokens.get(self.user.id))
-        self.assertEqual(calls, [google.REVOKE_URL])  # revoked at Google, not just forgotten here
-        self.assertEqual(self.library.get(self.other, kept.id).name, "theirs.csv")  # other people's things stay
+        self.assertEqual(calls, [google.REVOKE_URL])                            # a credential is revoked, not kept
+        self.assertEqual(self.library.get(self.other, kept.id).name, "theirs.csv")  # other people's things stay theirs
         self.assertTrue(other_chat.exists())
+        # The GraveYard is a system account: it can't sign in, isn't counted or listed, and can't be changed or deleted.
+        self.assertFalse(grave.active)
+        self.assertIsNone(self.users.authenticate("graveyard", ""))
+        self.assertNotIn("graveyard", [u.username for u in self.users.all()])
+        self.assertEqual(self.users.count(), 1)
+        for change in (lambda: self.users.delete(grave.id), lambda: self.users.update(grave.id, active=True),
+                       lambda: self.users.set_password(grave.id, "a-long-new-password")):
+            with self.assertRaises(UserError):
+                change()
+        with self.assertRaises(UserError):
+            self.users.create("GraveYard", PASSWORD, "viewer")                 # the name is reserved
+        # Only administrators and root reach the GraveYard's files.
+        self.assertIs(self.library.as_graveyard(self.users.create("boss", PASSWORD, "admin"), grave), grave)
+        with self.assertRaises(LibraryError):
+            self.library.as_graveyard(self.other, grave)
 
     def test_old_uploads_and_chats_go_but_my_files_stay(self):
         old = time.time() - 400 * 86400
@@ -270,7 +293,7 @@ class RetentionTest(unittest.TestCase):
 
 
 class AccountDeletionPageTest(unittest.TestCase):
-    def test_the_users_page_deletes_the_accounts_files_too(self):
+    def test_the_users_page_moves_the_accounts_files_to_the_graveyard(self):
         app = create_app(MOCK)
         try:
             root = signed_in_client(app, "root")
@@ -280,10 +303,19 @@ class AccountDeletionPageTest(unittest.TestCase):
             resp = _fire(root, deps, "users-table.data", {("users-delete", "submit_n_clicks"): 1, ("users-pick", "value"): leaver.id},
                          changed="users-delete.submit_n_clicks")
             self.assertIn("has been deleted", resp.get_data(as_text=True))
+            grave = app.users.graveyard()
             with closing(app.library._connect()) as con:
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM library_items WHERE owner_id = ?", (leaver.id,)).fetchone()[0], 0)
+            self.assertIn("mine.csv", [i.name for i in app.library.recent(grave)])
             entry = next(e for e in app.audit.query() if e["action"] == "delete account" and e["target"] == "test-leaver")
-            self.assertEqual(json.loads(entry["detail"])["deleted"]["my_files_items"], 1)
+            self.assertTrue(json.loads(entry["detail"])["files"]["my_files_to_graveyard"])
+            listed = _fire(root, deps, "users-grave.data", {("users-table", "data"): [], ("users-grave-changed", "data"): 0}).get_json()
+            self.assertIn("mine.csv", json.dumps(listed))
+            analyst = signed_in_client(app, "analyst")
+            self.assertEqual(_fire(analyst, deps, "users-grave.data", {("users-table", "data"): [], ("users-grave-changed", "data"): 0}).status_code, 204)
+            item = next(i for i in app.library.recent(grave) if i.name == "mine.csv")
+            self.assertEqual(root.get(f"/files/graveyard/{item.id}/download").status_code, 200)
+            self.assertEqual(analyst.get(f"/files/graveyard/{item.id}/download").status_code, 404)
         finally:
             app.db.close()
 

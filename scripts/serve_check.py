@@ -74,5 +74,19 @@ files.save_json(analyst, "graph", graph.title, {"lines": [line.__dict__ for line
                                                "question": graph.question, "unit": graph.unit, "display": "chart", "percent": []})
 files.save_bytes(analyst, "sheet", "FY2025 volumes.csv", b"Class,2025\nFirst-Class Mail,44.0\nMarketing Mail,59.0\n", meta={"filename": "volumes.csv"})
 
+# The Report Library: a report the analyst built and published (unreviewed, so reviewers see the alert), a copy of it in
+# their My files, and a mock FY2026 annual report root added, ready for its tables to be extracted (mock data only).
+if "--live" not in sys.argv:
+    from utils.mock_data import SAMPLE_TABLES, mock_report_pdf  # noqa: E402
+
+    built = mock_report_pdf("Mail volume trends, 2026 (analyst brief)", SAMPLE_TABLES[:1])
+    files.save_bytes(analyst, "report", "Mail volume trends, 2026", built, parent_id=folder.id)
+    app.app.documents.publish(analyst, built, filename="mail-volume-trends-2026.pdf", title="Mail volume trends, 2026",
+                              summary="A short brief on First-Class and Marketing Mail volumes received by households.",
+                              topic="Mail volume", fiscal_year=2025)
+    app.app.documents.publish(accounts["root"], mock_report_pdf("Household Diary Study FY2026 (mock)", SAMPLE_TABLES),
+                              filename="HDS-FY2026-mock.pdf", title="Household Diary Study FY2026 (mock)", category="annual",
+                              fiscal_year=2026, report_id="FY2026")
+
 print(f"Accounts in {HOME}; password {PASSWORD}", flush=True)
 app.main()

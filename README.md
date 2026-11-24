@@ -178,17 +178,38 @@ All versions are kept; set `DATA_VERSIONS_KEEP` to keep only the newest N. Each 
 | `AUDIT_DB_PATH` | `data/audit.db` | Activity log |
 | `AUDIT_RETENTION_DAYS` | `365` | Days of activity kept; `0` keeps everything |
 | `AUDIT_TEXT_LOG` | `logs/audit.log` | Text copy of the activity log (appended, rotated daily, kept `AUDIT_RETENTION_DAYS`); empty turns it off |
-| `MAX_REQUEST_MB` | `32` | Largest request accepted (uploads arrive base64-encoded) |
+| `MAX_REQUEST_MB` | `48` | Largest request accepted (uploads arrive base64-encoded; 48 fits a whole report PDF) |
 | `BEHIND_PROXY` | `false` | `true` behind your own HTTPS proxy: client addresses from X-Forwarded-For, `/setup` refused |
 | `SESSION_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS |
 | `VERSIONS_DIR` | `data/versions` | Published data versions |
 | `DATA_VERSIONS_KEEP` | `0` (all) | How many versions stay on disk |
 | `WORKSPACE_DB_PATH` / `UPLOADS_DIR` | `data/workspace.db` / `data/uploads` | Requests; copies of uploaded files |
-| `UPLOADS_RETENTION_DAYS` | `365` | Days to keep upload copies and AI assistant attachments (not My files); `0` keeps all |
+| `UPLOADS_RETENTION_DAYS` | `0` | Days to keep upload copies and AI assistant attachments (not My files); `0` keeps them until an administrator deletes them |
 | `SOURCE_PDF_DIR` | `pdf` | The report PDFs the data was extracted from (opened and downloaded from the dashboard) |
 | `PRIVACY_CONTACT` / `SIGNIN_NOTICE` | empty | Who to contact about personal data (shown on `/privacy`); replacement text for the sign-in page's monitoring notice |
 
 Health check: `GET /healthz` (no sign-in needed) returns `{"ok": ...}`; administrators also see database, table, and cache status.
+
+## Report Library, the viewer and the GraveYard
+
+- **Report Library** (`/library`, every role): **Annual reports** (the Household Diary Study reports; only root adds a new one)
+  and **User reports** (anyone publishes a PDF from My files or an upload, straight away, marked **★ Unreviewed** until a
+  reviewer reads it; reviewers see "★ N reports to review" in the top bar and an Awaiting review tab). Authors, administrators
+  and root can take a report out (kept, with the reason); administrators and root delete for good.
+- **Report template** (Report Library → Template): a Word report template, an Excel tables template and an example PDF to
+  download, the ten rules every table follows (caption "Table 1.1 Title" above it, units in brackets, borders on every cell, year
+  headings, group rows, one number per cell, Source/Note under it, one table per page, exported not scanned), and **Check a
+  PDF**: it reads any PDF exactly as the import will and lists every table found, its page, and what to fix. Nothing is saved.
+  `python scripts/build_report_template.py` rebuilds the templates and proves they extract (it exports them with LibreOffice).
+- **Bringing a report's data in**: *Extract its tables* reads every captioned table from the PDF, with the pages it's on, the
+  same way the original reports were read, and saves a **draft change request**. Once a reviewer approves it, the tables appear
+  across the dashboard and their sources open the report at the right page. This is how each new annual report gets in.
+- **Viewer** (`/viewer`): PDFs open inside the dashboard in PDF.js (Mozilla's viewer, self-hosted, PDF scripting off): source
+  reports at a table's page, library reports, and your own My files PDFs; spreadsheets open as a read-only preview.
+- **GraveYard**: deleting an account moves its files to the GraveYard (Users → GraveYard), where administrators and root review
+  and permanently delete them. Files are otherwise kept until an administrator or root deletes them.
+- **Editing documents** (coming next): TipTap, an open-source editor run inside the dashboard. Microsoft 365 or Google editing can
+  be added later.
 
 ## Sources and report PDFs
 

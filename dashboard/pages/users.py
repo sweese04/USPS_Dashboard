@@ -20,6 +20,7 @@ from dashboard.auth import audit, current_user, user_store
 from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
 from dashboard.state import library, uploads_dir
 from models import retention
+from models.library import LibraryError
 
 PATH = "/users"
 NAME = "Users"
@@ -133,6 +134,25 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
                      "planted by someone else, for example in a shared file or a published table, so check where it came from too.",
         ),
     ]
+    grave_table = data_table("users-grave", page_size=50)
+    grave_table.markdown_options = {"link_target": "_blank", "html": False}
+    graveyard = [
+        panel(
+            "GraveYard",
+            html.Div([
+                dcc.Store(id="users-grave-changed", data=0),
+                grave_table,
+                html.Div([dcc.ConfirmDialogProvider(html.Button("Delete the selected item permanently", className="btn btn-danger"),
+                                                    id="users-grave-delete",
+                                                    message="Delete this permanently? A folder is deleted with everything in it. This can't be undone.")],
+                         className="filter-actions"),
+                html.Div(id="users-grave-msg"),
+            ], className="stack-sm"),
+            subtitle="When an account is deleted, its files (My files and AI assistant attachments) are moved here, in a folder named "
+                     "after it, instead of being deleted. Open or download anything to review it, then delete it permanently when "
+                     "it's no longer needed. Deleting a folder deletes everything in it. Only administrators and root see this.",
+        ),
+    ]
     roles = [
         about_card("About accounts and roles", [
             "Manage who can sign in to the dashboard and what each person is allowed to do.",
@@ -153,6 +173,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
                 Subpage("add", "Add account", add),
                 Subpage("change", "Change account", change),
                 Subpage("locked", "Locked", locked, badge="users-badge-locked"),
+                Subpage("graveyard", "GraveYard", graveyard),
                 Subpage("about", "About roles", roles),
             ], tab),
         ],
@@ -161,7 +182,54 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo) -> None:
-    """Callbacks for managing accounts and loading the picked account into the form."""
+    """Callbacks for managing accounts and loading the picked account into the form, and the GraveYard."""
+    @app.callback(
+        Output("users-grave", "data"), Output("users-grave", "columns"),
+        Input("users-table", "data"), Input("users-grave-changed", "data"),
+    )
+    def graveyard_list(_rows, _changed):
+        """Accounts changed (a deletion moves files here) or a GraveYard item deleted -> every GraveYard folder and file."""
+        try:
+            grave = library().as_graveyard(current_user(), user_store().graveyard())
+        except LibraryError:
+            return [], []
+        store = library()
+        paths = dict(store.folders(grave))
+        rows = [{"id": fid, "where": path, "name": path.split(" / ")[-1], "kind": "Folder", "size": "", "open": "", "download": ""}
+                for fid, path in paths.items()]
+        for item in store.recent(grave, limit=5000):
+            can_view = item.kind == "report" or item.kind == "sheet"
+            rows.append({"id": item.id, "where": paths.get(item.parent_id, ""), "name": item.name, "kind": item.kind_label,
+                         "size": f"{max(1, round(item.size / 1024))} KB" if item.size else "",
+                         "open": f"[Open](/viewer?grave={item.id})" if can_view else "",
+                         "download": f"[Download](/files/graveyard/{item.id}/download)" if item.size else ""})
+        rows.sort(key=lambda r: (r["where"] if r["kind"] != "Folder" else r["where"].rsplit(" / ", 1)[0], r["kind"] != "Folder", r["name"].lower()))
+        columns = [{"name": n, "id": i, **({"presentation": "markdown"} if i in ("open", "download") else {})} for n, i in (
+            ("In folder", "where"), ("Name", "name"), ("Kind", "kind"), ("Size", "size"), ("Open", "open"), ("Download", "download"))]
+        return rows, columns
+
+    @app.callback(
+        Output("users-grave-msg", "children"), Output("users-grave-changed", "data"),
+        Input("users-grave-delete", "submit_n_clicks"),
+        State("users-grave", "active_cell"), State("users-grave", "derived_viewport_data"), State("users-grave-changed", "data"),
+        prevent_initial_call=True,
+    )
+    def graveyard_delete(n, cell, rows, changed):
+        """Delete permanently -> the selected GraveYard file, or folder with everything in it (administrators and root)."""
+        if not n:
+            return no_update, no_update
+        if not cell or not rows or cell.get("row") is None or cell["row"] >= len(rows):
+            return callout("Select a file or folder in the list first.", tone="warn"), no_update
+        try:
+            grave = library().as_graveyard(current_user(), user_store().graveyard())
+            removed = library().delete(grave, rows[cell["row"]]["id"])
+        except LibraryError as exc:
+            audit("delete GraveYard file", category="security", target=str(rows[cell["row"]].get("id")), outcome="denied", detail={"reason": str(exc)})
+            return callout(str(exc), tone="warn"), no_update
+        audit("delete GraveYard file", category="files", target=f"{rows[cell['row']].get('kind')} {rows[cell['row']].get('id')}: "
+              f"{rows[cell['row']].get('name')}", detail={"items": removed, "folder": rows[cell["row"]].get("where")})
+        return callout(f"Deleted permanently ({removed} item{'s' if removed != 1 else ''}).", tone="good"), (changed or 0) + 1
+
     @app.callback(Output("users-badge-locked", "children"), Output("users-badge-locked", "className"), Input("users-table", "data"))
     def locked_count(_rows):
         """The account list changed (it loads with the page, and after every change) -> the red count on the Locked tab."""
@@ -244,11 +312,12 @@ def register_callbacks(app: Dash, repo) -> None:
                                      f"{'enabled' if user.active else 'disabled'}. The change applies on their next click.", tone="good")
                 elif action == "users-delete":
                     store.delete(target.id)
-                    # What was only theirs goes too: My files, AI attachments, the Google Drive connection (privacy notice).
-                    purged = retention.purge_account(target.id, library=library(), uploads_dir=uploads_dir(),
-                                                     drive_tokens=google_auth.drive_tokens())
-                    audit("delete account", category="admin", target=target.username, detail={"role": target.role, "deleted": purged})
-                    edit_msg = callout(f"The account {target.username} has been deleted.", tone="good")
+                    # Their files move to the GraveYard for administrators to review; the Google Drive connection is revoked.
+                    moved = retention.retire_account(target.id, target.username, graveyard=store.graveyard(), library=library(),
+                                                     uploads_dir=uploads_dir(), drive_tokens=google_auth.drive_tokens())
+                    audit("delete account", category="admin", target=target.username, detail={"role": target.role, "files": moved})
+                    edit_msg = callout(f"The account {target.username} has been deleted. Any files it had are in the GraveYard tab, "
+                                       "where they can be reviewed and deleted for good.", tone="good")
                 elif action == "users-unlock":
                     if not target.locked:
                         raise UserError(f"{target.username} isn't locked.")

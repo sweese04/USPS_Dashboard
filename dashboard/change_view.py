@@ -8,6 +8,7 @@ from dash import dcc, html
 from dashboard import indicator_view as iv
 from dashboard.auth import current_user
 from dashboard.components import callout, panel
+from dashboard.sources_view import viewer_href
 from dashboard.state import data_service
 from models import changes
 from models import indicators as ind
@@ -83,6 +84,8 @@ def op_view(repo: AnalyticsRepository, op: dict) -> html.Div:
     body = [html.Div([html.Span(changes.OP_LABELS.get(op["op"], op["op"]), className="op-tag"), changes.describe(op)], className="op-line")]
     if op["op"] == "add_table":
         body.append(_table_preview(op))
+    elif op["op"] == "import_report":
+        body.append(_import_preview(op))
     elif op["op"] == "put_indicator":
         try:
             indicator = ind.Indicator.from_dict(op["indicator"])
@@ -91,6 +94,29 @@ def op_view(repo: AnalyticsRepository, op: dict) -> html.Div:
         except Exception as exc:  # a definition the current data can't draw; say so instead of failing the page
             body.append(callout(f"A preview of this graph can't be drawn with the current data: {exc}", tone="warn"))
     return html.Div(body, className="op")
+
+
+def _import_preview(op: dict) -> html.Div:
+    """An imported report: its edition and PDF, and every table found with the pages it's on (each opens the PDF there)."""
+    report, doc_id = op["report"], op.get("document_id")
+    facts = [("Edition", f"{report['report_id']} ({report['fiscal_year']})"), ("Title", report.get("title") or "—"),
+             ("Read from", f"{report.get('page_count') or '?'} pages, PDF fingerprint {str(report.get('sha256') or '')[:12]}…")]
+    rows = []
+    for t in op.get("tables", [])[:PREVIEW_ROWS * 4]:
+        pages = (f"{t['page_start']}" + (f"–{t['page_end']}" if t.get("page_end") and t["page_end"] != t["page_start"] else "")) if t.get("page_start") else "—"
+        link = (html.A(f"Open page {t['page_start']} ↗", href=viewer_href(pub=doc_id, page=t["page_start"]), target="_blank", rel="noopener",
+                       className="source-link") if doc_id and t.get("page_start") else "")
+        rows.append(html.Tr([html.Td(t["table_number"]), html.Td(t.get("title") or ""), html.Td(pages), html.Td(f"{t.get('values', 0):,}"), html.Td(link)]))
+    shown = len(op.get("tables", []))
+    more = html.P(f"…and {shown - len(rows)} more tables, not listed here.", className="guide-text") if shown > len(rows) else None
+    head = html.Tr([html.Th("Table"), html.Th("Title"), html.Th("Pages"), html.Th("Values"), html.Th("Check it")])
+    return html.Div(
+        [html.Dl([part for k, v in facts for part in (html.Dt(k), html.Dd(v))], className="facts"),
+         html.P("Every table below was read from the report's PDF. Open a few at their pages and compare the numbers before approving; "
+                "the issues the reader flagged are under Automatic checks.", className="guide-text"),
+         html.Div(html.Table([html.Thead(head), html.Tbody(rows)], className="preview-table"), className="preview-scroll"), more],
+        className="stack-sm",
+    )
 
 
 def _table_preview(op: dict) -> html.Div:

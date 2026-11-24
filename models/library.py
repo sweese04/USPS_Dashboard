@@ -19,6 +19,7 @@ change requests (models/requests.py). Every change is written to the activity lo
 from __future__ import annotations  # needed: the store's `list` method would shadow `list[...]` in later annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import uuid
@@ -28,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from auth.users import User
+from auth.users import User, is_system
 
 KINDS = ("folder", "report", "chart", "graph", "sheet")
 KIND_LABELS = {"folder": "Folder", "report": "Report (PDF)", "chart": "Chart", "graph": "Graph draft", "sheet": "Spreadsheet"}
@@ -282,19 +283,46 @@ class LibraryStore:
         self._log("delete file", user, item, {"items": len(ids)})
         return len(ids)
 
-    def delete_owner(self, owner_id: int) -> int:
-        """Delete every item of a **deleted** account, and its folder of file bytes. Returns how many items were removed.
+    def transfer_to_graveyard(self, owner_id: int, graveyard: User, username: str) -> Optional[Item]:
+        """Move every item of a **deleted** account into the GraveYard account, inside one folder named after it, keeping its
+        folders as they were; the file bytes move too. Returns that folder (None when the account had no files).
 
-        The one method that doesn't take the acting `User`: it's for the account-deletion clean-up
-        (models/retention.py:purge_account), after the account itself is gone, when there's no owner left to act.
+        This doesn't take the acting `User`: the account is already gone. Administrators then review
+        and delete GraveYard files through `as_graveyard` (Users page, GraveYard tab).
         """
         owner_id = int(owner_id)
+        with closing(self._connect()) as con:
+            count = con.execute("SELECT COUNT(*) FROM library_items WHERE owner_id = ?", (owner_id,)).fetchone()[0]
+        if not count:
+            return None
+        stamp = _now()[:10]
+        folder = self._insert(graveyard, "folder", clean_name(f"{username} (account deleted {stamp})"), None,
+                              meta={"deleted_account": username, "deleted_at": _now(), "original_owner_id": owner_id})
         with closing(self._connect()) as con, con:
-            removed = con.execute("DELETE FROM library_items WHERE owner_id = ?", (owner_id,)).rowcount
-        folder = self.files_dir / str(owner_id)
-        if folder.is_dir() and folder.resolve().parent == self.files_dir.resolve():
-            shutil.rmtree(folder, ignore_errors=True)
-        return removed
+            con.execute("UPDATE library_items SET owner_id = ?, parent_id = COALESCE(parent_id, ?), updated_at = ? WHERE owner_id = ?",
+                        (graveyard.id, folder.id, _now(), owner_id))
+        source = self.files_dir / str(owner_id)
+        if source.is_dir() and source.resolve().parent == self.files_dir.resolve():
+            target = self.files_dir / str(int(graveyard.id))
+            target.mkdir(parents=True, exist_ok=True)
+            for blob in source.iterdir():
+                if blob.is_file():
+                    os.replace(blob, target / blob.name)  # random names: nothing to collide with
+            shutil.rmtree(source, ignore_errors=True)
+        if self.audit is not None:
+            self.audit.record("move files to the GraveYard", category="files", username="system", target=username,
+                              detail={"items": count, "folder": folder.id})
+        return self.get(graveyard, folder.id)
+
+    def as_graveyard(self, actor: User, graveyard: User) -> User:
+        """The GraveYard account to act as, for an administrator or root (`manage_library`); LibraryError for anyone else.
+
+        The one sanctioned way to reach files that aren't the actor's own: only the GraveYard's (deleted accounts' files),
+        only for those who manage the library, and every action is logged under the GraveYard account's items.
+        """
+        if not actor.can("manage_library") or not is_system(graveyard):
+            raise LibraryError("Only administrators and root can open the GraveYard.")
+        return graveyard
 
     # --- helpers -----------------------------------------------------------------
 
@@ -361,6 +389,8 @@ class LibraryStore:
         return depth
 
     def _check_quota(self, user: User, adding: int) -> None:
+        if is_system(user):  # the GraveYard holds every deleted account's files: no quota
+            return
         if self.quota and self.usage(user) + adding > self.quota:
             raise LibraryError(f"That would go over your {self.quota // 2**20} MB of storage space. Please delete some files you no longer need, then try again.")
 

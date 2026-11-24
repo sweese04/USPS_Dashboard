@@ -163,14 +163,15 @@ class SourcesTest(unittest.TestCase):
             ("compare-table", "data"): "total mail volume to", ("compare-measure", "data"): "Value",
             ("compare-rows", "data"): ["First-Class Mail"], ("compare-editions", "value"): [], ("compare-chart-type", "value"): "line",
             ("filter-state", "data"): {}, ("refresh-token", "data"): 0}).get_json()["response"]
-        self.assertIn("/source-pdf/FY", json.dumps(compare["compare-values"]["data"]))   # each value: the page it's printed on
-        self.assertIn("#page=12", json.dumps(compare["compare-sources"]))
+        self.assertIn("/viewer?doc=FY", json.dumps(compare["compare-values"]["data"]))   # each value: the page it's printed on
+        self.assertIn("page=12", json.dumps(compare["compare-sources"]))
         self.assertIn("Download PDF", json.dumps(compare["compare-source-line"]))
         meta = _fire(self.clients["analyst"], self.deps, "tables-meta.children", {("tables-table", "data"): "FY2024:2.3"}).get_json()
-        self.assertIn("/source-pdf/FY2024#page=18", json.dumps(meta))
+        self.assertIn("/viewer?doc=FY2024&page=18", json.dumps(meta))  # opens in the dashboard's viewer at its page
+        self.assertIn("/source-pdf/FY2024?download=1", json.dumps(meta))
         issues = _fire(self.clients["analyst"], self.deps, "quality-issues.data", {("quality-kinds", "value"): [],
                        ("filter-state", "data"): {}, ("refresh-token", "data"): 0}).get_json()["response"]
-        self.assertIn("#page=40", json.dumps(issues["quality-issues"]["data"]))
+        self.assertIn("page=40", json.dumps(issues["quality-issues"]["data"]))
         topic = _fire(self.clients["viewer"], self.deps, "topic-sources.children", {
             ("topic-lines", "data"): None, ("topic-forecast", "value"): [], ("topic-chart-type", "value"): "line",
             ("filter-state", "data"): {}, ("refresh-token", "data"): 0, ("topic-id", "data"): ind.catalog(self.app.repo)[0].id})

@@ -30,7 +30,8 @@ ROOT_TABS = {
     "/builder": ["start", "lines", "preview", "about"],
     "/add-data": ["source", "data", "details", "submit", "about"],
     "/versions": ["history", "rollback", "about"],
-    "/users": ["accounts", "add", "change", "locked", "about"],
+    "/users": ["accounts", "add", "change", "locked", "graveyard", "about"],
+    "/library": ["annual", "user", "review", "removed", "template", "publish", "about"],
     "/audit": ["events", "sessions", "integrity", "about"],
     "/account": ["profile", "password"],
 }

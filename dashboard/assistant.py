@@ -43,7 +43,7 @@ from auth.users import User
 from ai import guard, writer
 from dashboard import indicator_view as iv
 from dashboard import report_pdf
-from dashboard.sources_view import pdf_href
+from dashboard.sources_view import viewer_href
 from dashboard.charts import forecast_figure
 from dashboard.theme import color_map, restyle
 from etl.normalize import parse_value, title_key as make_title_key
@@ -1048,7 +1048,7 @@ def _printed(src) -> str:
 
 def _pdf_links(sources) -> list[dict]:
     """Chat links that open each source's report PDF at its page (the chat shows them as links, not as text for the model)."""
-    return [{"href": pdf_href(s.report_id, s.page_start), "label": f"Open the {s.report_id} report at {s.pages}"}
+    return [{"href": viewer_href(doc=s.report_id, page=s.page_start), "label": f"Open the {s.report_id} report at {s.pages}"}
             for s in sources if s is not None and s.from_pdf]
 
 

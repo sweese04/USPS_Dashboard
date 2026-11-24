@@ -114,13 +114,14 @@ class Settings:
     # download them from /source-pdf/<report> (sign-in needed); a report's file is found only by the name recorded when it was
     # extracted. Empty or missing: the dashboard still runs, and says the PDFs aren't on this server.
     source_pdf_dir: str = field(default_factory=lambda: os.getenv("SOURCE_PDF_DIR", str(ROOT_DIR / "pdf")))
-    # Days to keep copies of uploaded spreadsheets and AI assistant attachments (pruned at start-up); 0 keeps them all.
-    # My files are never pruned: people manage those themselves.
-    uploads_retention_days: int = field(default_factory=lambda: _env_int("UPLOADS_RETENTION_DAYS", 365))
+    # Days to keep copies of uploaded spreadsheets and AI assistant attachments (pruned at start-up). 0 (the default) keeps
+    # everything until an administrator or root deletes it. My files are never pruned: people manage those themselves.
+    uploads_retention_days: int = field(default_factory=lambda: _env_int("UPLOADS_RETENTION_DAYS", 0))
 
     # Hardening (dashboard/security.py)
     # Largest request the server accepts, in MB (uploads arrive base64-encoded, a third bigger than the file).
-    max_request_mb: int = field(default_factory=lambda: _env_int("MAX_REQUEST_MB", 32))
+    # 48: room for a whole annual report PDF (the largest so far is 23.5 MB; uploads arrive base64-encoded, a third bigger).
+    max_request_mb: int = field(default_factory=lambda: _env_int("MAX_REQUEST_MB", 48))
     # Set true only behind a reverse proxy you run: then X-Forwarded-For gives the client's address
     # (for the activity log and sign-in limits), and /setup is refused, since every request looks local.
     behind_proxy: bool = field(default_factory=lambda: _env_bool("BEHIND_PROXY"))

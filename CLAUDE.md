@@ -20,7 +20,7 @@ The venv is a **Windows** venv (`.venv/Scripts/python.exe`). From WSL, call it d
 WSL's own `python3` doesn't have the dependencies.
 
 ```bash
-.venv/Scripts/python.exe -m unittest discover -s tests      # ~60 s, 270+ tests, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # ~60 s, 280+ tests, must stay green
 USE_MOCK_DB=true .venv/Scripts/python.exe app.py           # synthetic data, http://localhost:8050
 .venv/Scripts/python.exe scripts/serve_check.py            # mock data + throwaway accounts (password check-pass-1) on :8061
 .venv/Scripts/python.exe scripts/docstring_check.py        # public code without a docstring
@@ -55,6 +55,10 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/tabular.py`, `matching.py` | Reading uploads/pastes into a grid; matching to published tables |
 | `models/library.py` | **My files**: each user's private Drive-style storage (folders, reports, charts, graph drafts, sheets) |
 | `models/retention.py` | What goes when an account is deleted (`purge_account`), and pruning old uploads (`prune_uploads`) |
+| `models/documents.py`, `dashboard/pages/report_library.py` | The **Report Library**: published PDFs (annual: root only; user: anyone, marked ★ Unreviewed until a reviewer reads it) |
+| `models/report_template.py`, `dashboard/static/templates/` | The report template's rules, `check_pdf`/`check_bytes` (a dry run of the extraction with plain-language fixes), and the Word/Excel/example files (`scripts/build_report_template.py`) |
+| `models/report_import.py` | The extraction pipeline: a library PDF's tables (with pages) → a stored, fingerprinted extraction → a **draft** `import_report` change request |
+| `dashboard/pages/viewer.py`, `dashboard/viewer_route.py`, `dashboard/static/pdfjs/` | The in-dashboard viewer: PDF.js (self-hosted, scripting off; `scripts/fetch_pdfjs.py`) for any PDF, previews for spreadsheets |
 | `models/sources.py`, `dashboard/sources_view.py` | Which printed tables (report, PDF pages) a view's numbers came from; the report-PDF library and `/source-pdf/<report>`; source lists and links |
 | `dashboard/library_view.py` | The "Save to My files" button for charts; `dashboard/pages/files.py` is the page |
 | `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic), agent loop, write-ups, sheet scan |
@@ -102,7 +106,11 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   `AUTH_MODE=google` turns password sign-in off: keep `Settings.password_login` the single switch for that.
 - **My files are owner-only.** Every `LibraryStore` method takes the acting `User` and refuses other people's
   ids; never read `library_items` without `owner_id`. File bytes are stored under random names, never the user's.
-  (One exception: `delete_owner`, for clean-up after an account is deleted.)
+  The one exception is the **GraveYard**: a deleted account's files move to the GraveYard system account
+  (`transfer_to_graveyard`), and only `manage_library` reaches them, through `LibraryStore.as_graveyard(actor, graveyard)`.
+- **Report Library:** publishing changes no data, so it isn't reviewed (the ★ star and the reviewers' alert cover it), but bringing a
+  report's tables into the data is always a change request a reviewer approves. Every library action is checked in `DocumentStore`.
+  Link PDFs into the viewer with `sources_view.viewer_href`; only `/pdfjs/` may be framed (security.FRAMEABLE).
 - **Privacy:** the privacy notice (`dashboard/privacy.py`) states what is collected, how long it's kept and where it goes.
   Anything that changes one of those (a new logged field, a new store of personal data, a retention period, a new
   external service) updates the notice's template and `docs/SECURITY_MODEL.md` section 12 in the same change. Nothing may
@@ -162,6 +170,11 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 - The activity log's text copy is `logs/audit.log` (appended, rotated daily). `logs/app.*.log` are console output and are
   overwritten on each `start.bat`. Tests point `AUDIT_TEXT_LOG` at a temp folder (`tests/support.py:MOCK`).
 - Start-up deletes upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS` (default 365; My files are never touched).
+- The GraveYard is a system account (`auth.users.GRAVEYARD_USERNAME`): disabled, not counted or listed, can't be changed; `UserStore.all()`
+  leaves it out. Uploads are kept forever by default (`UPLOADS_RETENTION_DAYS=0`).
+- The report templates are generated (`scripts/build_report_template.py`): change `models/report_template.RULES` or the examples there,
+  re-run it (it needs LibreOffice to export and check them), and commit the files. Keep the rules in step with `etl/pdf_tables.py`.
+- PDF.js lives in `dashboard/static/pdfjs/`, not `assets/` (Dash loads every asset into every page). Re-run `scripts/fetch_pdfjs.py` to upgrade.
 - Source page numbers are positions in the PDF file (1-based, what `#page=N` opens), not the printed page numbers. Mock mode
   writes stand-in PDFs so source links work there.
 - **Tabs:** every tab's content is in the page from the start (only hidden), so ids and callbacks don't change between tabs.

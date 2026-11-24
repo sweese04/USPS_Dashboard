@@ -211,7 +211,7 @@ and the assistant's own earlier output. The defences are layered so no single on
 | **5. Account lock** | A lock match stops the run (`StopRun`) without the model seeing the result, locks the account (`UserStore.lock`, which rotates the session key so every session ends), and keeps evidence: time, tool, source, arguments, **exact lines** (re-read from the original file when possible), the user's request, chat id. An administrator reviews it under "Locked by the AI safeguard" on Users and unlocks (role ceilings apply; CLI `python -m auth.users unlock`) | `assistant._screened`, `_exact_lines`, `pages/users.py` |
 | **6. Intent in code** | Each change action needs words in the user's own message (`guard.ACTIONS`: a verb, and usually an object, e.g. add/create/… + graph/chart/…). A short confirmation ("yes, go ahead") also carries the previous user message and the assistant's question | `guard.Intent`, `_Tools._require` |
 | **7. Request numbers** | Withdraw/delete/submit need a number the user wrote, one made in this task, or a general reference to "my requests" | `_Tools._request_action` |
-| **Chat links** | Step links come back from the browser's session storage, so only exact source-PDF (`/source-pdf/<report>[#page=N]`) or My files download addresses become plain links (new tab); others must be in-app paths (`dcc.Link`); anything else is dropped | `pages/assistant.py:PDF_LINK`, `_render` |
+| **Chat links** | Step links come back from the browser's session storage, so only exact viewer (`/viewer?doc=|file=|pub=…&page=N`), source-PDF or My files download addresses become plain links (new tab); others must be in-app paths (`dcc.Link`); anything else is dropped | `pages/assistant.py:PDF_LINK`, `_render` |
 | **8. Reply cleaning** | Images removed; Markdown links to other sites, autolinks and bare URLs turned into plain text or code; reference-style link definitions removed. Only internal `/...` links survive. `dcc.Markdown` doesn't render raw HTML | `guard.clean_reply` |
 | **9. Audit** | Prompt, attachments (with SHA-256), every tool call (arguments clipped) and every refusal or detection | `_logged`, `_require`, `_screened` |
 
@@ -407,6 +407,14 @@ Ordered by value for effort. Items marked 🔒 also close a gap in `docs/SECURIT
 18. **Show the draft before saving:** for change tools, render the request preview in the chat with "Save draft" /
     "Submit" buttons, so the user confirms in the UI rather than in words.
 19. **Per-run cost/usage line** under each reply (steps, tokens, seconds), from provider usage data.
+
+### Documents and editing
+
+22. **Report Library awareness**: tools to search and read published reports (as fenced, screened data) and to suggest
+    publishing a built report (the user still presses Publish).
+23. **TipTap editor with AI help** (the chosen editor, discussed next): inline AI suggestions for write-ups inside the editor
+    (rewrite, shorten, check every number with `writer.check`), tables and charts embedded from the dashboard's data, exported
+    to PDF by the existing report builder. All in house; Microsoft 365 / Google editing can be added later.
 
 ### Operations
 

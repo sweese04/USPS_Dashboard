@@ -75,6 +75,9 @@ PERMISSIONS = {
     "manage_admins": frozenset({"root"}),                  # make, change or remove admin and root accounts
     "rollback": frozenset({"root"}),                       # switch the published data to an earlier version
     "audit": frozenset({"admin", "root"}),                 # read the activity log and end other people's sessions
+    "publish": frozenset(ROLES),                           # publish a PDF to the Report Library's user reports (no review needed)
+    "publish_annual": frozenset({"root"}),                 # add a report to the Report Library's annual reports
+    "manage_library": frozenset({"admin", "root"}),        # remove or delete any published report; review and delete GraveYard files
 }
 PERMISSION_LABELS = {
     "explore": "any signed-in account", "workspace": "an Analyst, Reviewer, Administrator or Root account",
@@ -82,7 +85,11 @@ PERMISSION_LABELS = {
     "review": "a Reviewer or Root account", "manage_users": "an Administrator or Root account",
     "manage_admins": "the Root account", "rollback": "the Root account",
     "audit": "an Administrator or Root account",
+    "publish": "any signed-in account", "publish_annual": "the Root account", "manage_library": "an Administrator or Root account",
 }
+# The system account that holds the files of deleted accounts (models/library.py:transfer_to_graveyard). It can never sign in,
+# doesn't count as a person, and only administrators reach its files (Users page, GraveYard tab).
+GRAVEYARD_USERNAME = "graveyard"
 MIN_PASSWORD = 10
 SESSION_KEEP_DAYS = 30  # ended sessions (address, browser) are deleted after this many days
 # Passwords attackers try first (MITRE ATT&CK T1110, Brute Force); compared ignoring case and digits/symbols at the ends.
@@ -159,6 +166,11 @@ class User:
     def can(self, permission: str) -> bool:
         """Whether this account may do `permission` (disabled and locked accounts may do nothing)."""
         return self.active and not self.locked and role_can(self.role, permission)
+
+
+def is_system(user: Optional[User]) -> bool:
+    """Whether `user` is the GraveYard system account (not a person: never shown as an account, never changed)."""
+    return bool(user) and user.username.lower() == GRAVEYARD_USERNAME
 
 
 def role_can(role: str, permission: str) -> bool:
@@ -241,9 +253,9 @@ class UserStore:
     # --- reads ---------------------------------------------------------------
 
     def count(self) -> int:
-        """How many accounts exist (0 means first run: /login sends people to /setup)."""
+        """How many people's accounts exist (0 means first run: /login sends people to /setup). GraveYard isn't counted."""
         with closing(self._connect()) as con:
-            return con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            return con.execute("SELECT COUNT(*) FROM users WHERE username != ? COLLATE NOCASE", (GRAVEYARD_USERNAME,)).fetchone()[0]
 
     def get(self, user_id: int) -> Optional[User]:
         """The account with this id, or None."""
@@ -253,11 +265,11 @@ class UserStore:
         """The account with this username (case-insensitive), or None."""
         return self._one("SELECT * FROM users WHERE username = ?", (username or "").strip())
 
-    def all(self) -> list[User]:
-        """Every account, by username."""
+    def all(self, include_system: bool = False) -> list[User]:
+        """Every person's account, by username (`include_system` adds the GraveYard system account)."""
         with closing(self._connect()) as con:
             rows = con.execute("SELECT * FROM users ORDER BY username COLLATE NOCASE").fetchall()
-        return [_user(r) for r in rows]
+        return [u for u in map(_user, rows) if include_system or not is_system(u)]
 
     def find_by_email(self, email: str) -> Optional[User]:
         """The account linked to this Google email (case-insensitive), or None."""
@@ -296,6 +308,8 @@ class UserStore:
         username = (username or "").strip()
         if not USERNAME_RE.match(username):
             raise UserError("Usernames must be 3 to 32 characters long and can use only letters, digits, dots, dashes and underscores.")
+        if username.lower() == GRAVEYARD_USERNAME:
+            raise UserError(f"“{username}” is reserved for the system account that holds deleted accounts' files. Please choose another.")
         _check_role(role)
         email = _clean_email(email)
         if password is None:
@@ -338,7 +352,9 @@ class UserStore:
         return self._require(user_id)
 
     def set_password(self, user_id: int, password: str) -> User:
-        """Set a new password; rotates the session key and ends every session of the account."""
+        """Set a new password; rotates the session key and ends every session of the account. Never for GraveYard."""
+        if is_system(self._require(user_id)):
+            raise UserError("The GraveYard is a system account that can't sign in, so it has no password to set.")
         check_password_rules(password, self._require(user_id).username)
         self._write(
             "UPDATE users SET password_hash = ?, session_key = ? WHERE id = ?",
@@ -348,8 +364,10 @@ class UserStore:
         return self._require(user_id)
 
     def update(self, user_id: int, *, role: Optional[str] = None, active: Optional[bool] = None, display_name: Optional[str] = None) -> User:
-        """Change role, status or display name. Refuses to demote or disable the last active root."""
+        """Change role, status or display name. Refuses to demote or disable the last active root, and any change to GraveYard."""
         user = self._require(user_id)
+        if is_system(user):
+            raise UserError("The GraveYard is a system account that holds deleted accounts' files, so it can't be changed or enabled.")
         if role is not None:
             _check_role(role)
         losing_root = user.role == "root" and user.active and ((role is not None and role != "root") or active is False)
@@ -393,9 +411,25 @@ class UserStore:
         self._write("UPDATE users SET locked_at = NULL, lock_evidence = NULL WHERE id = ?", user_id)
         return self._require(user_id)
 
+    def graveyard(self) -> User:
+        """The GraveYard system account, made on first use: disabled (it can never sign in) and with an unusable password."""
+        found = self.find(GRAVEYARD_USERNAME)
+        if found is not None:
+            return found
+        try:
+            self._write(
+                "INSERT INTO users (username, display_name, role, password_hash, active, session_key, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
+                GRAVEYARD_USERNAME, "GraveYard", "viewer", generate_password_hash(secrets.token_urlsafe(32)), secrets.token_hex(16), _now(),
+            )
+        except sqlite3.IntegrityError:  # made by another process at the same moment
+            pass
+        return self.find(GRAVEYARD_USERNAME)
+
     def delete(self, user_id: int) -> None:
-        """Delete the account and end its sessions. Refuses the last active root."""
+        """Delete the account and end its sessions. Refuses the last active root and the GraveYard system account."""
         user = self._require(user_id)
+        if is_system(user):
+            raise UserError("The GraveYard is a system account that holds deleted accounts' files, so it can't be deleted.")
         if user.role == "root" and user.active and self._active_roots() <= 1:
             raise UserError("This is the last active root account, and the dashboard always needs one. Make another root account first.")
         self._write("DELETE FROM users WHERE id = ?", user_id)
@@ -613,7 +647,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             store.update(user.id, active=args.command == "enable")
         elif args.command == "delete":
             store.delete(user.id)
-            _purge_account_data(settings, store, user.id)
+            _retire_account_data(settings, store, user.id, user.username)
         elif args.command == "unlock":
             store.unlock(user.id)
         activity.record(f"command line: {args.command}", category="admin", username=f"cli:{getpass.getuser()}", target=user.username,
@@ -627,21 +661,21 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
 
 
-def _purge_account_data(settings, store: UserStore, user_id: int) -> None:
-    """After `delete`: remove what was only that account's (My files, AI attachments, Drive connection), as the Users page does."""
+def _retire_account_data(settings, store: UserStore, user_id: int, username: str) -> None:
+    """After `delete`: move the account's files to the GraveYard and revoke its Drive connection, as the Users page does."""
     from auth.google import DriveTokens
     from dashboard.auth import app_secret
     from dashboard.factory import data_paths
     from models.library import LibraryStore
-    from models.retention import purge_account
+    from models.retention import retire_account
 
-    if settings.use_mock_db:  # mock data lives in a throwaway folder per boot; nothing to clean here
+    if settings.use_mock_db:  # mock data lives in a throwaway folder per boot; nothing to move here
         return
     paths = data_paths(settings)
     drive = DriveTokens(store.path, app_secret(settings)) if settings.google_configured else None
-    removed = purge_account(user_id, library=LibraryStore(paths.workspace, paths.uploads / "library"), uploads_dir=paths.uploads,
-                            drive_tokens=drive)
-    print(f"Removed the account's own data: {removed}")
+    moved = retire_account(user_id, username, graveyard=store.graveyard(), library=LibraryStore(paths.workspace, paths.uploads / "library"),
+                           uploads_dir=paths.uploads, drive_tokens=drive)
+    print(f"The account's files are in the GraveYard: {moved}")
 
 
 def _cli_audit(settings):

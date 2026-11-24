@@ -12,12 +12,13 @@ app factory rather than auto-discovered, so import order and dependencies
 stay obvious.
 """
 from dashboard.pages import (
-    account, add_data, assistant, audit, builder, compare, files, insights, overview, quality, reports, requests, tables, topic_detail, topics, users, versions, welcome,
+    account, add_data, assistant, audit, builder, compare, files, insights, overview, quality, report_library, reports, requests, tables,
+    topic_detail, topics, users, versions, viewer, welcome,
 )
 
 PAGES = (
-    welcome, topics, topic_detail, reports, files, assistant, overview, tables, compare, insights, quality,
-    requests, builder, add_data, versions, users, audit, account,
+    welcome, topics, topic_detail, reports, report_library, files, assistant, overview, tables, compare, insights, quality,
+    requests, builder, add_data, versions, users, audit, account, viewer,
 )
 SECTIONS = ("Explore", "AI", "Analyst workspace", "Data changes", "Administration")
 

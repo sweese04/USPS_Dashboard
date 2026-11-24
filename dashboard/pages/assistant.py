@@ -35,7 +35,8 @@ POLL_MS = 1000
 # Addresses served by Flask rather than Dash: a report PDF (dashboard.sources_view.pdf_href) or a My files download. Links come
 # back from the browser's session storage with the conversation, so only exactly these shapes become plain links (a new tab);
 # anything else must be an in-app path, followed with dcc.Link.
-PDF_LINK = re.compile(r"/source-pdf/[A-Za-z0-9_.-]{1,64}(\?download=1)?(#page=\d{1,5})?|/files/item/\d{1,12}/download(\?inline=1)?")
+PDF_LINK = re.compile(r"/source-pdf/[A-Za-z0-9_.-]{1,64}(\?download=1)?(#page=\d{1,5})?|/files/item/\d{1,12}/download(\?inline=1)?"
+                      r"|/viewer\?(doc=[A-Za-z0-9_.-]{1,64}|file=\d{1,12}|pub=\d{1,12})(&page=\d{1,5})?")
 MAX_UPLOAD = 20 * 1024 * 1024
 
 

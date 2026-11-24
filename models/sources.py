@@ -30,6 +30,7 @@ from models.repository import AnalyticsRepository, HdsFilters
 
 KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")  # a report id, or "file-<hash>" for a PDF that was never extracted
 EXTRA_PREFIX = "file-"
+USER_REPORT_PREFIX = "UR-"  # editions imported from user reports in the Report Library ("UR-12"); everything else is an annual report
 
 
 @dataclass(frozen=True)
@@ -51,8 +52,9 @@ class Source:
 
     @property
     def from_pdf(self) -> bool:
-        """Whether the table was extracted from the report's PDF (rather than added through a change request)."""
-        return self.request_id is None and not (self.origin and self.origin != "pdf") and self.page_start is not None
+        """Whether the table was read from a report's PDF (originally, or imported later from the Report Library through a
+        change request), so it has pages to open; tables typed in, uploaded as spreadsheets or corrected don't."""
+        return self.page_start is not None and (not self.origin or self.origin == "pdf") and bool(self.source_file)
 
     @property
     def pages(self) -> str:
@@ -144,6 +146,11 @@ class Document:
     status: str                 # "verified" | "changed" | "unverified" (none recorded) | "unchecked" | "missing" | "not extracted"
 
     @property
+    def category(self) -> str:
+        """"user" for an edition imported from a user report in the Report Library, else "annual"."""
+        return "user" if (self.report_id or "").startswith(USER_REPORT_PREFIX) else "annual"
+
+    @property
     def available(self) -> bool:
         """Whether the PDF can be opened or downloaded from this server."""
         return self.path is not None
@@ -164,9 +171,10 @@ class Document:
 class SourceLibrary:
     """The report PDFs in one folder, matched to the reports in the data. Thread-safe; fingerprints are cached per file."""
 
-    def __init__(self, pdf_dir: str | Path, repo: AnalyticsRepository):
+    def __init__(self, pdf_dir: str | Path, repo: AnalyticsRepository, documents=None):
         self.dir = Path(pdf_dir)
         self.repo = repo
+        self.documents_store = documents  # models.documents.DocumentStore: PDFs published (and imported) through the Report Library
         self._hashes: dict[tuple[str, int, int], str] = {}  # (path, size, mtime) -> sha256
         self._lock = threading.Lock()
 
@@ -179,7 +187,10 @@ class SourceLibrary:
             inside = path.parent == self.dir.resolve()
         except OSError:
             return None
-        return path if inside and path.suffix.lower() == ".pdf" and path.is_file() else None
+        if inside and path.suffix.lower() == ".pdf" and path.is_file():
+            return path
+        # An edition imported from the Report Library records its PDF's store name ("<sha256>.pdf").
+        return self.documents_store.file_named(name) if self.documents_store is not None else None
 
     def _sha256(self, path: Path) -> str:
         stat = path.stat()

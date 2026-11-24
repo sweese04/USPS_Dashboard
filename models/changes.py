@@ -10,6 +10,8 @@ A change request holds a list of operations (plain dicts, stored as JSON):
                     when the change was written (a conflict if it has changed since).
 - put_indicator     a Topics graph, new or replacing one with the same id.
 - remove_indicator  takes a Topics graph off.
+- import_report     a whole report read from its PDF in the Report Library (models/report_import.py): the edition, and
+                    a stored extraction (by SHA-256) of every table, value and issue, each table with its PDF pages.
 
 `apply` writes the operations into a copy of the live database (utils/versions.py
 handles the copy), tagging every new row with the change id. `check` lists
@@ -29,7 +31,8 @@ from etl.normalize import NULL_TOKENS, parse_value, title_key
 from models import indicators as ind
 from models.repository import VALUE_MEASURE, AnalyticsRepository
 
-OP_LABELS = {"add_table": "New table", "set_cell": "Corrected cell", "put_indicator": "Topics graph", "remove_indicator": "Remove graph"}
+OP_LABELS = {"add_table": "New table", "set_cell": "Corrected cell", "put_indicator": "Topics graph", "remove_indicator": "Remove graph",
+             "import_report": "Imported report"}
 OUTLIER_RATIO = 3.0  # a new value this many times above (or below) the last published one is flagged
 
 
@@ -97,7 +100,7 @@ def table_id_of(op: dict) -> str:
 
 def kind_of(ops: Iterable[dict]) -> str:
     """"data", "graph" or "data + graph", for the request list."""
-    kinds = {"graph" if op["op"].endswith("indicator") else "data" for op in ops}
+    kinds = {"graph" if op["op"].endswith("indicator") else "data" for op in ops}  # import_report is data
     return kinds.pop() if len(kinds) == 1 else "data + graph"
 
 
@@ -115,6 +118,10 @@ def describe(op: dict) -> str:
         return f"Topics graph “{i['title']}” in {i['topic']} ({len(i['lines'])} lines)"
     if op["op"] == "remove_indicator":
         return f"Remove the Topics graph “{op['indicator_id']}”"
+    if op["op"] == "import_report":
+        r, n = op["report"], op["counts"]
+        return (f"Import the {r['report_id']} report “{r['title']}”: {n['tables']} tables, {n['values']:,} values and {n['issues']} "
+                f"issues to review, read from its PDF")
     return op["op"]
 
 
@@ -145,7 +152,23 @@ def check(repo: AnalyticsRepository, ops: list[dict]) -> list[Problem]:
             problems += _check_indicator(repo, op["indicator"])
         elif op["op"] == "remove_indicator" and op["indicator_id"] not in published:
             problems.append(Problem(f"There is no published graph called “{op['indicator_id']}”, so there is nothing to remove. It may already have been removed.", blocking=True))
+        elif op["op"] == "import_report":
+            problems += _check_import(repo, op)
     return problems
+
+
+def _check_import(repo: AnalyticsRepository, op: dict) -> list[Problem]:
+    """An imported report needs a new edition id, and at least one table read from its PDF."""
+    out, report = [], op["report"]
+    if report["report_id"] in set(repo.get_report_documents()["report_id"].to_list()):
+        out.append(Problem(f"The edition {report['report_id']} is already published, so this report can't be imported under that id.", blocking=True))
+    if not op["counts"]["tables"]:
+        out.append(Problem("No tables were found in this PDF, so there is nothing to import. Tables need a caption such as "
+                           "\"Table 2.3\" and ruling lines (or clear columns) to be read.", blocking=True))
+    if op["counts"]["issues"]:
+        out.append(Problem(f"The reader flagged {op['counts']['issues']} issue(s) while reading the PDF (they'll be listed on Data "
+                           "Quality). Check the tables they mention against the PDF before approving."))
+    return out
 
 
 def _check_table(repo: AnalyticsRepository, op: dict, existing_tables: set[str]) -> list[Problem]:
@@ -234,12 +257,49 @@ def _series(c: dict) -> str:
 # --- applying ---------------------------------------------------------------------------
 
 
-def apply(con: duckdb.DuckDBPyConnection, ops: list[dict], change_id: str) -> str:
-    """Write `ops` into `con` (a fresh copy of the live data). Returns a one-line summary."""
+def apply(con: duckdb.DuckDBPyConnection, ops: list[dict], change_id: str, load_extraction=None) -> str:
+    """Write `ops` into `con` (a fresh copy of the live data). Returns a one-line summary.
+
+    `load_extraction(sha)` returns a stored report extraction (models/report_import.py), for import_report operations.
+    """
     for op in ops:
+        if op["op"] == "import_report":
+            if load_extraction is None:
+                raise ChangeConflict("This request imports a report, but the extracted tables can't be read here.")
+            _apply_import(con, op, change_id, load_extraction)
+            continue
         {"add_table": _apply_table, "set_cell": _apply_cell, "put_indicator": _apply_indicator,
          "remove_indicator": _apply_removal}[op["op"]](con, op, change_id)
     return "; ".join(describe(op) for op in ops)
+
+
+def _apply_import(con: duckdb.DuckDBPyConnection, op: dict, change_id: str, load_extraction) -> None:
+    """A whole report: its edition, tables (with their PDF pages), values and issues, written as the original load wrote them."""
+    import polars as pl
+
+    try:
+        data = load_extraction(op["extraction"])
+    except ValueError as exc:
+        raise ChangeConflict(str(exc)) from exc
+    report = data["report"]
+    if report["report_id"] != op["report"]["report_id"]:
+        raise ChangeConflict("The stored extraction belongs to a different edition than this request.")
+    if con.execute("SELECT 1 FROM hds_reports WHERE report_id = ?", [report["report_id"]]).fetchone():
+        raise ChangeConflict(f"The edition {report['report_id']} was published since this request was made.")
+    con.execute("INSERT INTO hds_reports (report_id, fiscal_year, title, source_file, page_count, sha256, extracted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [report["report_id"], report["fiscal_year"], report.get("title"), report.get("source_file") or "",
+                 report.get("page_count"), report.get("sha256") or None, datetime.now()])
+    for table, rows, extra in (("hds_tables", data["tables"], {"source": "pdf", "change_id": change_id}),
+                               ("hds_values", data["values"], {"change_id": change_id}),
+                               ("hds_issues", data["issues"], {})):
+        if not rows:
+            continue
+        frame = pl.DataFrame(rows, infer_schema_length=None).with_columns(*[pl.lit(v).alias(k) for k, v in extra.items()])
+        con.register("cx_import_rows", frame.to_arrow())
+        try:
+            con.execute(f"INSERT INTO {table} BY NAME SELECT * FROM cx_import_rows")  # fixed table names, not input
+        finally:
+            con.unregister("cx_import_rows")
 
 
 def _apply_table(con: duckdb.DuckDBPyConnection, op: dict, change_id: str) -> None:

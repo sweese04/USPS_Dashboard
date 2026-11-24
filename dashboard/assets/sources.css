@@ -38,3 +38,33 @@
 @media (max-width: 760px) {
   .source-item { grid-template-columns: 1fr; grid-template-areas: "head" "meta" "actions"; }
 }
+
+/* The in-dashboard viewer (pages/viewer.py): PDF.js in a frame that fills the window below the header. */
+.viewer-page .page-header { align-self: stretch; }
+.viewer-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.viewer-actions .viewer-btn { flex: none; text-decoration: none; display: inline-flex; align-items: center; }
+.pdf-stage { padding: 0; overflow: hidden; }
+.pdf-frame { display: block; width: 100%; height: calc(100vh - 230px); min-height: 560px; border: 0; background: #525659; }
+.viewer-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+/* The Report Library: unreviewed reports, and the reviewers' alert in the top bar. */
+.unreviewed-badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 12px;
+  font-size: 13px; font-weight: 700; color: #6b4a00; background: #fff3cd; border: 1px solid #e8c766;
+}
+.review-alert { color: #6b4a00 !important; background: #fff3cd !important; border-color: #e8c766 !important; font-weight: 700; text-decoration: none; }
+.review-alert[hidden] { display: none !important; }
+
+/* The Report Library's Template tab. */
+.template-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.template-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.8); border: 1px solid var(--line-strong);
+}
+.template-title { margin: 0; font-size: 16px; color: var(--navy); }
+.template-file { font-size: 12.5px; color: var(--ink-3); font-family: ui-monospace, Consolas, monospace; }
+.template-actions { display: flex; gap: 8px; margin-top: auto; padding-top: 6px; }
+.template-actions .template-btn { flex: none; text-decoration: none; display: inline-flex; align-items: center; }
+.template-rules { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.template-rules li { line-height: 1.5; color: var(--ink); }
+.rule-why { color: var(--ink-3); font-style: italic; }

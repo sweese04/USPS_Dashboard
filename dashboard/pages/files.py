@@ -28,6 +28,7 @@ from flask import current_app, session
 from auth import google
 from dashboard.auth import audit, can, current_user
 from dashboard.components import Subpage, about_card, callout, data_table, page_header, panel, subpages
+from dashboard.sources_view import viewer_href
 from dashboard.google_auth import drive_tokens
 from dashboard.library_view import clean_figure
 from dashboard.state import library
@@ -431,8 +432,14 @@ def _detail(store, user, item: Item) -> html.Div:
             open_part = [html.P("Graph drafts open in the Graph builder, which is available to Analyst, Reviewer and Root accounts. "
                                 "You can still rename, move or delete this draft.", className="guide-text")]
     elif item.kind == "sheet":
+        actions.append(html.A("Preview in the viewer ↗", href=viewer_href(file=item.id), target="_blank", rel="noopener", className="btn btn-ghost"))
         if can("contribute"):
             actions.append(dcc.Link("Open in Add data →", href=f"/add-data?file={item.id}", className="btn btn-primary"))
+    elif item.kind == "report":
+        # Reports are PDFs: read them in the dashboard's viewer, and share them in the Report Library (no review needed).
+        actions.append(html.A("Open in the viewer ↗", href=viewer_href(file=item.id), target="_blank", rel="noopener", className="btn btn-primary"))
+        if can("publish"):
+            actions.append(dcc.Link("Publish to the Report Library →", href=f"/library?tab=publish&file={item.id}", className="btn btn-ghost"))
     facts = [("Kind", item.kind_label), ("Modified", _when(item.updated_at)), ("Created", _when(item.created_at))]
     if item.size and not item.is_folder:
         facts.append(("Size", _size(item.size)))

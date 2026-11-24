@@ -47,6 +47,11 @@ def library():
     return current_app.extensions["cx_library"]
 
 
+def documents():
+    """The app's `models.documents.DocumentStore` (the Report Library)."""
+    return current_app.extensions["cx_documents"]
+
+
 def uploads_dir() -> Path:
     """Where uploaded spreadsheets are kept (a copy of each, so a request's source can be checked later)."""
     return current_app.extensions["cx_uploads"]

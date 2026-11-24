@@ -27,12 +27,13 @@ from dash import Dash, html
 
 from auth.audit import AuditLog, attach_text_log
 from auth.users import UserStore
-from dashboard import auth, google_auth, privacy, security, sources_view, theme  # noqa: F401  (theme registers the Plotly template)
+from dashboard import auth, google_auth, privacy, security, sources_view, theme, viewer_route  # noqa: F401  (theme registers the Plotly template)
 from dashboard.config import DATA_DIR, Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
 from dashboard.pages import PAGES, required_permission
 from models.publishing import DataService, start_history
 from models.repository import AnalyticsRepository, HdsFilters
+from models.documents import DocumentStore
 from models.library import LibraryStore
 from models.retention import prune_uploads
 from models.sources import SourceLibrary
@@ -126,7 +127,8 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     activity = AuditLog(cfg.audit_db_path, auth.app_secret(cfg))
     activity.prune(cfg.audit_retention_days)
     attach_text_log(cfg.audit_text_log, cfg.audit_retention_days)  # the log's out-of-band copy, appended across restarts
-    data = DataService(db, versions, RequestStore(paths.workspace, audit=activity), repo, audit=activity)
+    data = DataService(db, versions, RequestStore(paths.workspace, audit=activity), repo, audit=activity, imports_dir=paths.uploads / "imports")
+    documents = DocumentStore(paths.workspace, paths.uploads / "published", audit=activity)  # the Report Library
     library = LibraryStore(paths.workspace, paths.uploads / "library", quota_bytes=cfg.library_quota_mb * 1024 * 1024, audit=activity)
     pruned = prune_uploads(paths.uploads, cfg.uploads_retention_days)  # old upload copies and AI chat attachments (not My files)
     if pruned:
@@ -148,8 +150,10 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     auth.init_app(app, cfg, users, activity)
     google_auth.init_app(app, cfg, users)  # Google sign-in and Drive; inert until GOOGLE_CLIENT_ID/SECRET are set
     privacy.init_app(app, cfg)  # the public privacy notice at /privacy
-    sources_view.init_app(app, SourceLibrary(paths.pdfs, repo))  # /source-pdf/<report> and My files downloads (sign-in needed)
-    app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads, cx_library=library)
+    sources_view.init_app(app, SourceLibrary(paths.pdfs, repo, documents=documents))  # /source-pdf, /library/<id>/pdf, downloads
+    viewer_route.init_app(app)  # /pdfjs/: the PDF.js viewer the /viewer page embeds (sign-in needed)
+    app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads, cx_library=library, cx_documents=documents,
+                                 cx_imports=paths.uploads / "imports")
     app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
         permission = required_permission(page)  # checked on the server for the page and each of its callbacks
@@ -181,6 +185,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     app.audit = activity
     app.data = data
     app.library = library
+    app.documents = documents
     app.sources = app.server.extensions["cx_sources"]
     activity.record("server started", category="security", username="system", detail={"data": cfg.data_mode, "version": data.version})
     logger.info("App ready (%s data, version %s: %s)", cfg.data_mode, data.version, db.database_path)

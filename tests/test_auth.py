@@ -39,10 +39,10 @@ class UserStoreTest(unittest.TestCase):
 
     def test_permissions(self):
         can = {role: {p for p in PERMISSIONS if role_can(role, p)} for role in ROLES}
-        self.assertEqual(can["viewer"], {"explore"})
-        self.assertEqual(can["analyst"], {"explore", "workspace", "ai", "contribute"})
-        self.assertEqual(can["reviewer"], {"explore", "workspace", "ai", "contribute", "review"})
-        self.assertEqual(can["admin"], {"explore", "workspace", "ai", "manage_users", "audit"})  # IT: no proposing or approving data
+        self.assertEqual(can["viewer"], {"explore", "publish"})
+        self.assertEqual(can["analyst"], {"explore", "workspace", "ai", "contribute", "publish"})
+        self.assertEqual(can["reviewer"], {"explore", "workspace", "ai", "contribute", "review", "publish"})
+        self.assertEqual(can["admin"], {"explore", "workspace", "ai", "manage_users", "audit", "publish", "manage_library"})  # IT: no proposing or approving data
         self.assertEqual(can["root"], set(PERMISSIONS))
         viewer = self.store.create("vic", PASSWORD, "viewer")
         disabled = self.store.update(viewer.id, active=False)

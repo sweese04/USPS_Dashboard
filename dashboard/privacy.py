@@ -52,7 +52,7 @@ def notice_context(cfg: Settings, provider: providers.Provider | None = None) ->
         "app_name": cfg.app_name,
         "contact": cfg.privacy_contact or "an administrator of this dashboard",
         "audit_days": _days(cfg.audit_retention_days, "indefinitely (no automatic deletion is set)"),
-        "uploads_days": _days(cfg.uploads_retention_days, "indefinitely (no automatic deletion is set)"),
+        "uploads_days": _days(cfg.uploads_retention_days, "until an administrator or root deletes them"),
         "text_log": bool(cfg.audit_text_log),
         "remember": cfg.session_remember,
         "session_hours": cfg.session_hours,
@@ -117,14 +117,18 @@ PAGE = """<!doctype html>
           <tr><td>Files you upload to propose data, and files you attach to the AI assistant.</td>
               <td>So reviewers can check where proposed data came from, and so the assistant can read them.</td><td>{{ uploads_days }}.</td></tr>
           <tr><td>Your saved files (My files): reports, charts, graph drafts and spreadsheets.</td>
-              <td>Your own storage. Only you can open them.</td><td>Until you delete them, or your account is deleted.</td></tr>
+              <td>Your own storage. Only you can open them.</td><td>Until you delete them. If your account is deleted, they move to the GraveYard (below).</td></tr>
+          <tr><td>Reports you publish to the Report Library: the PDF, its title and summary, and your username as its author.</td>
+              <td>So everyone with an account can read them, and knows who wrote them.</td>
+              <td>Until an administrator or root deletes them. You can take your own report out of the library; it is then kept, hidden, with the reason.</td></tr>
           <tr><td>Change requests you write or review, and their comments.</td>
               <td>The record of how the published data changed.</td><td>Kept as part of the data's history; drafts and rejected requests until their author deletes them.</td></tr>
         </tbody>
       </table>
-      <p>When an account is deleted, its saved files, AI attachments and Google Drive connection are deleted with it. Its
-      entries in the activity record and in the history of published changes are kept for the periods above, because they
-      are the evidence of what happened.</p>
+      <p>When an account is deleted, its saved files and AI attachments are moved to the <strong>GraveYard</strong>, a holding area
+      only administrators and root can open, where they are kept until an administrator or root deletes them. Its Google Drive
+      connection is ended. Its reports in the Report Library stay published under its name, and its entries in the activity
+      record and in the history of published changes are kept, because they are the evidence of what happened.</p>
 
       <h2>Cookies and browser storage</h2>
       <ul>
@@ -133,14 +137,15 @@ PAGE = """<!doctype html>
         {% if idle_minutes %}Your sign-in also ends after {{ idle_minutes }} minutes without activity.{% endif %}</li>
         <li><strong>Session storage</strong> in your browser tab holds page state such as your AI assistant conversation and
         chart choices. It is cleared when you sign out or your session ends, and when you close the tab.</li>
-        <li><strong>Local storage</strong> holds one preference: whether the table picker plays sounds.</li>
+        <li><strong>Local storage</strong> holds one preference: whether the table picker plays sounds. The PDF viewer keeps nothing in your browser.</li>
         <li>There are <strong>no</strong> advertising, analytics or tracking cookies, and pages load nothing from other sites (fonts are served by the dashboard itself).</li>
       </ul>
 
       <h2>Who can see it</h2>
       <ul>
-        <li><strong>Administrators</strong> can read the activity record and see who is signed in. Reviewers see the change requests sent to them.</li>
-        <li><strong>Nobody else</strong> can open your saved files, including administrators through the dashboard.</li>
+        <li><strong>Administrators</strong> can read the activity record and see who is signed in. Reviewers see the change requests sent to them, and read reports published to the Report Library.</li>
+        <li><strong>Everyone with an account</strong> can read the reports you publish to the Report Library.</li>
+        <li><strong>Nobody else</strong> can open your saved files, including administrators through the dashboard, unless your account is deleted and they move to the GraveYard.</li>
         <li><strong>AI:</strong> {{ ai }}</li>
         {% if google_login or google_drive %}
         <li><strong>Google:</strong>{% if google_login %} if you sign in with Google, Google confirms your identity to the dashboard.{% endif %}{% if google_drive %} If you connect Google Drive, the dashboard can see only the files it saves there, and only when you choose to save one.{% endif %} Google handles that information under its own privacy policy.</li>

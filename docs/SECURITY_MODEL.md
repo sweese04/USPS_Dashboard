@@ -53,6 +53,8 @@ Last full review: **2026-11-23** (whole codebase, then cookies, browser exposure
 | The activity log | `data/audit.db`, `logs/audit.log` | The evidence of who did what |
 | The secret key | `SECRET_KEY` or `data/.secret_key` | Signs cookies, keys the log's HMAC chain, encrypts Drive tokens |
 | Each user's files | `data/uploads/library/<user id>/`, `data/workspace.db` | Private work (reports, sheets, charts) |
+| Published reports (Report Library) | `data/uploads/published/<sha256>.pdf`, `data/workspace.db` (`documents`) | Shared with every account; must not change after publishing |
+| Deleted accounts' files (GraveYard) | `data/uploads/library/<graveyard id>/` | Other people's private work, kept until an administrator deletes it |
 | Personal data about staff | `data/users.db`, `data/audit.db`, `logs/audit.log`, `data/uploads/` | Names, emails, IP addresses, activity, AI prompts (section 12) |
 | Change requests and uploads | `data/workspace.db`, `data/uploads/` | Proposed data, which may be unpublished |
 | AI provider credentials | `.env` (`ANTHROPIC_API_KEY`, `AI_API_KEY`) | Spend and data egress |
@@ -112,7 +114,7 @@ Every HTTP request passes these steps in order. Each step names where it lives.
 
 | # | Step | Where | Refusal |
 |---|---|---|---|
-| 1 | **Size limit.** Bodies over `MAX_REQUEST_MB` (default 32) are refused before being read into memory | `security.init_app` (`MAX_CONTENT_LENGTH`, `too_large`) | 413, logged `security / oversized request` |
+| 1 | **Size limit.** Bodies over `MAX_REQUEST_MB` (default 48) are refused before being read into memory | `security.init_app` (`MAX_CONTENT_LENGTH`, `too_large`) | 413, logged `security / oversized request` |
 | 2 | **Client address.** With `BEHIND_PROXY=true`, `ProxyFix(x_for=1, x_proto=1, x_host=1)` takes the address from the proxy's header. Otherwise `X-Forwarded-For` is ignored, so it can't be spoofed to dodge throttles | `security.init_app` | |
 | 3 | **Cross-site refusal.** Any non-GET/HEAD/OPTIONS request whose `Origin` names another host, whose `Origin` is `null`, or which the browser marks `Sec-Fetch-Site: cross-site` | `security.refuse_cross_site` | 403, logged `security / cross-site request` |
 | 4 | **Public assets skip the session lookup.** `/assets/*` is served without loading a user (nothing private lives there) | `auth.require_login` | |
@@ -134,14 +136,15 @@ Set on every response by `security.headers`:
 | Header | Value | Defends against |
 |---|---|---|
 | `Content-Security-Policy` (HTML only) | `default-src 'self'`; `script-src 'self' 'unsafe-eval'` plus a `sha256` hash for each inline script **in that response**; `style-src 'self' 'unsafe-inline'`; `font-src 'self' data:` (fonts are self-hosted, so no other site is named); `img-src 'self' data: blob:`; `connect-src 'self'`; `worker-src 'self' blob:`; `object-src 'none'`; `base-uri 'self'`; `form-action 'self'`; `frame-ancestors 'none'` | XSS (an injected `<script>` or `onclick` won't run), data exfiltration (`connect-src`, `form-action`), clickjacking |
-| `X-Frame-Options` | `DENY` | Clickjacking in older browsers |
+| `X-Frame-Options` | `DENY`; `SAMEORIGIN` only for `/pdfjs/` (the PDF viewer the dashboard's own /viewer page frames) | Clickjacking in older browsers |
+| CSP `frame-ancestors` | `'none'`; `'self'` only for `/pdfjs/` pages | Other sites framing any page; only the viewer can be framed, only by the dashboard |
 | `X-Content-Type-Options` | `nosniff` | MIME sniffing of uploads or downloads |
 | `Referrer-Policy` | `same-origin` | Leaking URLs to other sites |
 | `Cross-Origin-Opener-Policy` / `-Resource-Policy` | `same-origin` | Cross-window attacks, other sites embedding responses |
 | `Permissions-Policy` | camera, microphone, geolocation, payment, usb, interest-cohort all off | Abuse of browser features |
 | `Strict-Transport-Security` | `max-age=31536000; includeSubDomains`, **only when `SESSION_COOKIE_SECURE=true`** | Downgrade to HTTP |
 | `Cache-Control: no-store`, `Pragma: no-cache` | everything except `/assets/`, `/_dash-component-suites/`, `/_favicon.ico` and the report PDFs | Pages and data left in a shared computer's cache |
-| `Cache-Control: private, max-age=3600` | `/source-pdf/...` (the published HDS report PDFs) | Re-downloading a 400-page report for every page link; never kept in a shared cache |
+| `Cache-Control: private, max-age=3600` | `/source-pdf/...`, `/library/...` (report PDFs) and `/pdfjs/...` (the viewer's code) | Re-downloading a 400-page report for every page link; never kept in a shared cache |
 | `Server` | none: removed by the app, and waitress runs with `ident=""` so it doesn't add `Server: waitress` (`app.py:SERVER_IDENT`) | Fingerprinting |
 | `Clear-Site-Data` | `"cache", "storage"` on `/logout` only | The next person at a shared computer reading what the last one left (section 12.2) |
 
@@ -263,6 +266,9 @@ accounts have no permissions at all (`User.can`).
 | `manage_admins` | | | | | ✓ | Create, change, remove admin and root accounts; approve own requests |
 | `rollback` | | | | | ✓ | Make an earlier data version live |
 | `audit` | | | | ✓ | ✓ | Activity log, end others' sessions, `/healthz` details |
+| `publish` | ✓ | ✓ | ✓ | ✓ | ✓ | Publish a PDF to the Report Library's user reports (no review needed; marked ★ Unreviewed) |
+| `publish_annual` | | | | | ✓ | Add an annual report to the Report Library, and import its tables |
+| `manage_library` | | | | ✓ | ✓ | Remove, restore or delete any published report; open and delete GraveYard files |
 
 ### 5.2 Page permissions (`PERMISSION` in each `dashboard/pages/*.py`)
 
@@ -273,6 +279,8 @@ accounts have no permissions at all (`User.can`).
 | AI assistant | `/assistant` | `ai` |
 | Overview, Table Explorer, Compare, Future Insights, Data Quality | `/overview`, `/tables`, `/compare`, `/insights`, `/quality` | `workspace` (default) |
 | Requests, Graph builder, Add data | `/requests`, `/builder`, `/add-data` | `contribute` |
+| Report Library | `/library` | `explore` (finer checks per action, section 5.3) |
+| Viewer | `/viewer` | `explore` (and the file must be one the account may open, section 5.3) |
 | Users | `/users` | `manage_users` |
 | Activity log | `/audit` | `audit` |
 
@@ -303,6 +311,14 @@ Callbacks can be fired directly over HTTP, so a disabled button is never the pro
 | Tab-added callbacks | Context lines, tab badges, Requests' list tabs, Add data's step advance: registered through the page's `PermissionGatedApp`, so gated like the rest of the page (`tests/test_subpages.py`) | the page modules |
 | Deleting an account | Also deletes that account's My files, AI attachments and Google Drive connection (revoked at Google) | `pages/users.py:manage`, `auth/users.py` CLI, `models/retention.py:purge_account` |
 | Report PDFs (`/source-pdf/<key>`) | Needs a session (`require_login`) and `explore` (every role); the key is only compared with the library's own keys (report ids, or `file-<hash>` for unextracted PDFs) and the file is found by the name recorded at extraction, directly inside `SOURCE_PDF_DIR`, `.pdf` only; open/download logged once per file (not per range request) | `dashboard/sources_view.py`, `models/sources.py:SourceLibrary` |
+| Report Library | Publish: `publish` (user reports) or `publish_annual` (annual). Mark reviewed: `review`. Remove (hide, kept with a reason): the author, or `manage_library` (annual: root). Restore, delete: `manage_library` (annual: root). All checked in `DocumentStore`, whatever the page shows | `models/documents.py` |
+| Extracting a report's tables | `contribute` (annual reports: `publish_annual`); the result is only a **draft change request**, reviewed like any data change | `pages/report_library.py:extract`, `models/report_import.py` |
+| Report templates (`/library/template/<name>`) and Check a PDF | Templates: `explore`, a fixed list of three names (anything else 404), downloads logged. Check: reads one of the account's own My files (`LibraryStore`) or an upload (same PDF validation and size limit as publishing) in an owner-only background job, in a temporary folder that's removed afterwards; nothing is stored or published | `sources_view.report_template`, `models/report_template.py`, `pages/report_library.py` |
+| Library PDFs (`/library/<id>/pdf`) | `explore` for published reports; removed ones only `manage_library`; logged once per file | `sources_view.library_pdf` |
+| GraveYard (`/files/graveyard/<id>/download`, Users → GraveYard, `/viewer?grave=`) | `manage_library`, through `LibraryStore.as_graveyard(actor, graveyard)`: the one sanctioned way to reach files that aren't the actor's own, and only a deleted account's | `models/library.py`, `pages/users.py`, `sources_view.graveyard_file` |
+| The viewer (`/viewer?doc=|pub=|file=|grave=`) | Every query value is checked before anything is shown: the source report must be one the library knows; a My files item the account's own; a library report published (or the viewer an administrator); GraveYard needs `manage_library`. PDF.js then loads the file from the same routes the Download buttons use, which check again | `pages/viewer.py` |
+| Reviewers' alert (top bar) | A shell callback (no page permission behind it), so it checks `review` itself and shows nothing to anyone else | `layout.review_alert` |
+| GraveYard system account | Disabled (can't sign in), unusable password, not counted or listed as a person; can't be changed, enabled, reset or deleted; its username is reserved | `auth/users.py:graveyard`, `is_system` |
 | My files downloads (`/files/item/<id>/download`) | Owner only, through `LibraryStore.read_bytes(current_user, id)` (someone else's id is "not found"); downloads by default, opens in the browser (`?inline=1`) only when the item really is a PDF; logged | `dashboard/sources_view.py:my_file` |
 
 ---
@@ -328,7 +344,12 @@ The data works like a git repository, and **the served database is never written
 7. **SQL injection.** Every query binds values with `?`. The only formatted SQL fragments are fixed strings
    (`MEASURE_SQL`, `HdsFilters.where()` clauses, fixed column names in migrations, `?` placeholder lists, the keys of
    `LibraryStore._update` which come from its own callers). **Rule:** all HDS SQL lives in `models/repository.py`.
-8. **The retired ETL** (`etl/load_hds.py`) refuses to run once `data/versions/CURRENT` exists (`--force` overrides),
+8. **Importing a report's tables** (`models/report_import.py`): the extraction runs on a stored, fingerprinted PDF and is
+   saved once, gzipped, under its own SHA-256; the change request carries only that fingerprint. At approval the
+   extraction is read back and **re-verified against its fingerprint** (a changed file refuses to publish), the edition
+   must still be new, and its rows are written to the copy like any other change, tagged with the change id. Imported
+   tables keep their PDF pages, so their sources link straight to them.
+9. **The retired ETL** (`etl/load_hds.py`) refuses to run once `data/versions/CURRENT` exists (`--force` overrides),
    so it can't overwrite the history.
 
 ---
@@ -340,13 +361,17 @@ user), slider values, file contents and file names. What the code does with each
 
 | Input | Handling | Where |
 |---|---|---|
-| Request bodies | `MAX_REQUEST_MB` (default 32) | `security.init_app` |
+| Request bodies | `MAX_REQUEST_MB` (default 48: room for a whole report PDF) | `security.init_app` |
 | Uploads (Add data, assistant, My files) | Size re-checked on the server (Add data and assistant 20 MB, My files 25 MB per file plus a per-user quota, `LIBRARY_QUOTA_MB`); extension allow-list (`.csv .txt .tsv .xlsx .xlsm`, plus `.pdf` in My files, which must start with `%PDF-`); malformed base64 refused | `pages/add_data.py`, `pages/assistant.py:attach`, `pages/files.py:_upload` |
 | Excel files | Zip checked **before** opening: unpacked size ≤ 200 MB and compression ratio ≤ 200 (decompression bombs); at most 50 sheets; `defusedxml` installed so openpyxl parses without entity expansion; grids capped at 2,000 rows × 60 columns | `models/tabular.py` |
 | File names | `safe_name`: base name only, `[A-Za-z0-9._ -]`, at most 100 characters; the resolved path must sit directly in the chat folder | `dashboard/assistant.py:safe_name`, `_Tools._path` |
 | Chat id (session storage) | Must be 32 hex characters; folder is `uploads/assistant/<user id>/<chat id>/` | `assistant.chat_folder` |
 | My files ids and names | Ids looked up with `owner_id`; names are labels only; bytes are stored under random names (`<user id>/<uuid>.bin`) | `models/library.py` |
 | Numbers that size work | Clamped server-side (forecast horizon 1–10, audit export ≤ 50,000 rows, grid caps) | `models/forecast.py`, `assistant._horizon`, `insights._horizon_value`, `auth/audit.py:query` |
+| PDFs published or added as annual reports | Must start `%PDF-` **and** open with pypdfium2 (page count); at most 36 MB through the page (`MAX_REQUEST_MB` is 48 for the base64 upload); stored under their SHA-256, never under the uploaded name | `models/documents.py:pdf_pages`, `pages/report_library.py` |
+| Annual edition id | `[A-Za-z0-9][A-Za-z0-9_-]{1,31}`, unique, and not the `UR-` prefix kept for user-report imports | `models/documents.py`, `pages/report_library.py` |
+| Viewer query (`doc`, `pub`, `file`, `grave`, `page`) | Ids parsed as integers, report keys matched against the library's own, page clamped 1–99,999; the frame's address is built on the server with the PDF URL percent-encoded | `pages/viewer.py` |
+| `/pdfjs/<path>` | Served only from `dashboard/static/pdfjs` (`send_from_directory` / `safe_join`); HTML read and returned whole so it gets the CSP | `dashboard/viewer_route.py` |
 | Report key in `/source-pdf/<key>` | Regex `[A-Za-z0-9_.-]{1,64}`, then matched against the library's own keys; a slash can't reach the route (it falls through to Dash's "Page not found"); never joined onto a path | `models/sources.py:KEY_RE`, `SourceLibrary.document` |
 | Links in the AI chat (from session storage) | Only exact source-PDF or My files download addresses become plain links; other links must be in-app paths (`dcc.Link`); anything else is dropped | `pages/assistant.py:PDF_LINK` |
 | `?tab=` in the URL | Only compared with the page's own tab keys; anything else opens the first tab. Never rendered or used to build anything. Logged (clipped) with the page visit | `components.subpages` |
@@ -364,6 +389,7 @@ user), slider values, file contents and file names. What the code does with each
 |---|---|---|
 | Dash pages | React/Dash escape all text; `dcc.Markdown` doesn't render raw HTML; `dangerously_allow_html` is never used | everywhere |
 | Login and setup pages | Jinja autoescape via `render_template_string` | `dashboard/auth.py:PAGE` |
+| PDFs in the viewer | PDF.js renders them itself with **PDF scripting off** (a PDF's JavaScript never runs), saved preferences ignored, links inside a PDF opened in a new tab, and an in-memory stand-in for browser storage; it only opens same-origin URLs | `scripts/fetch_pdfjs.py` → `static/pdfjs/web/cx-viewer.js` |
 | Source links in tables | DataTable markdown with `html: False` (no raw HTML), links built on the server from report ids and page numbers | `sources_view.markdown_pdf_link` |
 | PDF reports | Every interpolated value HTML-escaped before headless Chrome renders it (matters because Chrome runs with `--allow-file-access-from-files`); Chrome gets an argument list, no shell, and fixed temp paths | `dashboard/report_pdf.py`, `utils/chrome_pdf.py` |
 | CSV export (activity log) | Cells starting with `= + - @` are escaped so Excel won't run them as formulas (CWE-1236) | `pages/audit.py` |
@@ -408,6 +434,8 @@ flagged; scanned values that aren't on the sheet are flagged as ungrounded.
 | `data/uploads/` | Copies of uploaded spreadsheets, assistant attachments, My files bytes | Random file names for My files; never served as web content; upload copies and attachments pruned after `UPLOADS_RETENTION_DAYS` (default 365) |
 | `logs/audit.log` | Text copy of the activity log (includes usernames and IP addresses) | Appended, rotated at midnight, kept `AUDIT_RETENTION_DAYS` files |
 | `data/versions/` | Every published version | Read-only while served |
+| `data/uploads/published/` | Report Library PDFs, named by SHA-256 | Can't be edited in place; a deleted report's file goes only when nothing else uses it and its tables were never imported |
+| `data/uploads/imports/` | Report extractions for change requests (gzipped JSON, named by SHA-256) | Verified against the name at approval |
 | `pdf/` (`SOURCE_PDF_DIR`) | The published HDS report PDFs | Gitignored; served only to signed-in people, read-only; SHA-256 checked against the value recorded at extraction (Overview → PDF library shows any mismatch) |
 | `.env` | AI keys, Google client secret | Gitignored; `.env.example` has no values |
 | `accounts.txt` | Seeded passwords in plain text (from `scripts/seed_accounts.py`) | Gitignored. **Delete after handing out passwords** |
@@ -454,14 +482,16 @@ The HDS figures are aggregate survey data. The personal data in the system is ab
 | Activity: sign-ins, page visits, controls used (names only, never typed values), with IP, browser, session | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` (365) | Security and accountability |
 | AI prompts (first 2,000 characters), attachment names and SHA-256, tool arguments | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
 | AI-lock evidence | `data/users.db` | Until unlocked | Administrator review |
-| Upload copies (Add data) and AI attachments | `data/uploads/`, `data/uploads/assistant/<user>/` | `UPLOADS_RETENTION_DAYS` (365), pruned at start-up | Request provenance; the assistant reads them |
+| Upload copies (Add data) and AI attachments | `data/uploads/`, `data/uploads/assistant/<user>/` | Until an administrator or root deletes them (`UPLOADS_RETENTION_DAYS` = 0 by default; set days to prune at start-up) | Request provenance; the assistant reads them |
+| Published reports: the PDF, title, summary, author's username | `data/uploads/published/`, `data/workspace.db` | Until an administrator or root deletes them (the author can only hide one) | Shared reading |
 | My files | `data/uploads/library/<user>/`, `data/workspace.db` | Until the user deletes them, or the account is deleted | The user's own storage |
 | Change requests | `data/workspace.db`, `hds_changes` | Permanent (the data's history); drafts/rejected until deleted by the author | Accountability for data changes |
 
-**Deleting an account** (Users page or `python -m auth.users delete`) also deletes its My files (rows and bytes), its AI
-attachments, and its Google Drive connection (the refresh token is revoked at Google, then forgotten)
-(`models/retention.py:purge_account`; the result is in the "delete account" log entry). Kept on purpose: its activity-log
-entries (evidence, for the retention period) and the change requests it wrote or reviewed. Account ids are never reused.
+**Deleting an account** (Users page or `python -m auth.users delete`) moves its My files and AI attachments to the
+**GraveYard** system account, in a folder named after it, where administrators and root review them and delete them for
+good when they choose; its Google Drive connection is revoked at Google and forgotten (`models/retention.py:retire_account`;
+the result is in the "delete account" log entry). Kept as they were: its activity-log entries, the change requests it wrote
+or reviewed, and its published reports. Account ids are never reused.
 
 ### 12.2 Cookies and browser storage
 
@@ -469,7 +499,7 @@ entries (evidence, for the retention period) and the change requests it wrote or
 |---|---|---|
 | Cookie `cx_session` / `__Host-cx_session` | Sign-in (section 4.3). The only cookie; strictly necessary; `HttpOnly`, `SameSite=Lax` | Sign-out; browser close (unless `SESSION_REMEMBER=true`) |
 | Session storage | Page state: the **AI assistant conversation** (prompts, step summaries, charts that may hold attached-file data), attachments pending, the open My files folder, command-hub picks, chart types, report options | Sign-out (`Clear-Site-Data`, over HTTPS or on localhost), the sign-in page (`assets/signin.js`, which acts only on `<body data-clear-storage>`), a 401 from a timed-out session (`assets/auth.js`), closing the tab |
-| Local storage | `cx-hub-sound`: the command hub's sound on/off | Never (not personal) |
+| Local storage | `cx-hub-sound`: the command hub's sound on/off. The PDF viewer would keep a viewing history here; it gets an in-memory stand-in instead | Never (not personal) |
 
 No analytics, advertising or tracking cookies or scripts, and no third-party requests from pages.
 
@@ -551,6 +581,11 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 | 26 | Every signed-in account received the whole callback map, admin pages included | Info | **fixed** | `/_dash-dependencies` trimmed by permission |
 | 27 | Ended sessions (IP, browser) were deleted only when an admin opened the Activity log | Low | **fixed** | `prune_sessions` also at start-up |
 | 28 | Dash's script URLs carry library version numbers (`?v=...`) | Info | accepted | Cache-busting Dash needs; versions are also public in `requirements.txt` |
+| 30 | User-published PDFs are visible to everyone before any review | Info | accepted | Decided: publishing changes no data, so it isn't held back; the ★ Unreviewed mark and the reviewers' alert make the status obvious; anyone can be removed by its author or an administrator |
+| 31 | Administrators and root can open deleted accounts' files (GraveYard) | Info | accepted | Decided, so nothing is lost when someone leaves; reached only through `as_graveyard`, every open and delete logged; stated on the privacy notice |
+| 32 | Files are kept until an administrator deletes them (`UPLOADS_RETENTION_DAYS` 0, published reports, GraveYard) | Info | accepted | Decided for the long-lived archive; storage grows; set a retention period if a records policy requires one |
+| 33 | Published and uploaded PDFs aren't sanitised (active content, embedded files) or virus-scanned | Low | open | PDF.js runs with scripting off and same-origin only, which covers reading in the dashboard; downloads are opened elsewhere. Add pikepdf stripping and/or a ClamAV scan at publish if PDFs come from outside the organisation |
+| 34 | `MAX_REQUEST_MB` raised from 32 to 48 for whole report PDFs | Low | accepted | Still refused before being read into memory; lower it if no large uploads are needed |
 | 29 | Report PDFs are served as they are (a PDF can contain scripts or links) | Low | accepted | They're the published USPS reports, placed in `SOURCE_PDF_DIR` by an administrator (never uploads); browsers' PDF viewers sandbox them; the fingerprint check flags a replaced file |
 
 ### Carried over from the 2026-10-28 audit
@@ -585,6 +620,7 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 | Assistant permissions, can't approve, injection can't trigger actions, request numbers, chat ids, viewers refused | `tests/test_assistant.py` |
 | Lock on injection, locked sign-in, admin review and unlock, role ceilings for unlock, own words never lock | `tests/test_ai_lock.py` |
 | My files owner isolation, quota | `tests/test_library.py` |
+| Report Library store and roles, annual root-only, PDF validation, remove/restore/delete rules, file stored once; extraction → draft request with pages, tampered extraction refused at approval, imported tables' sources and PDF; library lists by role and the reviewers' alert; publishing only your own files; the viewer's access checks; PDF.js served with scripting off and framed only by the dashboard; GraveYard transfer, admin-only access, system-account rules | `tests/test_report_library.py`, `tests/test_privacy.py` |
 | Cookie lifetime and `__Host-` name, `Clear-Site-Data` and storage clearing, monitoring notice, `/privacy` content and escaping, no third-party requests, trimmed callback map, audit text log appended across restarts, account clean-up, upload and session retention, no `Server` header | `tests/test_privacy.py` |
 | Change requests: author/reviewer rules, conflicts, publish and rollback | `tests/test_changes.py` |
 
@@ -599,6 +635,8 @@ Newest first. One line per change to how security is handled: date, what changed
 
 | Date | Change | Where |
 |---|---|---|
+| 2026-11-24 | Report template: `/library/template/<name>` (fixed names, `explore`, logged) and Check a PDF (owner-only job, own files or a validated upload, temporary folder, nothing kept) | `models/report_template.py`, `dashboard/sources_view.py`, `dashboard/pages/report_library.py` |
+| 2026-11-24 | Report Library, report import, in-dashboard viewer, GraveYard: new permissions `publish` (all), `publish_annual` (root), `manage_library` (admin, root); `DocumentStore` checks every action; PDFs validated (header + opens) and stored by SHA-256; table import only as a draft change request, its extraction stored by SHA-256 and re-verified at approval; `/library/<id>/pdf` (removed reports admin-only) and `/files/graveyard/<id>/download` (`manage_library` via `as_graveyard`); `/viewer` re-checks every query value; PDF.js self-hosted (pinned by SHA-256) with scripting off, no browser storage, same-origin files only, framed only by the dashboard (`/pdfjs/`: X-Frame-Options SAMEORIGIN, frame-ancestors 'self'; everything else still DENY/'none'); reviewers' alert checks `review` itself; deleted accounts' files go to the GraveYard system account (disabled, reserved, unchangeable) instead of being deleted; `UPLOADS_RETENTION_DAYS` default 0; `MAX_REQUEST_MB` default 48. Section 14 items 30–34 | `models/documents.py`, `models/report_import.py`, `models/library.py`, `auth/users.py`, `dashboard/pages/report_library.py`, `dashboard/pages/viewer.py`, `dashboard/viewer_route.py`, `dashboard/sources_view.py`, `dashboard/security.py` |
 | 2026-11-23 | Sources and report PDFs: `/source-pdf/<key>` (session + `explore`, key matched against the library's own, file found by its recorded name inside `SOURCE_PDF_DIR`, private 1-hour caching, logged once per file) and `/files/item/<id>/download` (owner-only via `LibraryStore`, inline only for real PDFs); source links in DataTables as markdown without HTML; chat links restricted to exact Flask addresses or in-app paths; report PDFs' SHA-256 checked against extraction | `dashboard/sources_view.py`, `models/sources.py`, `dashboard/security.py`, `dashboard/pages/assistant.py`, `tests/test_sources.py` |
 | 2026-11-23 | Sub-page tabs on every page: one clientside callback in the shell shows and hides panels already drawn for the account (no server action, generic pattern ids, so it's in every role's callback map and reveals nothing); `?tab=` treated as untrusted; role-dependent tabs left out of the layout entirely; every callback the tabs added is gated by the page's permission. No change to who can open a page or run an action | `dashboard/components.py`, `dashboard/layout.py`, `dashboard/assets/subpages.js`, `tests/test_subpages.py` |
 | 2026-11-23 | Privacy and browser fixes (section 14, items 18–27): audit text copy in its own appended, rotated `logs/audit.log`; browser storage cleared at sign-out (`Clear-Site-Data`, `signin.js`, `auth.js`); public `/privacy` notice and sign-in monitoring notice; no `Server` header; account deletion removes My files, AI attachments and the Drive connection; `UPLOADS_RETENTION_DAYS`; browser-session cookie by default and `__Host-` over HTTPS; self-hosted fonts and a CSP naming only `'self'`; callback map trimmed by permission; ended sessions pruned at start-up. Section 12 rewritten | `auth/audit.py`, `dashboard/auth.py`, `dashboard/privacy.py`, `dashboard/security.py`, `models/retention.py`, `app.py`, `tests/test_privacy.py` |

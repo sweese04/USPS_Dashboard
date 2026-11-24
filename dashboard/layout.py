@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import dash
+from flask import current_app
 from dash import ALL, MATCH, ClientsideFunction, Dash, Input, Output, State, dcc, html
 
 from dashboard import auth
@@ -44,6 +45,9 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
                                     dcc.Link(f"Data v{version}", id="version-chip", href="/versions", className="topbar-meta version-chip",
                                              title="The version of the data everyone is seeing now. Select it to see the full version history."),
                                     html.Span(id="last-refreshed", className="topbar-meta"),
+                                    # Reviewers: published user reports no reviewer has read yet (filled by `review_alert`).
+                                    html.A(id="review-alert", href="/library?tab=review", className="topbar-meta review-alert", hidden=True,
+                                           title="Reports published to the Report Library that no reviewer has read yet"),
                                     html.Button("↻ Refresh data", id="refresh-btn", className="btn btn-ghost btn-small topbar-refresh", n_clicks=0,
                                                 title="Reload every page's numbers from the newest published version of the data"),
                                     _account_menu(),
@@ -176,6 +180,20 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
         data.sync(force=True)
         version = data.version
         return (token or 0) + 1, f"Updated {datetime.now():%H:%M:%S}", version, f"Data v{version}"
+
+    @app.callback(
+        Output("review-alert", "children"),
+        Output("review-alert", "hidden"),
+        Input("version-poll", "n_intervals"),
+        Input("url", "pathname"),
+    )
+    def review_alert(_n, _path):
+        """Every 30 s and on each page -> for reviewers only, how many published user reports await a review (the shell's
+        callbacks aren't gated by a page's permission, so this checks `review` itself and shows nothing to anyone else)."""
+        if not auth.can("review"):
+            return None, True
+        count = current_app.extensions["cx_documents"].unreviewed_count()
+        return (f"★ {count} report{'s' if count != 1 else ''} to review" if count else None), not count
 
     @app.callback(
         Output("version-banner", "hidden"),

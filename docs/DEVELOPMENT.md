@@ -44,12 +44,14 @@ USE_MOCK_DB=true .venv/Scripts/python.exe app.py            # synthetic data, ht
 .\start.bat [mock] [nollm]  /  .\stop.bat  /  .\restart.bat # background server on Windows (logs/app.*.log)
 
 # Check
-.venv/Scripts/python.exe -m unittest discover -s tests      # 277 tests, ~60 s, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # 291 tests, ~60 s, must stay green
 .venv/Scripts/python.exe scripts/docstring_check.py         # public code without a docstring
 .venv/Scripts/python.exe scripts/csp_check.py               # with serve_check running: CSP, fonts, third-party requests, storage cleared at sign-out
 .venv/Scripts/python.exe scripts/browser_exposure_check.py  # what a browser receives: the decoded cookie, headers, the callback map
 .venv/Scripts/python.exe scripts/subpages_check.py --flows  # every page's tabs in Chrome, plus the tab-linked interactions
 .venv/Scripts/python.exe scripts/fetch_fonts.py             # re-download the self-hosted fonts (only to change weights)
+.venv/Scripts/python.exe scripts/fetch_pdfjs.py             # re-download PDF.js for the viewer (pinned version and SHA-256)
+.venv/Scripts/python.exe scripts/build_report_template.py   # rebuild the report templates and prove they extract (needs LibreOffice)
 .venv/Scripts/python.exe scripts/screenshots.py             # with serve_check running: every page to screenshots/
 .venv/Scripts/python.exe scripts/assistant_trial.py         # the AI assistant against the configured model, on mock data
 ```
@@ -126,6 +128,10 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **A built-in Topics graph (code)** | Low | Add an `Indicator` to `INDICATORS` in `models/indicators.py` (and `ABOUT` text) | `catalog()` inserts code-only graphs after their topic's last graph until a reviewer edits or removes them |
 | **A page** | Low | New `dashboard/pages/<name>.py` + one entry in `PAGES` | Sidebar (filtered by permission), routing, permission gate on layout and every callback, activity log |
 | **Sources on a view of table data** | Low | `models.sources` (`series_sources`, `category_sources`, `stitched_sources`, `table_source`) + `sources_view.sources_list` / `source_line` / `markdown_pdf_link` (section 5.9) | Pages, PDF links at the right page, the change request for tables added later |
+| **A published report** | None | Report Library → Publish (any PDF from My files or uploaded); root adds annual reports there | The library, the viewer, reviewers' alert |
+| **A report that extracts cleanly** | None | Report Library → Template: download the Word or Excel template, write, export to PDF, **Check a PDF**, publish | The import pipeline reads every table with its page |
+| **A new annual report's data** | None (root + a reviewer) | Report Library → Annual reports: add the PDF, **Extract its tables**, then a reviewer approves the draft request | Every page: the new edition's tables, with sources at their PDF pages |
+| **Open a file in the dashboard** | Low | Link to `sources_view.viewer_href(doc=|pub=|file=|grave=, page=)` | `pages/viewer.py`: PDF.js for PDFs, a preview for spreadsheets |
 | **A report PDF** | None | Put it in `SOURCE_PDF_DIR` (default `pdf/`) under the file name its report recorded (`hds_reports.source_file`); a PDF with no data appears in Overview → PDF library as "not extracted" | Every source link and the PDF library; the fingerprint check |
 | **A tab on a page** | None–Low | One more `Subpage(...)` in the page's `subpages([...])` list | The tab bar, switching, `?tab=` links, keyboard navigation (section 5.8) |
 | **A forecast formula** | Low | A `Formula(key, label, description, fit)` in `models/forecast.py:FORMULAS`, and its place in `_PREFERENCE` | "Auto" back-testing, Future Insights, Topics forecasts, the assistant's `forecast` tool, the forecast-working panel and PDF appendix |
@@ -195,6 +201,28 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
 5. If one callback needs **more** than the page's permission, check `can("<permission>")` inside it and `audit(...)` the refusal.
 6. Add a role test in `tests/test_auth.py`: the page and its callbacks are refused below its permission.
 7. Run `scripts/subpages_check.py` (and `scripts/csp_check.py` if the page has anything unusual in the browser).
+
+### 5.10 The Report Library, the import pipeline and the viewer
+
+- **Documents** (`models/documents.py`): `DocumentStore.publish/mark_reviewed/remove/restore/delete` each take the acting
+  `User` and check its permission; bytes are stored once under their SHA-256 in `uploads/published/`. Categories: `annual`
+  (root) and `user` (anyone, ★ until reviewed).
+- **Import** (`models/report_import.py`): `extract()` reuses `etl.pdf_tables` + `etl.normalize` exactly as the original load
+  did; `save_extraction()` stores the result by SHA-256; `import_op()` makes the `import_report` operation;
+  `run_import()` does all of it as a background job and saves a **draft** request. `changes._apply_import` writes it at
+  approval after re-verifying the fingerprint (`DataService(imports_dir=...)`). Imported editions record the PDF's store name
+  in `hds_reports.source_file`; `SourceLibrary` finds it in the document store. User-report editions are `UR-<id>`.
+- **Viewer** (`pages/viewer.py`): add a new kind of file by resolving it (with an access check) to a same-origin PDF URL and
+  calling `_pdf_frame`. PDF.js options live in `scripts/fetch_pdfjs.py` (CONFIG_JS); upgrade by changing VERSION and SHA256.
+- **Report template** (`models/report_template.py`): `RULES` (the format the extraction reads, in plain words), `check_pdf` /
+  `check_bytes` (a dry run of `report_import.extract` that explains problems via `ISSUE_HELP`), and `TEMPLATES` (the files served
+  at `/library/template/<name>`). `scripts/build_report_template.py` writes the Word template as raw Office XML (no extra
+  dependency), the Excel template with openpyxl, exports both with LibreOffice, and fails unless every example table extracts
+  with its units, groups and values; the Word template was also checked through Microsoft Word's own PDF export. If the
+  extraction's rules change (`etl/pdf_tables.py`, `etl/normalize.py`), update `RULES` and rebuild.
+- **Editing documents** isn't built yet: **TipTap** (an open-source, self-hosted rich-text editor) is the chosen direction for
+  write-ups and memos, discussed next. Cloud editing (Microsoft 365 / Google Workspace) can be added later behind the same
+  "the dashboard keeps the file and the permissions, the editor borrows it" idea; nothing here assumes a cloud provider.
 
 ### 5.9 Show where a view's numbers come from
 
@@ -363,6 +391,7 @@ Update `utils/mock_data.py` so mock mode has it too.
 | `test_indicators.py`, `test_forecast.py`, `test_forecast_explain.py`, `test_chart_types.py` | Topics, forecasts, charts |
 | `test_library.py` | My files |
 | `test_privacy.py` | Privacy notice, cookie, storage clearing, audit text log, retention, fonts, callback map, `Server` header |
+| `test_report_library.py` | The report templates (installed, follow the rules, the example extracts), the PDF check and its advice, template downloads, checks running as their owner; library store and roles, the import pipeline end to end (pages, tamper check), library page by role, reviewers' alert, the viewer's access checks, PDF.js headers |
 | `test_sources.py` | Source lookups, the PDF library and its statuses, `/source-pdf` and My files download routes, page links on every page, PDF report sources escaped, chat link rules |
 | `test_subpages.py` | The tab component, every page's tabs and deep links, role-dependent tabs, the tabs' callbacks gated |
 | `test_command_hub.py`, `test_table_guide.py`, `test_etl.py` | Components, table guide, (retired) extraction |

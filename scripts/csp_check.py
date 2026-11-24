@@ -31,7 +31,7 @@ PAGES = {
     "guest": ["/login", "/privacy"],
     "analyst": ["/topics", "/overview", "/compare", "/assistant", "/requests", "/files"],
     "root": ["/", "/topics", "/topics/mail-received", "/overview", "/tables", "/compare", "/insights", "/reports", "/add-data", "/builder",
-             "/requests", "/versions", "/users", "/assistant", "/audit"],
+             "/requests", "/versions", "/users", "/assistant", "/audit", "/library", "/viewer?doc=FY2024&page=12"],
 }
 WATCH = ("window.__csp = []; document.addEventListener('securitypolicyviolation', "
          "e => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || 'inline') + ' ' + (e.sourceFile || '') + ':' + e.lineNumber));")

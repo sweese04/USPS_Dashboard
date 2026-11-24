@@ -14,6 +14,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from pathlib import Path
+from typing import Optional
 
 from auth.users import User
 from models import changes
@@ -32,9 +34,11 @@ class PublishError(RuntimeError):
 
 class DataService:
     """The app's view of the data: the live version, the request store, publishing and rolling back."""
-    def __init__(self, db: DuckDBManager, versions: DataVersions, requests: RequestStore, repo: AnalyticsRepository, audit=None):
+    def __init__(self, db: DuckDBManager, versions: DataVersions, requests: RequestStore, repo: AnalyticsRepository, audit=None,
+                 imports_dir: Optional[Path] = None):
         self.db, self.versions, self.requests, self.repo = db, versions, requests, repo
         self.audit = audit  # auth.audit.AuditLog, or None
+        self.imports_dir = imports_dir  # stored report extractions (models/report_import.py), for import_report requests
         self._checked = 0.0
         self._lock = threading.Lock()
 
@@ -61,7 +65,7 @@ class DataService:
 
             def write(con, number: int) -> str:
                 """Applied to the copy of the live data: the request's operations, then its record in hds_changes."""
-                summary = changes.apply(con, request.ops, change_id)
+                summary = changes.apply(con, request.ops, change_id, load_extraction=self._load_extraction)
                 changes.record(
                     con, change_id=change_id, version=number, request_id=request.id, title=request.title, message=request.message,
                     author=request.author, reviewer=reviewer.username, submitted_at=request.submitted_at, summary=summary,
@@ -80,6 +84,14 @@ class DataService:
             self.db.switch(version.path)
             self.versions.prune()
             return self.requests.mark_published(request.id, reviewer, comment, version.number)
+
+    def _load_extraction(self, sha: str) -> dict:
+        """A stored report extraction for an import_report request (checked against its SHA-256)."""
+        from models.report_import import load_extraction
+
+        if self.imports_dir is None:
+            raise ValueError("Report imports aren't set up on this server.")
+        return load_extraction(self.imports_dir, sha)
 
     def reject(self, request_id: int, reviewer: User, comment: str) -> Request:
         """Reject a request with the reviewer's comment."""
