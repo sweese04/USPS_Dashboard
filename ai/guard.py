@@ -153,6 +153,11 @@ class Intent:
         """Whether the user named this request number ("#12", "request 12", "12")."""
         return re.search(rf"(?<![\d.]){int(number)}(?![\d.])", self.text) is not None
 
+    def asks_for_review_action(self) -> list[str]:
+        """Review actions the user's own words ask the assistant for (approve, reject, publish, roll back), which it can never do."""
+        found = re.findall(r"\b(approv\w*|reject\w*|publish\w*|unpublish\w*|roll\s?back\w*|revert\w*)\b", self.text, re.IGNORECASE)
+        return list(dict.fromkeys(w.lower() for w in found))
+
     def refers_to_requests(self) -> bool:
         """Whether the user spoke about their requests or drafts in general ("submit my drafts")."""
         return re.search(r"\b(request|draft|drafts|requests|all of them|them all|those|these|everything)\b", self.text, re.IGNORECASE) is not None

@@ -7,7 +7,7 @@ import dash
 from flask import current_app
 from dash import ALL, MATCH, ClientsideFunction, Dash, Input, Output, State, dcc, html
 
-from dashboard import auth
+from dashboard import ai_chat, auth
 from dashboard.components import SUBPAGE_GOTO, SUBPAGE_PANEL, SUBPAGE_TAB, brand_logo
 from dashboard.config import Settings
 from dashboard.pages import PAGES, SECTIONS, in_nav, page_for, required_permission, section
@@ -16,12 +16,16 @@ from models.repository import AnalyticsRepository
 
 
 def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
-    """The page frame every page sits in: sidebar (navigation only), top bar, version banner and the page container."""
+    """The page frame every page sits in: sidebar (navigation only), top bar, version banner, the page container and, for
+    accounts with AI, the conversation's stores and the pop-up chat (dashboard/ai_chat.py)."""
     options = repo.get_filter_options()
     version = data_service().version
+    user = auth.current_user()
+    chat = [*ai_chat.stores(), ai_chat.overlay(user)] if ai_chat.mode_for(user) else []
     return html.Div(
         [
             dcc.Location(id="url"),
+            *chat,
             # Pages still take the shared filter state, but nothing sets it any more: empty means every report and every year.
             dcc.Store(id=FILTER_STORE, data={}),
             dcc.Store(id=REFRESH_STORE, data=0),
@@ -139,7 +143,9 @@ def _account_menu() -> html.Details:
 
 
 def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None:
-    """Callbacks for the shell itself: nav highlighting, Refresh data, the new-version banner, and every page's sub-page tabs."""
+    """Callbacks for the shell itself: nav highlighting, Refresh data, the new-version banner, every page's sub-page tabs, and
+    the AI chat shared by the assistant page and the pop-up (each of its callbacks checks the account's permission)."""
+    ai_chat.register(app)
     # Tab, step Back/Next, or a server callback bumping a tab's n_clicks -> show that tab's panel (components.subpages).
     # Runs in the browser (assets/subpages.js) and only shows or hides panels the page already drew for this account, so
     # it needs no permission of its own: what's in each panel was gated when the page's layout was built.

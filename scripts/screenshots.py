@@ -64,6 +64,18 @@ def pick(store: str, value: str) -> str:
 
 SWAP_JS = "document.querySelector('[id$=\"-tg-card-0\"]:not([hidden])').click();"  # Graphs tab: bring the first card up top
 
+# Open the pop-up chat (only if it isn't open already: the tab remembers it, so a plain click could close it again).
+OPEN_AIO_JS = "if (!document.getElementById('aio').classList.contains('is-open')) document.getElementById('aio-toggle').click();"
+
+
+def ask_aio(text: str) -> str:
+    """Script: type a question into the pop-up chat and send it."""
+    return ("(() => { const box = document.getElementById('aio-input');"
+            " const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;"
+            f" set.call(box, {json.dumps(text)}); box.dispatchEvent(new Event('input', {{bubbles: true}}));"
+            " setTimeout(() => document.getElementById('aio-send').click(), 400); })();")
+
+
 SHOTS = {
     "guest": [("/login", "login.png", None)],
     "root": [("/", "welcome.png", None)],
@@ -79,6 +91,9 @@ SHOTS = {
         ("/compare?tab=graphs", "graphs_compare_a2_8.png", [pick("compare-table", "first class mail industry mail to households"), "WAIT:8"]),
         ("/compare?tab=graphs", "graphs_compare_volume.png", [pick("compare-table", "total mail volume"), "WAIT:8"]),
         ("/insights?tab=graphs", "graphs_forecast_volume.png", [pick("fi-table", "total mail volume"), "WAIT:10"]),
+        ("/tables?tab=graphs", "aio_open.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8", OPEN_AIO_JS, "WAIT:2"]),
+        ("/tables?tab=graphs", "aio_answer.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8", OPEN_AIO_JS,
+                                                  ask_aio("What does the featured graph show for banks?"), "WAIT:240"]),
         ("/reports", "reports.png", None),
         ("/add-data", "add_data_paste.png", [PASTE_MODE_JS, PASTE_JS]),
         ("/builder", "graph_builder.png", None),
@@ -89,7 +104,8 @@ SHOTS = {
     ],
     "reviewer": [("/requests?id=1", "request_review.png", None), ("/requests?id=2", "request_graph.png", None)],
     "admin": [("/versions", "data_versions.png", None), ("/users", "users_root.png", None)],
-    "viewer": [("/topics", "topics_viewer.png", None)],
+    "viewer": [("/topics", "topics_viewer.png", None),
+               ("/topics/bills-paid-by-method", "aio_explain_viewer.png", ["WAIT:2", OPEN_AIO_JS, ask_aio("What does this graph show?"), "WAIT:150"])],
 }
 
 

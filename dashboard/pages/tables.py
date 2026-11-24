@@ -24,9 +24,13 @@ ICON = "▤"
 HUB = "tables-table"
 
 
-def layout(tab: str = "", **_kwargs) -> html.Div:
+def layout(tab: str = "", pick: str = "", show: str = "", **_kwargs) -> html.Div:
     """Tabs: Table (the picker, the table's facts and its cells), Graphs (the table drawn as graphs), About this table (what it
-    measures), About."""
+    measures), About.
+
+    ``?pick=`` (a table to open, from the AI assistant's open_view buttons) and ``?show=`` (a graph to bring up top on the
+    Graphs tab) are untrusted: checked in the callbacks, ignored when unknown.
+    """
     table = [
         html.Div(
             hub.command_hub(
@@ -82,7 +86,8 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             page_header(NAME, "Any table from any Household Diary Study report, laid out exactly as it was printed."),
             subpages("tables", [
                 Subpage("table", "Table", table),
-                Subpage("graphs", "Graphs", [tg.gallery("tables")]),
+                Subpage("graphs", "Graphs", [dcc.Store(id="tables-open", data=pick if isinstance(pick, str) else None),
+                                             tg.gallery("tables", show=show)]),
                 Subpage("guide", "About this table", guide),
                 Subpage("about", "About", info),
             ], tab),
@@ -114,10 +119,14 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         Input(REFRESH_STORE, "data"),
         Input(f"{HUB}-browse", "data"),
         State(HUB, "data"),
+        State("tables-open", "data"),
     )
-    def table_catalog(_refresh, browse, current):
-        """Reports down the side; the open report's tables in the grid (one report at a time)."""
+    def table_catalog(_refresh, browse, current, opened):
+        """Reports down the side; the open report's tables in the grid (one report at a time). On first load, a table named in
+        the address (?pick=, from an assistant button) is opened if it exists."""
         reports = repo.get_filter_options()["reports"]
+        if ctx.triggered_id is None and isinstance(opened, str) and opened and repo.get_table(opened):
+            current = opened
         if ctx.triggered_id == f"{HUB}-browse" and browse in reports:
             return _catalog(repo, reports, browse), no_update
         table = repo.get_table(current) if current else None

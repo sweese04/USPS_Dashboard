@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 
 import plotly.graph_objects as go
 import polars as pl
-from dash import Input, Output, State, ctx, dcc, html
+from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard.charts import forecast_figure
 from dashboard.components import callout
@@ -469,8 +469,9 @@ def _id(prefix: str, name: str) -> str:
     return f"{prefix}-tg-{name}"
 
 
-def gallery(prefix: str, controls: Any = None) -> html.Div:
-    """The Graphs tab's layout: optional controls, the big graph with its title and source, notes, and the card slots."""
+def gallery(prefix: str, controls: Any = None, show: Any = None) -> html.Div:
+    """The Graphs tab's layout: optional controls, the big graph with its title and source, notes, and the card slots.
+    `show` (from the address, untrusted) names a kind of graph to bring up top on first load; unknown kinds are ignored."""
     hero = html.Section(
         [
             html.Div(
@@ -492,6 +493,7 @@ def gallery(prefix: str, controls: Any = None) -> html.Div:
     return html.Div(
         [
             dcc.Store(id=_id(prefix, "order"), storage_type="memory"),
+            dcc.Store(id=_id(prefix, "show"), data=show if show in KIND_LABELS else None),
             controls,
             hero,
             html.Div(id=_id(prefix, "note")),
@@ -518,25 +520,32 @@ def register(app, repo, prefix: str, inputs: list[Input], load: Callable[..., Lo
     @app.callback(
         Output(_id(prefix, "hero"), "figure"), Output(_id(prefix, "hero"), "style"), Output(_id(prefix, "title"), "children"),
         Output(_id(prefix, "blurb"), "children"), Output(_id(prefix, "source"), "children"), Output(_id(prefix, "note"), "children"),
-        Output(_id(prefix, "order"), "data"), Output(_id(prefix, "more"), "hidden"),
+        Output(_id(prefix, "order"), "data"), Output(_id(prefix, "more"), "hidden"), Output(_id(prefix, "show"), "data"),
         *[Output(c, "children") for c in cards], *[Output(c, "hidden") for c in cards],
         *inputs, *[Input(c, "n_clicks") for c in cards], *STATE_INPUTS,
         State(_id(prefix, "order"), "data"),
+        State(_id(prefix, "show"), "data"),
     )
     def show_graphs(*args):
         """Table picked (or a tab control changed) -> its graphs, the first one big; a card clicked -> it swaps with the big graph."""
         values = args[:len(inputs)]
-        filter_state, order = args[len(inputs) + N_SLOTS], args[-1]
+        filter_state, order, wanted = args[len(inputs) + N_SLOTS], args[-2], args[-1]
         loaded = load(*values, filter_state)
         plan = recommend(loaded.shape, loaded.mode) if loaded.shape is not None else None
         if not plan or not plan.charts:
             message = loaded.empty if loaded.shape is None or loaded.shape.empty else "This table has no values that can be drawn."
             notes = callout(" ".join(plan.notes), tone="warn") if plan and plan.notes else None
-            return (empty_figure(message), {"height": "320px"}, "No graphs yet", message, None, notes, [], True,
+            return (empty_figure(message), {"height": "320px"}, "No graphs yet", message, None, notes, [], True, no_update,
                     *[None] * N_SLOTS, *[True] * N_SLOTS)
         keys = [c.key for c in plan.charts]
         order = order if isinstance(order, list) and all(isinstance(k, str) for k in order) and sorted(order) == sorted(keys) else keys
         trigger = ctx.triggered_id
+        shown = no_update
+        if wanted in KIND_LABELS and not (isinstance(trigger, str) and trigger in cards):  # ?show= from an assistant button, once
+            pick = next((k for k in keys if plan.get(k).kind == wanted), None)
+            if pick is not None:
+                order = [pick] + [k for k in order if k != pick]
+                shown = None
         if isinstance(trigger, str) and trigger in cards:
             slot = cards.index(trigger) + 1
             if slot < len(order):
@@ -559,7 +568,7 @@ def register(app, repo, prefix: str, inputs: list[Input], load: Callable[..., Lo
         srcs = drawn_sources(repo, _drawn(loaded.shape, hero, loaded.editions))
         notes = callout(" ".join(plan.notes), tone="warn") if plan.notes else None
         return (fig, {"height": f"{height}px"}, hero.title, _hero_blurb(hero), source_line(srcs, source_library().available()), notes,
-                order, len(order) < 2, *children, *hidden)
+                order, len(order) < 2, shown, *children, *hidden)
 
 
 def _card(chart: Chart, mini: go.Figure) -> list:

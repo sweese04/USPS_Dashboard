@@ -1,0 +1,71 @@
+/* The pop-up AI chat on every page (dashboard/ai_chat.py, assets/aio.js). Chat bubbles reuse the AI assistant page's
+ * styles (assistant.css); this file is the floating button and the panel. Below the command hub (1000) and the full-screen
+ * PDF viewer (10000), above the page. */
+
+.aio { position: fixed; right: 22px; bottom: 22px; z-index: 900; display: flex; flex-direction: column; align-items: flex-end; gap: 12px;
+       pointer-events: none; }
+.aio > * { pointer-events: auto; }
+.aio.on-assistant { display: none; }
+
+.aio-toggle {
+  order: 2; position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px 11px 15px; border-radius: 999px;
+  font: 700 14.5px var(--font); color: #f8efd8; cursor: pointer; border: 1px solid rgba(226, 196, 126, 0.55);
+  background: var(--navy-enamel); box-shadow: 0 10px 22px -10px rgba(20, 24, 50, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  transition: transform 0.15s var(--ease), box-shadow 0.15s;
+}
+.aio-toggle:hover { transform: translateY(-1px); box-shadow: 0 14px 26px -12px rgba(20, 24, 50, 0.7); }
+.aio-toggle:focus-visible { outline: 2px solid var(--brass-light); outline-offset: 3px; }
+.aio-icon { color: var(--brass-light); font-size: 16px; }
+.aio-dot { position: absolute; top: 4px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--brass-light);
+           box-shadow: 0 0 0 2px #1b2a4e; opacity: 0; transform: scale(0.4); transition: opacity 0.2s, transform 0.2s; }
+.aio-toggle.is-working .aio-dot { opacity: 1; transform: scale(1); animation: ai-pulse 1.2s ease-in-out infinite; }
+.aio.has-news .aio-dot { opacity: 1; transform: scale(1); background: #7ad08f; animation: none; }
+
+.aio-panel {
+  order: 1; display: none; flex-direction: column; width: min(440px, calc(100vw - 32px)); height: min(640px, calc(100vh - 120px));
+  border-radius: 6px; overflow: hidden; border: 1px solid #cfc6b4;
+  background: linear-gradient(rgba(251, 250, 248, 0.97), rgba(251, 250, 248, 0.97)), var(--marble) 0 0 / 900px;
+  box-shadow: 0 24px 48px -18px rgba(20, 24, 50, 0.55), 0 2px 6px rgba(20, 24, 50, 0.12);
+}
+.aio.is-open .aio-panel { display: flex; animation: aio-in 0.18s var(--ease) both; }
+@keyframes aio-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+
+.aio-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 12px 14px 10px;
+            color: #f8efd8; background: var(--navy-enamel); border-bottom: 2px solid var(--brass); }
+.aio-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.aio-title { font-size: 15px; letter-spacing: 0.02em; }
+.aio-sub { font-size: 12px; color: rgba(248, 239, 216, 0.78); }
+.aio-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.aio-head-btn { padding: 4px 9px; border-radius: 3px; font: 600 12.5px var(--font); color: #f8efd8; text-decoration: none; cursor: pointer;
+                background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(226, 196, 126, 0.45); }
+.aio-head-btn:hover { background: rgba(255, 255, 255, 0.16); }
+.aio-close { font-size: 17px; line-height: 1; padding: 2px 9px 4px; }
+
+.aio-log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+.aio-log .ai-avatar { width: 26px; height: 26px; }
+.aio-log .ai-body { padding: 9px 11px; }
+.aio-log .chat-text { font-size: 14px; }
+.aio-log .ai-step { font-size: 12px; }
+.aio-welcome { margin: auto; max-width: 320px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.aio-welcome .ai-welcome-mark { width: 48px; height: 48px; }
+
+.aio-tips { display: flex; gap: 6px; padding: 0 12px 8px; overflow-x: auto; scrollbar-width: thin; }
+.aio-tip { flex: none; padding: 5px 10px; border-radius: 999px; font: 500 12.5px var(--font); color: var(--navy-2); cursor: pointer;
+           background: #fff; border: 1px solid #ccd6e8; white-space: nowrap; }
+.aio-tip:hover { border-color: var(--navy-2); }
+.aio-compose { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: rgba(255, 255, 255, 0.85); }
+.aio-input { flex: 1; min-height: 44px; max-height: 120px; resize: vertical; padding: 9px 11px; border-radius: 3px; font: 14px/1.45 var(--font);
+             color: var(--ink); background: #fff; border: 1px solid var(--line-strong); }
+.aio-input:focus { outline: none; border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(42, 93, 176, 0.16); }
+.aio-send { flex: none; align-self: flex-end; width: auto; padding: 10px 16px; }
+.aio-note { margin: 0; padding: 0 12px 10px; font-size: 11.5px; line-height: 1.4; color: var(--ink-3); background: rgba(255, 255, 255, 0.85); }
+
+@media (max-width: 640px) {
+  .aio { right: 12px; bottom: 12px; }
+  .aio.is-open { inset: 0; padding: 0; align-items: stretch; }
+  .aio.is-open .aio-panel { width: 100%; height: 100%; border-radius: 0; }
+  .aio.is-open .aio-toggle { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aio.is-open .aio-panel, .aio-toggle, .aio-toggle.is-working .aio-dot { animation: none; transition: none; }
+}

@@ -157,7 +157,7 @@ class FakeProvider(providers.Provider):
     def status(self):
         return providers.Status(True, "ready")
 
-    def complete_json(self, system, user, schema):
+    def complete_json(self, system, user, schema, think=None):
         self.prompts.append(user)
         return self.answer
 

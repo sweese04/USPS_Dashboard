@@ -85,7 +85,7 @@ Everyone signs in at `/login`. **Google sign-in and Google Drive saving** are bu
 
 | Role | Can do |
 |---|---|
-| Viewer | View the Explore pages: Welcome, Topics, Reports (without AI write-ups) |
+| Viewer | View the Explore pages: Welcome, Topics, Reports (without AI write-ups), and ask the guarded **Explain** pop-up what a Topics graph shows |
 | Analyst | Also the Analyst workspace and AI write-ups; builds graphs and proposes data changes (Requests, Graph builder, Add data) |
 | Reviewer | Everything an analyst can, plus approving or rejecting **other people's** requests |
 | Administrator | IT: manages viewer, analyst and reviewer accounts (Users) and can view every page, but doesn't propose or approve data changes |
@@ -116,7 +116,7 @@ The server also sends security headers (a hash-based Content-Security-Policy, no
 
 ## AI assistant
 
-**AI assistant** (`/assistant`, its own "AI" sidebar group; Analyst, Reviewer, Administrator and Root) is a chat where you give the AI a task and it works through it with the dashboard's tools, showing each step as it goes, like a command-line agent:
+**AI assistant** (`/assistant`, its own "AI" sidebar group; Analyst, Reviewer, Administrator and Root) is a chat where you give the AI a task and it works through it with the dashboard's tools, showing each step as it goes, like a command-line agent. The same assistant is a **pop-up chat on every page** (the "Ask AI" button at the bottom right): it knows which page, tab and table you have open, so "explain this graph" or "what stands out in this table?" just work; it keeps working if you close it or move to another page (the button pulses while it works and shows a dot when the answer is in); and its conversation is the same one the AI assistant page shows ("Full chat"). It can offer **buttons** that open a page at a tab, a table or a graph (it never moves you by itself). Viewers get a guarded version instead, **Explain**: on a Topics graph's page it explains what that graph shows from the graph's own numbers, with no tools and nothing else (a few questions an hour).
 
 It can do everything an Analyst can do on the pages:
 
@@ -124,7 +124,10 @@ It can do everything an Analyst can do on the pages:
 - **chart and forecast**: charts in the chat from published data or attached files; Topics graphs with or without forecasts; forecasts of any table rows and category rankings by projected change, with the formula, values and back-test accuracy (as on Future Insights);
 - **keep work**: save any chart it draws to My files, and build PDF reports from Topics graphs (with forecasts, the forecast working, the numbers, and write-ups it drafts, every number of which is checked), kept in My files;
 - **change the data**: new Topics graphs, changes to published ones and graph removals; new tables from an attached file or typed into the chat (matched to the published table they continue); a new year for an existing table; corrected cells;
-- **follow requests**: list your requests, and submit, withdraw or delete them.
+- **follow requests**: list your requests, and submit, withdraw or delete them;
+- **work things out**: find a table by its number ("Table A2-8 in the FY2015 report"), and do percent changes, differences and totals with a calculator tool, so the result can be checked.
+
+**Its numbers are checked.** Every number in a reply must match something its tools returned; if one doesn't, it is asked to correct itself once, and if it still can't, the reply shows those numbers under a warning so you know not to rely on them. `scripts/assistant_eval.py` runs a fixed set of real questions with known answers against the configured model and reports how many it got right, how many replies had invented numbers, and how long each took (results in `logs/assistant_eval/`).
 
 Every change is a **request**: saved as a draft, or submitted for review when you ask it to submit. The assistant **can't approve, reject, publish or roll back anything**, whatever your role (it has no tool for it); a reviewer who isn't you approves requests on the Requests page, as with anything else. It works with your account's permissions (an Administrator's assistant can't propose data changes, because Administrators can't), and every number it states has to come from a tool result. It follows a fixed, numbered rulebook, and it is protected against **prompt injection** (instructions hidden in a file, a table or a request title, written to make it do something you didn't ask):
 
@@ -261,8 +264,9 @@ whichever model is installed (Llama first). Bigger models need a GPU server; poi
 - `AI_NUM_CTX=16384`: a 16k-token window runs at about 29 tokens/s with 16% of the model on the CPU (8k: about 30 tokens/s;
   32k: 23 tokens/s with a quarter on the CPU). `AI_RESULT_CHARS=8000` and `AI_HISTORY_CHARS=24000` let the assistant use it
   (its rules take about 11,000 characters).
-- `AI_THINK=false`: qwen3.5 thinks before every answer by default, which turned a one-line answer from about 1 s into about 45 s;
-  the assistant calls the model once per step, so thinking is off. Set `AI_THINK=true` to have it reason first (much slower).
+- `AI_THINK=final`: qwen3.5 thinks before every answer by default, which turned a one-line answer from about 1 s into about 45 s.
+  With `final`, the assistant's tool steps run without thinking and only its closing answer is written with it (one extra call
+  per question). `off` turns it off everywhere (fastest); `on` thinks on every step (much slower).
 
 **What `start.bat` does:** before starting the dashboard it makes sure Ollama answers at `AI_BASE_URL` (default `http://localhost:11434`):
 

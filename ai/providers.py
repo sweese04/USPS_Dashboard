@@ -13,7 +13,19 @@ Which model writes is the deployment's choice, set by environment variables (or 
 - anthropic: Claude through the Anthropic API (needs the `anthropic` package and an API key).
 
 Ollama and OpenAI-compatible servers are reached with the standard library only.
-Every provider answers `complete_json(system, user, schema)` with a dict.
+
+Two ways to ask, and every provider answers both:
+
+- `complete_json(system, user, schema)`: one answer as a dict matching a JSON schema (AI write-ups, the sheet scan, and
+  the assistant's fallback loop for models that can't call tools).
+- `chat(system, messages, tools)`: native tool calling, the way the models are trained to use tools. `messages` are in one
+  neutral shape (`{"role": "user" | "assistant" | "tool", ...}`, see `Turn` and `ToolCall`) that each provider turns into
+  its own API's; the answer is a `Turn` (text and/or tool calls). A provider or model without tool support raises
+  `ToolsUnsupported`, and the assistant falls back to `complete_json` steps.
+
+AI_THINK (Ollama thinking models such as qwen3.5): `off`, `final` (think only on the assistant's final answer, the
+default the laptop uses), `on`, or unset (the model's own default). The assistant passes `think=` per call; other
+callers get "off" for `final`.
 """
 from __future__ import annotations
 
@@ -22,8 +34,8 @@ import os
 import re
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Any, Optional
 
 DEFAULTS = {
     "ollama": ("llama3.1:8b", "http://localhost:11434"),
@@ -34,6 +46,27 @@ DEFAULTS = {
 
 class AIError(RuntimeError):
     """The model couldn't be reached or didn't return a usable answer; the message is shown to the user."""
+
+
+class ToolsUnsupported(AIError):
+    """This provider, server or model can't call tools natively; the assistant falls back to JSON steps."""
+
+
+@dataclass
+class ToolCall:
+    """One tool the model asked to run: its name, its arguments, and the provider's id for the call (when it has one)."""
+    name: str
+    args: dict
+    id: str = ""
+
+
+@dataclass
+class Turn:
+    """One answer in `chat`: text, the tools it asked for, and the provider's own message to send back unchanged (Claude's
+    thinking blocks must be replayed as they came)."""
+    text: str = ""
+    calls: list[ToolCall] = field(default_factory=list)
+    raw: Any = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +81,7 @@ class Provider:
     name = "none"
     label = "No AI"
     compact = False  # True for small local models: the agent then shows them less text at a time (ai/agent.py Limits)
+    supports_tools = False  # True when `chat` can call tools natively (cleared for the process if the server says it can't)
 
     def __init__(self, model: str = "", base_url: str = "", api_key: str = "", timeout: float = 600.0, auto_model: bool = False):
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
@@ -62,9 +96,14 @@ class Provider:
         """Whether AI is usable (always not, for the "none" provider)."""
         return Status(False, "AI is turned off (AI_PROVIDER=none).")
 
-    def complete_json(self, system: str, user: str, schema: dict) -> dict:
+    def complete_json(self, system: str, user: str, schema: dict, think: Optional[bool] = None) -> dict:
         """Ask the model; return its answer as a dict matching `schema`. Raises AIError."""
         raise AIError("AI is turned off.")
+
+    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None) -> Turn:
+        """One step of a tool-using conversation. `tools` are {name, description, parameters (JSON schema)}; None means
+        the model must answer in text. Raises ToolsUnsupported when native tool calling isn't available."""
+        raise ToolsUnsupported(f"{self.label} can't call tools natively.")
 
     # -- shared helpers ------------------------------------------------------------
 
@@ -118,26 +157,64 @@ class OllamaProvider(Provider):
         self.model = picked
         return Status(True, f"Ready: {self.model} on Ollama")
 
-    def complete_json(self, system: str, user: str, schema: dict) -> dict:
-        """One chat request with the answer constrained to `schema` (Ollama's structured output)."""
+    supports_tools = True
+
+    def _auto(self) -> None:
         if self.auto_model:
             try:
                 self.model = self._pick(self._installed()) or self.model
             except Exception:
-                pass  # the request below reports the connection problem
+                pass  # the request reports the connection problem
+
+    def _payload(self, messages: list[dict], think: Optional[bool]) -> dict:
         payload = {
             "model": self.model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "format": schema,  # Ollama constrains the answer to this JSON schema
+            "messages": messages,
             "stream": False,
             # Room for a topic's numbers (Ollama's default window is smaller); AI_NUM_CTX raises it for a big model on a server.
-            "options": {"temperature": 0.2, "num_ctx": _int_env("AI_NUM_CTX", 8192)},
+            # num_predict caps one answer (thinking included), so a model that loops stops in about two minutes, not ten.
+            "options": {"temperature": 0.2, "num_ctx": _int_env("AI_NUM_CTX", 8192), "num_predict": _int_env("AI_NUM_PREDICT", 4096)},
         }
-        think = _bool_env("AI_THINK")
+        think = default_think() if think is None else think
         if think is not None:  # thinking models (qwen3.5, ...) think by default; it's slow on a laptop, so it can be switched off
             payload["think"] = think
+        return payload
+
+    def complete_json(self, system: str, user: str, schema: dict, think: Optional[bool] = None) -> dict:
+        """One chat request with the answer constrained to `schema` (Ollama's structured output)."""
+        self._auto()
+        payload = self._payload([{"role": "system", "content": system}, {"role": "user", "content": user}], think)
+        payload["format"] = schema  # Ollama constrains the answer to this JSON schema
         reply = self._post(f"{self.base_url}/api/chat", payload)
         return parse_json(reply.get("message", {}).get("content", ""), self.label)
+
+    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None) -> Turn:
+        """One step with Ollama's native tool calling (models tagged "tools" in its library)."""
+        self._auto()
+        converted = [{"role": "system", "content": system}]
+        for m in messages:
+            if m["role"] == "assistant":
+                out = {"role": "assistant", "content": m.get("content") or ""}
+                if m.get("calls"):
+                    out["tool_calls"] = [{"function": {"name": c.name, "arguments": c.args}} for c in m["calls"]]
+                converted.append(out)
+            elif m["role"] == "tool":
+                converted.append({"role": "tool", "content": m.get("content") or "", "tool_name": m.get("name") or ""})
+            else:
+                converted.append({"role": "user", "content": m.get("content") or ""})
+        payload = self._payload(converted, think)
+        if tools:
+            payload["tools"] = [{"type": "function", "function": t} for t in tools]
+        try:
+            reply = self._post(f"{self.base_url}/api/chat", payload)
+        except AIError as exc:
+            if "does not support tools" in str(exc):
+                raise ToolsUnsupported(f"{self.model} can't call tools natively.") from exc
+            raise
+        message = reply.get("message") or {}
+        calls = [ToolCall(str((c.get("function") or {}).get("name") or ""), _arguments((c.get("function") or {}).get("arguments")), str(c.get("id") or ""))
+                 for c in message.get("tool_calls") or []]
+        return Turn(str(message.get("content") or ""), [c for c in calls if c.name])
 
 
 class OpenAICompatibleProvider(Provider):
@@ -157,7 +234,37 @@ class OpenAICompatibleProvider(Provider):
             return Status(False, f"No OpenAI-compatible server is answering at {self.base_url}.")
         return Status(True, f"Ready: {self.model} at {self.base_url}")
 
-    def complete_json(self, system: str, user: str, schema: dict) -> dict:
+    supports_tools = True
+
+    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None) -> Turn:
+        """One step with the chat-completions API's function calling."""
+        converted = [{"role": "system", "content": system}]
+        for m in messages:
+            if m["role"] == "assistant":
+                out = {"role": "assistant", "content": m.get("content") or None}
+                if m.get("calls"):
+                    out["tool_calls"] = [{"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.args)}}
+                                         for c in m["calls"]]
+                converted.append(out)
+            elif m["role"] == "tool":
+                converted.append({"role": "tool", "tool_call_id": m.get("call_id") or "", "content": m.get("content") or ""})
+            else:
+                converted.append({"role": "user", "content": m.get("content") or ""})
+        payload = {"model": self.model, "messages": converted, "temperature": 0.2}
+        if tools:
+            payload["tools"] = [{"type": "function", "function": t} for t in tools]
+        try:
+            reply = self._post(f"{self.base_url}/chat/completions", payload, self._headers())
+        except AIError as exc:
+            if tools and "HTTP 400" in str(exc) and "tool" in str(exc).lower():
+                raise ToolsUnsupported(f"{self.label} can't call tools natively.") from exc
+            raise
+        message = (reply.get("choices") or [{}])[0].get("message") or {}
+        calls = [ToolCall(str((c.get("function") or {}).get("name") or ""), _arguments((c.get("function") or {}).get("arguments")),
+                          str(c.get("id") or f"call_{i}")) for i, c in enumerate(message.get("tool_calls") or [])]
+        return Turn(str(message.get("content") or ""), [c for c in calls if c.name])
+
+    def complete_json(self, system: str, user: str, schema: dict, think: Optional[bool] = None) -> dict:
         """One chat request in JSON mode (retried without it for servers that don't support it)."""
         payload = {
             "model": self.model,
@@ -200,7 +307,51 @@ class AnthropicProvider(Provider):
             return Status(False, "Set ANTHROPIC_API_KEY (or AI_API_KEY) to use Claude.")
         return Status(True, f"Ready: {self.model} (Claude)")
 
-    def complete_json(self, system: str, user: str, schema: dict) -> dict:
+    supports_tools = True
+
+    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None) -> Turn:
+        """One step of Claude's tool use: tool_use blocks out, tool_result blocks back (all of one turn's results in one
+        user message). Claude's own content is replayed unchanged (`Turn.raw`), so its thinking blocks are kept."""
+        import anthropic
+
+        converted: list[dict] = []
+        results: list[dict] = []
+        for m in messages:
+            if m["role"] == "tool":
+                results.append({"type": "tool_result", "tool_use_id": m.get("call_id") or "", "content": m.get("content") or "",
+                                **({"is_error": True} if m.get("error") else {})})
+                continue
+            if results:
+                converted.append({"role": "user", "content": results})
+                results = []
+            if m["role"] == "assistant":
+                content = m.get("raw")
+                if content is None:
+                    content = ([{"type": "text", "text": m["content"]}] if m.get("content") else []) + [
+                        {"type": "tool_use", "id": c.id, "name": c.name, "input": c.args} for c in m.get("calls") or []]
+                converted.append({"role": "assistant", "content": content})
+            else:
+                converted.append({"role": "user", "content": m.get("content") or ""})
+        if results:
+            converted.append({"role": "user", "content": results})
+        extra = {"tools": [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]} for t in tools]} if tools else {}
+        try:
+            response = self._client().beta.messages.create(
+                model=self.model, max_tokens=16000, system=system, messages=converted,
+                # If a safety check declines, the API retries on a suitable fallback model in the same call.
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default", **extra,
+            )
+        except anthropic.APIStatusError as exc:
+            raise AIError(f"Claude returned HTTP {exc.status_code}: {exc.message}") from exc
+        except anthropic.APIConnectionError as exc:
+            raise AIError(f"Couldn't reach the Claude API: {exc}") from exc
+        if response.stop_reason == "refusal":
+            raise AIError("Claude declined this request.")
+        text = "".join(block.text for block in response.content if block.type == "text")
+        calls = [ToolCall(block.name, dict(block.input or {}), block.id) for block in response.content if block.type == "tool_use"]
+        return Turn(text, calls, raw=response.content)
+
+    def complete_json(self, system: str, user: str, schema: dict, think: Optional[bool] = None) -> dict:
         """One message with structured JSON output."""
         import anthropic
 
@@ -277,6 +428,33 @@ def use_provider(provider: Optional[Provider]) -> None:
     """Swap the provider (tests; or None to re-read the environment)."""
     global _current
     _current = provider
+
+
+def think_setting() -> Optional[str]:
+    """AI_THINK as "off", "final" or "on" (true/false and yes/no read as on/off), or None when unset or unrecognised."""
+    value = (os.environ.get("AI_THINK") or "").strip().lower()
+    if value in ("final", "answer", "last"):
+        return "final"
+    return {True: "on", False: "off"}.get(_bool_env("AI_THINK"))
+
+
+def default_think() -> Optional[bool]:
+    """Thinking for a call that doesn't choose: on for "on", off for "off" and "final" (only the assistant's final answer
+    thinks, and it asks for that itself), the model's own default when unset."""
+    return {"on": True, "off": False, "final": False}.get(think_setting() or "")
+
+
+def _arguments(value: Any) -> dict:
+    """A tool call's arguments as a dict (Ollama sends an object, OpenAI-style servers a JSON string)."""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed, _end = json.JSONDecoder().raw_decode(value.strip())
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
 
 
 def _bool_env(key: str) -> Optional[bool]:

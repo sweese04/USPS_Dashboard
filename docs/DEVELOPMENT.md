@@ -149,6 +149,9 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **A dropdown → command hub** | Medium | `dashboard/command_hub.py` (trigger + stores; `catalog()`), read `Input(hub_id, "data")` | `assets/command_hub.js` overlay, Ctrl/Cmd+K |
 | **"Save to My files" on a chart** | Low | `library_view.save_button(prefix)` + `register_save_chart(...)` | My files (reopens as a live chart) |
 | **A Graphs tab on a page that picks a table** | Low | `table_graphs.gallery(prefix)` in a `Subpage`, and `table_graphs.register(app, repo, prefix, inputs, load, page=, name=)` with a `load` that returns `Loaded(from_cells(repo.get_chart_cells(...)), mode)` (section 5.11) | The big graph and its cards, the source line, Save to My files, the page's permission |
+| **Something the AI pop-up knows about a page** | Low | Add the picker's session-storage key to `PICKS` in `dashboard/ai_chat.py` and `assets/aio.js`, and a branch in `ai_chat.read_context` that resolves it against the data (never trust the value) | The page summary sent to the model with every pop-up question |
+| **A page the assistant can open for the user** | Low | An entry in `dashboard/assistant.py:OPEN_VIEW_PAGES`; if it takes a table, read `pick` in its layout and apply it on the first call only (see `pages/tables.py:table_catalog`) | `open_view` buttons |
+| **An assistant test case** | None | A `Case` in `scripts/assistant_eval.py:CASES` (question, expected numbers/words/tools) | The test set run before and after AI changes |
 | **A kind of table graph** | Low–Medium | A rule in `models/table_charts.recommend` that adds a `Chart(kind=...)`, a builder in `dashboard/table_graphs.figure`, and a `KIND_LABELS` entry (section 5.11) | Every Graphs tab whose tables suit it |
 
 **Not plug-and-play** (touch several files and need care): a new change-request operation, a new My files kind, a new
@@ -355,6 +358,8 @@ Update `utils/mock_data.py` so mock mode has it too.
 | `models/schema.py` | Versions (migrated on next publish), mock data, ETL | See §5.7 |
 | `dashboard/theme.py` palette (`SERIES` order) | Every chart's colours | The order is validated for colour-blind separation: don't reorder casually |
 | `dashboard/indicator_view.py` | Topic pages, PDFs, write-up facts, the assistant's report tool | They're meant to match: change once here |
+| `ai/agent.py` (loop, reply tidying, number check) | The assistant page, the pop-up, explain mode | `tests/test_ai_upgrade.py`, `test_assistant.py`; then `scripts/assistant_eval.py` against the real model, before and after |
+| `dashboard/ai_chat.py` (shell callbacks) | Every page for every account with `ai` or `explain` | Each callback checks the permission itself; keep store ids in step with `pages/assistant.py` |
 | `models/table_shape.py` / `table_charts.py` | Every Graphs tab (Table Explorer, Compare, Future Insights) | `tests/test_table_graphs.py`; check a change against real tables (the extraction's quirks are many), not only mock data |
 | `ai/guard.py` lock patterns | Accounts get locked on a match | Check against every distinct text in the real data and every tool message (no match allowed); else use "warn" |
 | `ai/guard.py:ACTIONS` | Which assistant actions the user's words unlock | Tests in `test_guard.py`, `test_assistant.py` |

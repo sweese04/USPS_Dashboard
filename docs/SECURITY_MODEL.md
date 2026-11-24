@@ -259,7 +259,8 @@ accounts have no permissions at all (`User.can`).
 |---|:-:|:-:|:-:|:-:|:-:|---|
 | `explore` | ✓ | ✓ | ✓ | ✓ | ✓ | Explore pages, My files, My account, Data versions (read) |
 | `workspace` | | ✓ | ✓ | ✓ | ✓ | Analyst workspace pages (default for any page) |
-| `ai` | | ✓ | ✓ | ✓ | ✓ | AI assistant, AI write-ups |
+| `explain` | ✓ | ✓ | ✓ | ✓ | ✓ | The guarded "explain this graph" pop-up: no tools, only the Topics graph on screen, a few questions an hour |
+| `ai` | | ✓ | ✓ | ✓ | ✓ | AI assistant (page and pop-up chat), AI write-ups |
 | `contribute` | | ✓ | ✓ | | ✓ | Propose changes: Requests, Graph builder, Add data |
 | `review` | | | ✓ | | ✓ | Approve or reject other people's requests |
 | `manage_users` | | | | ✓ | ✓ | Users page; manage viewer, analyst, reviewer accounts |
@@ -285,7 +286,8 @@ accounts have no permissions at all (`User.can`).
 | Activity log | `/audit` | `audit` |
 
 The shell's own callbacks (nav highlight, Refresh data, the new-version banner) need only a signed-in session; they
-read the version pointer and change nothing.
+read the version pointer and change nothing. The AI chat's shell callbacks (the pop-up, polling a task; `dashboard/ai_chat.py`)
+check `ai` or `explain` themselves, and the pop-up and its stores are only put in the page for accounts that have one.
 
 ### 5.3 Checks beyond the page permission
 
@@ -303,7 +305,10 @@ Callbacks can be fired directly over HTTP, so a disabled button is never the pro
 | End a session | Admins: lower roles only; root: any | `pages/audit.py` |
 | My files | Every `LibraryStore` method takes the acting `User` and filters by `owner_id`; another user's id looks like "not found" | `models/library.py` |
 | Background job results | Only the job's `owner` can read it; anyone else gets `unknown` | `utils/jobs.py:status` |
-| Assistant runs | Polling checks `run.owner == current_user().id` | `pages/assistant.py:poll` |
+| Assistant runs | Polling checks `run.owner == current_user().id`; at most `AI_MAX_RUNS_PER_USER` (2) going per person | `ai_chat.poll_run`, `ai_chat.start` |
+| Pop-up chat | Each callback checks `ai` (full assistant) or `explain` (no tools) itself; explain answers only on a Topics graph's page, from numbers the server reads, `AI_EXPLAIN_PER_HOUR` per account | `dashboard/ai_chat.py` |
+| Page context sent with a question | Untrusted: only pages the account may open, only tables and graphs that exist, short strings; fenced as data; dropped if instruction-like; never widens the intent | `ai_chat.read_context` |
+| `?pick=` / `?show=` (assistant buttons) | Checked against the published data and the allowed graph kinds; applied on first load only | `pages/tables.py`, `compare.py`, `insights.py`, `table_graphs.py` |
 | Assistant tools | Each tool re-checks the user's permission (e.g. `contribute` to save requests) and the user's own words (section 9) | `dashboard/assistant.py` |
 | `/healthz` details | `can("audit")`; everyone else gets `{"ok": ...}` only | `factory.py:healthz` |
 | Callback map | Callbacks of pages the account can't open are left out of `/_dash-dependencies` | `auth.hide_unreachable_callbacks` |
@@ -373,7 +378,7 @@ user), slider values, file contents and file names. What the code does with each
 | Viewer query (`doc`, `pub`, `file`, `grave`, `page`) | Ids parsed as integers, report keys matched against the library's own, page clamped 1–99,999; the frame's address is built on the server with the PDF URL percent-encoded | `pages/viewer.py` |
 | `/pdfjs/<path>` | Served only from `dashboard/static/pdfjs` (`send_from_directory` / `safe_join`); HTML read and returned whole so it gets the CSP | `dashboard/viewer_route.py` |
 | Report key in `/source-pdf/<key>` | Regex `[A-Za-z0-9_.-]{1,64}`, then matched against the library's own keys; a slash can't reach the route (it falls through to Dash's "Page not found"); never joined onto a path | `models/sources.py:KEY_RE`, `SourceLibrary.document` |
-| Links in the AI chat (from session storage) | Only exact source-PDF or My files download addresses become plain links; other links must be in-app paths (`dcc.Link`); anything else is dropped | `pages/assistant.py:PDF_LINK` |
+| Links in the AI chat (from session storage) | Only exact source-PDF or My files download addresses become plain links; other links must be in-app paths (`dcc.Link`); anything else is dropped | `ai_chat.PDF_LINK`, `ai_chat._link` |
 | `?tab=` in the URL | Only compared with the page's own tab keys; anything else opens the first tab. Never rendered or used to build anything. Logged (clipped) with the page visit | `components.subpages` |
 | A tab's `n_clicks` (when a server callback switches tabs) | `bump_clicks` treats anything but a non-negative whole number as 0 | `components.bump_clicks` |
 | Audit log search text | `LIKE` wildcards escaped | `AuditLog.query` |
@@ -401,7 +406,7 @@ user), slider values, file contents and file names. What the code does with each
 
 ## 9. AI safeguards (summary)
 
-Full detail in `docs/AI_ASSISTANT.md`. In short, the assistant (`/assistant`, permission `ai`):
+Full detail in `docs/AI_ASSISTANT.md`. In short, the assistant (`/assistant` and the pop-up chat on every page, permission `ai`):
 
 1. **Acts as the user.** Tools run with the signed-in user's permissions and re-check them.
 2. **Can never approve, reject, publish or roll back.** There's no tool for it, whatever the user's role
@@ -417,6 +422,14 @@ Full detail in `docs/AI_ASSISTANT.md`. In short, the assistant (`/assistant`, pe
 6. **Cleans replies** so nothing it writes can make the browser contact another site (`guard.clean_reply`).
 7. **Logs** every prompt (first 2,000 characters), attachment (with SHA-256) and tool call (arguments clipped to 300 characters).
 8. **The conversation is cleared from the browser at sign-out** (it lives in the tab's session storage; section 12.2).
+9. **Checks the numbers in its replies** against what its tools returned (`ai/verify.py`); unmatched numbers get one retry,
+   then are listed under the reply. Arithmetic goes through the `calculate` tool, which walks a syntax tree and runs no code.
+10. **Treats the page as data.** The page, tab and table the pop-up sends are checked, fenced and dropped if instruction-like.
+11. **Uses only the first JSON object of a step's arguments**; whatever a model writes after it (including invented tool
+    results) is discarded unread.
+
+**Explain this graph** (`explain`, every account) has no tools at all: the server reads the numbers of the Topics graph on
+screen and the model may only explain them (same number check), at most `AI_EXPLAIN_PER_HOUR` questions an hour.
 
 AI write-ups and "Scan with AI" can't act on anything: write-up numbers are checked against the data and mismatches are
 flagged; scanned values that aren't on the sheet are flagged as ungrounded.
@@ -480,7 +493,7 @@ The HDS figures are aggregate survey data. The personal data in the system is ab
 | Account: username, display name, email, role, password hash, last sign-in, Google id | `data/users.db` | Until the account is deleted | Sign-in and permissions |
 | Sessions: IP address, browser, start and last use | `data/users.db` | 30 days after the session ends (`UserStore.prune_sessions`, at start-up and when sessions are listed) | Session security, ending sessions |
 | Activity: sign-ins, page visits, controls used (names only, never typed values), with IP, browser, session | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` (365) | Security and accountability |
-| AI prompts (first 2,000 characters), attachment names and SHA-256, tool arguments | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
+| AI prompts (first 2,000 characters; explain questions 500), attachment names and SHA-256, the page asked from (page, tab, table or graph id; never values), tool arguments | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
 | AI-lock evidence | `data/users.db` | Until unlocked | Administrator review |
 | Upload copies (Add data) and AI attachments | `data/uploads/`, `data/uploads/assistant/<user>/` | Until an administrator or root deletes them (`UPLOADS_RETENTION_DAYS` = 0 by default; set days to prune at start-up) | Request provenance; the assistant reads them |
 | Published reports: the PDF, title, summary, author's username | `data/uploads/published/`, `data/workspace.db` | Until an administrator or root deletes them (the author can only hide one) | Shared reading |
@@ -498,7 +511,7 @@ or reviewed, and its published reports. Account ids are never reused.
 | Where | What | Cleared |
 |---|---|---|
 | Cookie `cx_session` / `__Host-cx_session` | Sign-in (section 4.3). The only cookie; strictly necessary; `HttpOnly`, `SameSite=Lax` | Sign-out; browser close (unless `SESSION_REMEMBER=true`) |
-| Session storage | Page state: the **AI assistant conversation** (prompts, step summaries, charts that may hold attached-file data), attachments pending, the open My files folder, command-hub picks, chart types, report options | Sign-out (`Clear-Site-Data`, over HTTPS or on localhost), the sign-in page (`assets/signin.js`, which acts only on `<body data-clear-storage>`), a 401 from a timed-out session (`assets/auth.js`), closing the tab |
+| Session storage | Page state: the **AI assistant conversation** (shared by the page and the pop-up: prompts, step summaries, charts that may hold attached-file data), the running task's id, whether the pop-up is open, attachments pending, the open My files folder, command-hub picks, chart types, report options | Sign-out (`Clear-Site-Data`, over HTTPS or on localhost), the sign-in page (`assets/signin.js`, which acts only on `<body data-clear-storage>`), a 401 from a timed-out session (`assets/auth.js`), closing the tab |
 | Local storage | `cx-hub-sound`: the command hub's sound on/off. The PDF viewer would keep a viewing history here; it gets an in-memory stand-in instead | Never (not personal) |
 
 No analytics, advertising or tracking cookies or scripts, and no third-party requests from pages.
@@ -635,6 +648,7 @@ Newest first. One line per change to how security is handled: date, what changed
 
 | Date | Change | Where |
 |---|---|---|
+| 2026-11-24 | AI assistant upgrade: native tool calling (Ollama, OpenAI-compatible, Claude; JSON steps as fallback); reply numbers checked against tool results (`ai/verify.py`), one retry then a warning; `calculate` tool (syntax-tree arithmetic, no code); `open_view` buttons checked against page permissions, with `?pick=`/`?show=` checked on the pages; the pop-up chat on every page, whose shell callbacks check `ai`/`explain` themselves; page context checked, fenced and dropped if instruction-like; `AI_MAX_RUNS_PER_USER` per person; new `explain` permission (every role) for a no-tools "explain this graph" mode with `AI_EXPLAIN_PER_HOUR`; the page a question came from is logged (privacy notice updated) | `ai/agent.py`, `ai/providers.py`, `ai/verify.py`, `ai/calc.py`, `dashboard/ai_chat.py`, `dashboard/assistant.py`, `auth/users.py`, `dashboard/privacy.py` |
 | 2026-11-24 | AI assistant: a step's tool arguments are the first JSON object in the model's `args_json` and nothing after it (a local model's trailing text, including invented tool results, is discarded unread); repeat detection compares parsed arguments. Ollama can be told not to think (`AI_THINK`). No change to which tools run, their permission and intent checks, or screening | `ai/agent.py:parse_args`, `ai/providers.py` |
 | 2026-11-24 | Viewer opens in the same tab, with Back and Full screen (`assets/viewer.js`: click handlers only, nothing stored or sent). The PDF.js frame gets `allow="fullscreen"`; the Permissions-Policy is unchanged and no new permission or origin is involved | `dashboard/pages/viewer.py`, `dashboard/assets/viewer.js`, `dashboard/sources_view.py` |
 | 2026-11-24 | Report template: `/library/template/<name>` (fixed names, `explore`, logged) and Check a PDF (owner-only job, own files or a validated upload, temporary folder, nothing kept) | `models/report_template.py`, `dashboard/sources_view.py`, `dashboard/pages/report_library.py` |

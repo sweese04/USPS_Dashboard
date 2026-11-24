@@ -112,7 +112,7 @@ PAGE = """<!doctype html>
           <tr><td>An activity record: each sign-in (and failed attempt), page you open, and control you use, with your network address and browser. Only <strong>which</strong> button or box you used is recorded, never what you type into it.</td>
               <td>Security and accountability: administrators review it to investigate problems, and it shows who proposed and approved every change to the data.</td>
               <td>{{ audit_days }}{% if text_log %}, in the dashboard and in a copy kept as a text file on the server{% endif %}.</td></tr>
-          <tr><td>Requests to the AI assistant: the first 2,000 characters of each request, the names and fingerprints of files you attach, and each step the assistant takes.</td>
+          <tr><td>Requests to the AI assistant (on its page or in the pop-up chat on any page): the first 2,000 characters of each request (500 for "explain this graph" questions), the names and fingerprints of files you attach, which page, tab and table or graph you asked from (never the numbers on it), and each step the assistant takes.</td>
               <td>So that anything the assistant does can be traced to what was asked, and to investigate attempts to misuse it.</td><td>{{ audit_days }}.</td></tr>
           <tr><td>Files you upload to propose data, and files you attach to the AI assistant.</td>
               <td>So reviewers can check where proposed data came from, and so the assistant can read them.</td><td>{{ uploads_days }}.</td></tr>
@@ -135,8 +135,8 @@ PAGE = """<!doctype html>
         <li><strong>One cookie</strong>, <code>{{ cookie }}</code>, keeps you signed in. It is strictly necessary, can't be read by the
         page's scripts, and is never sent to other sites. {% if remember %}It is kept for {{ session_hours }} hours, even if you close the browser.{% else %}It is deleted when you close the browser.{% endif %}
         {% if idle_minutes %}Your sign-in also ends after {{ idle_minutes }} minutes without activity.{% endif %}</li>
-        <li><strong>Session storage</strong> in your browser tab holds page state such as your AI assistant conversation and
-        chart choices. It is cleared when you sign out or your session ends, and when you close the tab.</li>
+        <li><strong>Session storage</strong> in your browser tab holds page state such as your AI assistant conversation (shared by its
+        page and the pop-up chat), whether the pop-up is open, and chart choices. It is cleared when you sign out or your session ends, and when you close the tab.</li>
         <li><strong>Local storage</strong> holds one preference: whether the table picker plays sounds. The PDF viewer keeps nothing in your browser.</li>
         <li>There are <strong>no</strong> advertising, analytics or tracking cookies, and pages load nothing from other sites (fonts are served by the dashboard itself).</li>
       </ul>

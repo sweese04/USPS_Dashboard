@@ -58,9 +58,13 @@ def _field(label: str, control, class_name: str = "") -> html.Div:
     return html.Div([html.Label(label, className="field-label", htmlFor=control.id), control], className=class_name)
 
 
-def layout(tab: str = "", **_kwargs) -> html.Div:
+def layout(tab: str = "", pick: str = "", show: str = "", **_kwargs) -> html.Div:
     """Five tabs: Forecast (pick and project), Graphs (every column's forecast at once), Forecast details (values, scores,
-    working), Category tracker, About."""
+    working), Category tracker, About.
+
+    ``?pick=`` (a table to open, from the AI assistant's open_view buttons) and ``?show=`` (a graph to bring up top on the
+    Graphs tab) are untrusted: checked in the callbacks, ignored when unknown.
+    """
     forecast = [
         html.Div(
             [
@@ -236,7 +240,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             dcc.Store(id="fi-pick"),
             subpages("insights", [
                 Subpage("forecast", "Forecast", forecast),
-                Subpage("graphs", "Graphs", [tg.gallery("fi")]),
+                Subpage("graphs", "Graphs", [dcc.Store(id="fi-open", data=pick if isinstance(pick, str) else None), tg.gallery("fi", show=show)]),
                 Subpage("details", "Forecast details", details),
                 Subpage("category", "Category tracker", category),
                 Subpage("about", "About", info),
@@ -282,8 +286,9 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         Input("fi-pick", "data"),
         State("fi-table", "data"),
         State("fi-cat-table", "data"),
+        State("fi-open", "data"),
     )
-    def table_options(filter_state, _refresh, pick, current, current_cat):
+    def table_options(filter_state, _refresh, pick, current, current_cat, opened):
         """Filters -> forecastable tables for both sections; a tracker click only moves Section A."""
         tables = repo.get_forecastable_tables(HdsFilters.from_state(filter_state), min_years=fc.MIN_POINTS)
         keys = tables["title_key"].to_list()
@@ -294,6 +299,8 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
             return no_update, no_update, no_update, no_update
         catalog = topic_catalog(tables, lambda row: [f"Up to {row['max_years']} years", f"{row['rows']} forecastable rows"])
         default = keys[0] if keys else None
+        if callback_context.triggered_id is None and opened in keys:  # first load with ?pick= from an assistant button
+            current = opened
         return (
             catalog,
             current if current in keys else default,

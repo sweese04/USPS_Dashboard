@@ -610,6 +610,19 @@ class AnalyticsRepository:
         """Every table's id, report, number and title."""
         return self.db.query("SELECT table_id, report_id, table_number, title FROM hds_tables ORDER BY report_id DESC, table_id")
 
+    def find_tables_by_number(self, number: str, report_id: Optional[str] = None) -> pl.DataFrame:
+        """Printings with this table number ("A2-8", "4.1"; case ignored), optionally in one report, newest first."""
+        where = "lower(t.table_number) = lower(?)" + (" AND upper(t.report_id) = upper(?)" if report_id else "")
+        return self.db.query(
+            f"""
+            SELECT t.table_id, t.report_id, r.fiscal_year, t.table_number, t.part, t.title, t.title_key, t.page_start
+            FROM hds_tables t JOIN hds_reports r USING (report_id)
+            WHERE {where}
+            ORDER BY r.fiscal_year DESC, t.report_id, t.part
+            """,
+            [number, *([report_id] if report_id else [])],
+        )
+
     def get_chart_cells(self, *, table_id: Optional[str] = None, title_key: Optional[str] = None,
                         filters: HdsFilters = NO_FILTERS) -> pl.DataFrame:
         """Every numeric cell of one table (`table_id`) or of every printing of a title (`title_key`), for

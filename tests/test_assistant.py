@@ -29,7 +29,7 @@ class Scripted(providers.Provider):
     def status(self):
         return providers.Status(True, "Ready: scripted")
 
-    def complete_json(self, system, user, schema):
+    def complete_json(self, system, user, schema, think=None):
         self.prompts.append(user)
         self.schemas.append(schema)
         step = self.steps.pop(0) if self.steps else {"tool": "reply", "reply": "Done."}
@@ -228,7 +228,7 @@ class ToolsTest(unittest.TestCase):
         self.assertIn("draft again", provider.prompts[2])
         self.assertIn("was deleted", provider.prompts[3])
         self.assertIsNone(self.app.data.requests.get(fix.id))
-        self.assertRegex(provider.prompts[4], rf'submit_request {{"request_id": {typed.id}}} ->\n<data [^>]*>\nError:')
+        self.assertRegex(provider.prompts[4], rf'you called submit_request with {{"request_id": {typed.id}}}. Its result:\n<data [^>]*>\nError:')
 
     def test_it_can_submit_but_never_approve(self):
         names = {t.name for role in ("analyst", "reviewer", "root") for t in tools.build_tools(self.context(role, chat="9" * 32))}

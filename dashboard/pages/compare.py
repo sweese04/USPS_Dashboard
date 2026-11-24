@@ -5,7 +5,7 @@ from typing import Callable, Optional
 
 import plotly.graph_objects as go
 import polars as pl
-from dash import Dash, Input, Output, State, dcc, html
+from dash import Dash, Input, Output, State, ctx, dcc, html
 
 from dashboard import command_hub as hub
 from dashboard import table_graphs as tg
@@ -32,9 +32,13 @@ HUB = "compare-table"
 TOPIC_ORDER = [t.label for t in (*table_guide.TOPICS.values(), *table_guide.APPENDIX_SECTIONS.values())]
 
 
-def layout(tab: str = "", **_kwargs) -> html.Div:
+def layout(tab: str = "", pick: str = "", show: str = "", **_kwargs) -> html.Div:
     """Tabs: Over time (pickers and chart), Graphs (the whole table across reports), Values (the numbers and how they were
-    picked), About."""
+    picked), About.
+
+    ``?pick=`` (a table to open, from the AI assistant's open_view buttons) and ``?show=`` (a graph to bring up top on the
+    Graphs tab) are untrusted: checked in the callbacks, ignored when unknown.
+    """
     over_time = [
         html.Div(
             [
@@ -75,7 +79,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
         ),
         html.Div(id="compare-source-line"),
     ]
-    graphs = [tg.gallery("compare", controls=html.Div(
+    graphs = [dcc.Store(id="compare-open", data=pick if isinstance(pick, str) else None), tg.gallery("compare", show=show, controls=html.Div(
         [
             html.Div([html.Span("Table", className="field-label"), html.Div(id="compare-tg-table", className="tg-table-name")]),
             html.Div([
@@ -195,12 +199,16 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         Output(HUB, "data"),
         *STATE_INPUTS,
         State(HUB, "data"),
+        State("compare-open", "data"),
     )
-    def table_options(filter_state, _refresh, current):
-        """Filters -> tables printed in 2+ reports (keeping the current pick if it's still there)."""
+    def table_options(filter_state, _refresh, current, opened):
+        """Filters -> tables printed in 2+ reports (keeping the current pick if it's still there; on first load, a table named
+        in the address by an assistant button)."""
         tables = repo.get_comparable_tables(HdsFilters.from_state(filter_state))
         catalog = topic_catalog(tables, lambda row: [f"{row['reports']} reports", f"FY{row['first_year']}–FY{row['last_year']}"])
         keys = tables["title_key"].to_list()
+        if ctx.triggered_id is None and opened in keys:
+            current = opened
         return catalog, current if current in keys else (keys[0] if keys else None)
 
     @app.callback(

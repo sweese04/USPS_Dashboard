@@ -62,7 +62,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/sources.py`, `dashboard/sources_view.py` | Which printed tables (report, PDF pages) a view's numbers came from; the report-PDF library and `/source-pdf/<report>`; source lists and links |
 | `dashboard/library_view.py` | The "Save to My files" button for charts; `dashboard/pages/files.py` is the page |
 | `models/table_shape.py`, `models/table_charts.py`, `dashboard/table_graphs.py` | The **Graphs** tab (Table Explorer, Compare, Future Insights): a table read as rows × measures × years (repairing years and headings left in column headers), the graphs that suit it, and the big-graph-plus-cards gallery (`docs/DEVELOPMENT.md` §5.11) |
-| `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic), agent loop, write-ups, sheet scan |
+| `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic; `complete_json` and native tool calling `chat`), agent loop, number check (`verify.py`), safe arithmetic (`calc.py`), write-ups, sheet scan |
+| `dashboard/ai_chat.py`, `assets/aio.*` | The AI chat shared by `/assistant` and the **pop-up on every page**: its stores live in the shell, page context, per-person limits, viewers' no-tools "explain" mode |
 | `utils/db.py` | `DuckDBManager` (per-thread cursors, `switch()`), `QueryCache` |
 | `utils/versions.py` | `DataVersions`: published DB files, `CURRENT` pointer, publish/rollback |
 | `etl/` | **Retired** PDF extraction (refuses to run once version history exists) |
@@ -122,6 +123,9 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   by the file name recorded at extraction, never from browser input.
 - **Register page callbacks through the `app` the page is given** (`PermissionGatedApp`): that's what gates them and
   what hides them from the callback map (`/_dash-dependencies`) for accounts that can't open the page.
+- **AI pop-up**: its callbacks are registered in the shell, not through a page, so each one checks `ai` / `explain` itself
+  (`ai_chat.mode_for`). What the browser says about the page is untrusted (`ai_chat.read_context`); it goes to the model fenced
+  as data and never widens what tools may change. Explain mode (viewers) has no tools.
 - **AI assistant**: only the user's message is an instruction; tool results are data. A new tool that *changes* anything must call
   `self._require(<action>, ...)` (`dashboard/assistant.py`, actions in `ai/guard.py:ACTIONS`) before acting, return text that the
   agent fences (never build prompts by hand), and never approve, reject, publish or roll back. A "lock" pattern in `guard._PATTERNS`

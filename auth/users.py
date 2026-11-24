@@ -68,7 +68,8 @@ _STAFF = frozenset({"analyst", "reviewer", "admin", "root"})
 PERMISSIONS = {
     "explore": frozenset(ROLES),
     "workspace": _STAFF,                                   # the Analyst workspace pages
-    "ai": _STAFF,                                          # AI write-ups
+    "ai": _STAFF,                                          # AI write-ups and the full assistant (page and pop-up)
+    "explain": frozenset(ROLES),                           # the guarded "explain this graph" pop-up (no tools, a Topics graph only)
     "contribute": frozenset({"analyst", "reviewer", "root"}),  # build graphs, propose data changes
     "review": frozenset({"reviewer", "root"}),             # approve or reject other people's requests
     "manage_users": frozenset({"admin", "root"}),
@@ -81,7 +82,8 @@ PERMISSIONS = {
 }
 PERMISSION_LABELS = {
     "explore": "any signed-in account", "workspace": "an Analyst, Reviewer, Administrator or Root account",
-    "ai": "an Analyst, Reviewer, Administrator or Root account", "contribute": "an Analyst, Reviewer or Root account",
+    "ai": "an Analyst, Reviewer, Administrator or Root account", "explain": "any signed-in account",
+    "contribute": "an Analyst, Reviewer or Root account",
     "review": "a Reviewer or Root account", "manage_users": "an Administrator or Root account",
     "manage_admins": "the Root account", "rollback": "the Root account",
     "audit": "an Administrator or Root account",
