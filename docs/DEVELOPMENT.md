@@ -354,6 +354,10 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **Versions** (`utils/versions.py`): `data/analytics.duckdb` is version 0 (never modified); `data/versions/vNNNN.duckdb`
   are published versions; `CURRENT` names the live one; `log.jsonl` records publishes and rollbacks. Publish = copy live
   → migrate → apply → checkpoint → atomic rename → move `CURRENT`. A file lock serialises publishers across processes.
+- **Split tables:** the extraction stores a printed table it cut into pieces as `<id>`, `<id>#2`, `<id>#3` (`part`). Version 2
+  (2026-11-24, `scripts/merge_split_tables.py`, change id `merge-split-tables`) joined the 585 clean cases back into the first
+  piece's id (side by side when the rows match, stacked when the columns match); ~70 irregular groups still have `#N` pieces.
+  New imports (`models/report_import.py`) still split the same way.
 - **Other stores (SQLite, WAL):** `users.db` (accounts, sessions, Drive tokens), `audit.db`, `workspace.db` (requests and
   My files metadata). Uploaded bytes under `data/uploads/`.
 - **Mock mode** seeds a deterministic dataset into a fresh temp folder on every boot (versions and requests included).
