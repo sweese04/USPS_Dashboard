@@ -13,12 +13,21 @@ Kept deliberately forgiving of honest writing and strict about invented figures:
 - Years (1950-2100 written as four plain digits), small counts (whole numbers up to 20 with no unit) and identifiers
   (table numbers such as A2-8 or Table 4.1, request numbers such as #12, report ids such as FY2015) aren't checked.
 
+On top of that, tools can say where each value came from (`cites`: value, year, row, and the report page it was printed
+on). Two more checks use them:
+
+- `misplaced(reply, cites, free)`: a value that is real but quoted against the wrong year or row ("0.74 in 1987" when
+  0.74 is the 2015 value) is caught, sentence by sentence, as ai/writer.py does for write-ups. It stays lenient: only a
+  sentence that names years (or exactly one row) is checked, and a number that also matches something uncited (a
+  calculation, a forecast range, the user's own words) passes.
+- `cited(reply, cites)`: the printed page behind each number the reply uses, so the chat can link it.
+
 Pure functions over strings; ai/writer.py does the stricter, per-year check for AI write-ups.
 """
 from __future__ import annotations
 
 import re
-from typing import Iterable
+from typing import Iterable, Optional
 
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 # A number not glued to letters, other digits, "#", "/" or a hyphenated identifier ("A2-8", "FY2015", "#12", "1/2").
@@ -87,4 +96,82 @@ def unverified(reply: str, known: list[float]) -> list[str]:
     for written, value, decimals, unit in numbers(reply):
         if not matches(value, decimals, unit, known) and written not in out:
             out.append(written)
+    return out
+
+
+# --- where the numbers came from ---------------------------------------------------------------------------------------
+
+SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
+YEAR = re.compile(r"(?<![\w.])(19[5-9]\d|20\d\d|2100)(?!\w|\.\d)")
+GENERIC_ROWS = {"total", "all", "other", "others", "overall", "none", "average", "mean", "value", "values", "number"}
+
+
+def cite(value: float, year: Optional[int] = None, row: str = "", href: str = "", label: str = "") -> dict:
+    """One value a tool returned and where it came from: its year and row, and the report page it was printed on
+    (`href`, a viewer link, and `label`, e.g. "FY2015 report, page 45"; both empty for a forecast or a computed value)."""
+    return {"value": float(value), "year": int(year) if year is not None else None, "row": str(row or ""), "href": href, "label": label}
+
+
+def uncited(text: str, cites: list[dict]) -> list[float]:
+    """The numbers in a tool result that none of its own cites account for (calculations, forecast ranges, counts)."""
+    values = [abs(c["value"]) for c in cites]
+    return [n for n in pool([text]) if not any(abs(n - v) <= 1e-9 for v in values)]
+
+
+def _row_name(row: str) -> str:
+    return str(row or "").split(" › ")[-1].strip().lower()
+
+
+def _candidates(value: float, decimals: int, unit: str, cites: list[dict]) -> list[dict]:
+    return [c for c in cites if matches(value, decimals, unit, [abs(c["value"])])]
+
+
+def misplaced(reply: str, cites: list[dict], free: Iterable[float] = ()) -> list[str]:
+    """Numbers that match a cited value, but only for a year or row other than the one their sentence names, as
+    "0.74 (the value for 2015, not 1987)". Numbers that also match something uncited in `free` pass."""
+    free = sorted(set(free))
+    rows = {_row_name(c["row"]) for c in cites if c.get("row")}
+    rows = {r for r in rows if len(r) >= 4 and r not in GENERIC_ROWS}
+    out: list[str] = []
+    for sentence in SENTENCE.split(reply or ""):
+        years = {int(y) for y in YEAR.findall(sentence)}
+        lowered = sentence.lower()
+        named = {r for r in rows if re.search(rf"(?<![\w-]){re.escape(r)}(?![\w-])", lowered)}
+        for written, value, decimals, unit in numbers(sentence):
+            found = _candidates(value, decimals, unit, cites)
+            if not found or matches(value, decimals, unit, free):
+                continue
+            note = ""
+            dated = [c for c in found if c["year"] is not None]
+            if years and dated and len(dated) == len(found) and not any(c["year"] in years for c in found):
+                theirs = sorted({c["year"] for c in found})
+                note = (f"{written} (the value for {', '.join(map(str, theirs[:3]))}, not "
+                        f"{', '.join(map(str, sorted(years)[:3]))})")
+            elif len(named) == 1:
+                pool_ = [c for c in found if not years or c["year"] in years] or found
+                if all(c.get("row") for c in pool_) and not any(_row_name(c["row"]) in named for c in pool_):
+                    note = f"{written} ({pool_[0]['row'].split(' › ')[-1]}'s value, not {next(iter(named))}'s)"
+            if note and note not in out:
+                out.append(note)
+    return out
+
+
+def cited(reply: str, cites: list[dict], limit: int = 12) -> list[dict]:
+    """The printed source of each number in the reply that matches a cited value with a page, as
+    {"number", "href", "label"}; a sentence's years pick between printings of the same value."""
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for sentence in SENTENCE.split(reply or ""):
+        years = {int(y) for y in YEAR.findall(sentence)}
+        for written, value, decimals, unit in numbers(sentence):
+            found = [c for c in _candidates(value, decimals, unit, cites) if c.get("href")]
+            if not found:
+                continue
+            best = next((c for c in found if c["year"] in years), found[0])
+            key = (written, best["href"])
+            if key not in seen:
+                seen.add(key)
+                out.append({"number": written, "href": best["href"], "label": best["label"]})
+            if len(out) >= limit:
+                return out
     return out

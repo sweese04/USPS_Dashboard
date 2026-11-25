@@ -183,7 +183,7 @@ Chrome and reports violations.
    e.g. with an organization's official system-use banner.
 9. **Success starts a session** (4.3) and redirects to `next`, which `_safe_next` restricts to same-site paths: it must
    start with `/`, not `//`, contain no `\`, have no scheme or host, and not point back at `/login`, `/logout` or `/setup`
-   (no open redirect).
+   (no open redirect). Anything refused, and a bare `/`, lands on `auth.HOME` (`/topics`); a signed-in request for `/` is redirected there too.
 
 ### 4.2 Password rules (`auth/users.py:check_password_rules`)
 
@@ -275,7 +275,7 @@ accounts have no permissions at all (`User.can`).
 
 | Page | Path | Permission |
 |---|---|---|
-| Welcome, Topics, Topic detail, Reports, My files | `/`, `/topics`, `/topics/<id>`, `/reports`, `/files` | `explore` |
+| Topics, Topic detail, Reports, My files | `/topics`, `/topics/<id>`, `/reports`, `/files` | `explore` |
 | My account, Data versions | `/account`, `/versions` | `explore` |
 | AI assistant | `/assistant` | `ai` |
 | Overview, Table Explorer, Compare, Future Insights, Data Quality | `/overview`, `/tables`, `/compare`, `/insights`, `/quality` | `workspace` (default) |
@@ -306,10 +306,11 @@ Callbacks can be fired directly over HTTP, so a disabled button is never the pro
 | My files | Every `LibraryStore` method takes the acting `User` and filters by `owner_id`; another user's id looks like "not found" | `models/library.py` |
 | Background job results | Only the job's `owner` can read it; anyone else gets `unknown` | `utils/jobs.py:status` |
 | Assistant runs | Polling checks `run.owner == current_user().id`; at most `AI_MAX_RUNS_PER_USER` (2) going per person | `ai_chat.poll_run`, `ai_chat.start` |
-| Pop-up chat | Each callback checks `ai` (full assistant) or `explain` (no tools) itself; explain answers only on a Topics graph's page, from numbers the server reads, `AI_EXPLAIN_PER_HOUR` per account | `dashboard/ai_chat.py` |
+| Pop-up chat | Each callback checks `ai` (full assistant) or `explain` (no tools) itself; explain answers only on a Topics graph's page, the Topics page or a report page in the viewer, from what the server reads (the report must be one the library knows or a published library report), `AI_EXPLAIN_PER_HOUR` per account | `dashboard/ai_chat.py` |
+| Chat buttons (Stop, 👍 / 👎, Save as draft / Submit for review) | Shell callbacks with pattern ids; each checks the account's mode itself. Stop acts only on the user's own run; a rating only on an assistant message in the user's own conversation; Save / Submit only with the user's own unexpired proposal token, `contribute`, and the request store's own checks | `ai_chat.register`, `assistant.ProposalStore` |
 | Page context sent with a question | Untrusted: only pages the account may open, only tables and graphs that exist, short strings; fenced as data; dropped if instruction-like; never widens the intent | `ai_chat.read_context` |
 | `?pick=` / `?show=` (assistant buttons) | Checked against the published data and the allowed graph kinds; applied on first load only | `pages/tables.py`, `compare.py`, `insights.py`, `table_graphs.py` |
-| Assistant tools | Each tool re-checks the user's permission (e.g. `contribute` to save requests) and the user's own words (section 9) | `dashboard/assistant.py` |
+| Assistant tools | Each tool re-checks the user's permission (e.g. `contribute` to prepare requests, `explore` for the Report Library) and the user's own words (section 9) | `dashboard/assistant.py` |
 | `/healthz` details | `can("audit")`; everyone else gets `{"ok": ...}` only | `factory.py:healthz` |
 | Callback map | Callbacks of pages the account can't open are left out of `/_dash-dependencies` | `auth.hide_unreachable_callbacks` |
 | Role-dependent tabs | A tab a role can't use (Roll back for non-root, To review for non-reviewers) isn't drawn at all, components included, so a `?tab=` link can't reveal it; the actions behind it are still checked in the model (`DataService.rollback`, `can_review`) | `components.subpages` (`None` entries), `pages/versions.py`, `pages/requests.py` |
@@ -378,7 +379,8 @@ user), slider values, file contents and file names. What the code does with each
 | Viewer query (`doc`, `pub`, `file`, `grave`, `page`) | Ids parsed as integers, report keys matched against the library's own, page clamped 1–99,999; the frame's address is built on the server with the PDF URL percent-encoded | `pages/viewer.py` |
 | `/pdfjs/<path>` | Served only from `dashboard/static/pdfjs` (`send_from_directory` / `safe_join`); HTML read and returned whole so it gets the CSP | `dashboard/viewer_route.py` |
 | Report key in `/source-pdf/<key>` | Regex `[A-Za-z0-9_.-]{1,64}`, then matched against the library's own keys; a slash can't reach the route (it falls through to Dash's "Page not found"); never joined onto a path | `models/sources.py:KEY_RE`, `SourceLibrary.document` |
-| Links in the AI chat (from session storage) | Only exact source-PDF or My files download addresses become plain links; other links must be in-app paths (`dcc.Link`); anything else is dropped | `ai_chat.PDF_LINK`, `ai_chat._link` |
+| Links in the AI chat (from session storage) | Only exact viewer addresses (same tab), source-PDF or My files download addresses (new tab) become links; the "Printed in:" source links must be viewer addresses; other links must be in-app paths (`dcc.Link`); anything else is dropped | `ai_chat.VIEWER_LINK`, `ai_chat.PDF_LINK`, `ai_chat._link` |
+| Report page from the viewer (pop-up) | `{doc, pub, page}` from the browser: `doc` must be a report the Source Library knows (key shape checked), `pub` a published library report (removed ones for `manage_library` only); the page is clamped to the file | `ai_chat._viewer_report` |
 | `?tab=` in the URL | Only compared with the page's own tab keys; anything else opens the first tab. Never rendered or used to build anything. Logged (clipped) with the page visit | `components.subpages` |
 | A tab's `n_clicks` (when a server callback switches tabs) | `bump_clicks` treats anything but a non-negative whole number as 0 | `components.bump_clicks` |
 | Audit log search text | `LIKE` wildcards escaped | `AuditLog.query` |
@@ -417,19 +419,31 @@ Full detail in `docs/AI_ASSISTANT.md`. In short, the assistant (`/assistant` and
    reads it, **locks the account and signs it out everywhere**, and keeps the exact lines, tool, source and user request as
    evidence for an administrator (`assistant._screened`, `UserStore.lock`). "Warn" matches only warn.
 5. **Decides what may change in code, from the user's own words** (`guard.Intent`, `_Tools._require`): each change tool
-   needs matching verbs in the user's message; submitting needs "submit" / "send for review"; withdraw and delete need a
-   request number the user named or one made in the same task. Refusals are logged.
+   needs matching verbs in the user's message, said without a negation in the same clause ("don't submit it" doesn't ask
+   to submit); submitting needs "submit" / "send for review"; withdraw and delete need a request number the user named.
+   Refusals are logged.
+5a. **Never saves a new request itself.** Change tools only *prepare* a request (`assistant.ProposalStore`, server memory,
+   owner-only, 12 hours); the user's Save as draft / Submit for review button makes it, as the signed-in user, with the
+   checks run again (`ProposalStore.confirm`). A double click can't make two requests; someone else's click is refused.
 6. **Cleans replies** so nothing it writes can make the browser contact another site (`guard.clean_reply`).
 7. **Logs** every prompt (first 2,000 characters), attachment (with SHA-256) and tool call (arguments clipped to 300 characters).
 8. **The conversation is cleared from the browser at sign-out** (it lives in the tab's session storage; section 12.2).
-9. **Checks the numbers in its replies** against what its tools returned (`ai/verify.py`); unmatched numbers get one retry,
-   then are listed under the reply. Arithmetic goes through the `calculate` tool, which walks a syntax tree and runs no code.
+9. **Checks the numbers in its replies** against what its tools returned (`ai/verify.py`), and a cited value against the
+   year (or row) its sentence names; failing numbers get one retry, then are listed under the reply. Arithmetic goes
+   through the `calculate` tool, which walks a syntax tree and runs no code.
 10. **Treats the page as data.** The page, tab and table the pop-up sends are checked, fenced and dropped if instruction-like.
 11. **Uses only the first JSON object of a step's arguments**; whatever a model writes after it (including invented tool
     results) is discarded unread.
+12. **Reads reports as data.** `read_report` text is fenced and screened like any tool result. A **user report's** text
+    (anyone can publish one, unreviewed) only ever *warns*: otherwise a planted PDF could lock out whoever's assistant read
+    it. The 25 real report PDFs (6,872 pages) match no pattern (`scripts/scan_report_text.py`).
+13. **Streams only cleaned text.** The answer in progress is passed through `guard.clean_reply` before the chat draws it.
+14. **Can be stopped** by its owner (Stop): nothing runs after the current model call or tool.
 
-**Explain this graph** (`explain`, every account) has no tools at all: the server reads the numbers of the Topics graph on
-screen and the model may only explain them (same number check), at most `AI_EXPLAIN_PER_HOUR` questions an hour.
+**Explain** (`explain`, every account) has no tools at all: the server reads what's on screen (a Topics graph's numbers, the
+Topics page's list of graphs, or the text of a report page open in the viewer) and the model may only explain it (same
+number check), at most `AI_EXPLAIN_PER_HOUR` questions an hour. A report page whose text screens as instruction-like is
+never given to the model.
 
 AI write-ups and "Scan with AI" can't act on anything: write-up numbers are checked against the data and mismatches are
 flagged; scanned values that aren't on the sheet are flagged as ungrounded.
@@ -493,7 +507,9 @@ The HDS figures are aggregate survey data. The personal data in the system is ab
 | Account: username, display name, email, role, password hash, last sign-in, Google id | `data/users.db` | Until the account is deleted | Sign-in and permissions |
 | Sessions: IP address, browser, start and last use | `data/users.db` | 30 days after the session ends (`UserStore.prune_sessions`, at start-up and when sessions are listed) | Session security, ending sessions |
 | Activity: sign-ins, page visits, controls used (names only, never typed values), with IP, browser, session | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` (365) | Security and accountability |
-| AI prompts (first 2,000 characters; explain questions 500), attachment names and SHA-256, the page asked from (page, tab, table or graph id; never values), tool arguments | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
+| AI prompts (first 2,000 characters; explain questions 500), attachment names and SHA-256, the page asked from (page, tab, table, graph id or report page; never values), tool arguments, Stop, prepared changes saved or submitted (which request) | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
+| AI answer ratings (👍 / 👎): the rating, conversation id, which answer, tools used, how many numbers were flagged; never the answer's text | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Improving the assistant (`scripts/ai_feedback.py`) |
+| Changes the assistant prepared, not yet saved | Server memory (`ProposalStore`) | 12 hours, or until a restart | Saved only by the owner's button |
 | AI-lock evidence | `data/users.db` | Until unlocked | Administrator review |
 | Upload copies (Add data) and AI attachments | `data/uploads/`, `data/uploads/assistant/<user>/` | Until an administrator or root deletes them (`UPLOADS_RETENTION_DAYS` = 0 by default; set days to prune at start-up) | Request provenance; the assistant reads them |
 | Published reports: the PDF, title, summary, author's username | `data/uploads/published/`, `data/workspace.db` | Until an administrator or root deletes them (the author can only hide one) | Shared reading |
@@ -511,7 +527,7 @@ or reviewed, and its published reports. Account ids are never reused.
 | Where | What | Cleared |
 |---|---|---|
 | Cookie `cx_session` / `__Host-cx_session` | Sign-in (section 4.3). The only cookie; strictly necessary; `HttpOnly`, `SameSite=Lax` | Sign-out; browser close (unless `SESSION_REMEMBER=true`) |
-| Session storage | Page state: the **AI assistant conversation** (shared by the page and the pop-up: prompts, step summaries, charts that may hold attached-file data), the running task's id, whether the pop-up is open, attachments pending, the open My files folder, command-hub picks, chart types, report options | Sign-out (`Clear-Site-Data`, over HTTPS or on localhost), the sign-in page (`assets/signin.js`, which acts only on `<body data-clear-storage>`), a 401 from a timed-out session (`assets/auth.js`), closing the tab |
+| Session storage | Page state: the **AI assistant conversation** (shared by the page and the pop-up: prompts, step summaries, charts that may hold attached-file data, ratings, prepared changes' tokens), the running task's id, whether the pop-up is open, attachments pending, the open My files folder, command-hub picks, chart types, report options | Sign-out (`Clear-Site-Data`, over HTTPS or on localhost), the sign-in page (`assets/signin.js`, which acts only on `<body data-clear-storage>`), a 401 from a timed-out session (`assets/auth.js`), closing the tab |
 | Local storage | `cx-hub-sound`: the command hub's sound on/off. The PDF viewer would keep a viewing history here; it gets an in-memory stand-in instead | Never (not personal) |
 
 No analytics, advertising or tracking cookies or scripts, and no third-party requests from pages.
@@ -572,7 +588,7 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 | 1 | **One user can occupy the AI workers.** The "already running" check in `pages/assistant.py:send` reads `ai-run` from the browser's own store, so clearing it (or opening several tabs) starts more runs. Runs, AI sheet scans and anything else on `utils/jobs.py` share **2 workers**, so one user can block AI for everyone | Medium (availability) | open | Track active runs per user on the server (e.g. a dict in `ai/agent.py` keyed by owner) and refuse a second run; consider a separate pool for assistant runs |
 | 2 | **No step or cost cap by default.** `AI_MAX_STEPS` is unset, so a run continues until the model replies or repeats a call twice. With a paid API a confused model can spend a lot | Medium (cost) | open | Default `AI_MAX_STEPS` (e.g. 40) for `anthropic`/`openai`, and/or a per-run token or time budget |
 | 3 | **AI write-ups run inside web request threads.** `pages/topic_detail.py:draft` and `pages/reports.py` call the model synchronously; waitress has 8 threads and the model can take minutes, so a few concurrent write-ups can stall the whole server | Low–Medium (availability) | open | Move write-ups onto `utils/jobs.py` with polling, as Add data's AI scan does |
-| 4 | **Confirmations widen intent from client-held history.** A short "yes" pulls the previous user message **and the assistant's last reply** (from session storage) into `guard.Intent`. That reply may have been shaped by data, so injected text could get the model to *ask* for an action the user then confirms | Low | open | Build the confirmation context from a server-side copy of the last turn, and only from the user's own earlier message plus an action summary generated in code |
+| 4 | **Confirmations widen intent from client-held history.** A short "yes" pulls the previous user message **and the assistant's last reply** (from session storage) into `guard.Intent`. That reply may have been shaped by data, so injected text could get the model to *ask* for an action the user then confirms. Since 2026-11-25 a new request also needs the user's Save / Submit button, so this only reaches submit, withdraw and delete of existing requests | Low | open (narrowed 2026-11-25) | Build the confirmation context from a server-side copy of the last turn, and only from the user's own earlier message plus an action summary generated in code |
 | 5 | **Write-ups and AI scans skip the injection screen.** `ai/writer.py` and `ai/sheet_scan.py` send data (graph titles, line names, sheet cells) to the model without `guard.fence`/`screen`. Neither can act (numbers are checked, scanned values flagged), so the impact is misleading text | Low | open | Fence and screen their inputs too (warn-only) |
 | 6 | **Upstream error text reaches users.** Provider errors include up to 300 characters of the HTTP response body and the server address; the agent shows `Something went wrong: {exc}` for unexpected errors (CWE-209) | Low | open | Show a generic message; log the detail server-side |
 | 7 | **Prompt size isn't capped.** A prompt can be up to `MAX_REQUEST_MB`; it is logged clipped but sent to the model in full | Low | open | Cap the prompt (e.g. 20,000 characters) in `send` |
@@ -631,6 +647,7 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 | Google: state, nonce, PKCE, signatures, claims, domains, account matching, Drive tokens | `tests/test_google.py` (fake Google, real RSA signatures) |
 | Prompt-injection patterns, fencing, intent, reply cleaning | `tests/test_guard.py` |
 | Assistant permissions, can't approve, injection can't trigger actions, request numbers, chat ids, viewers refused | `tests/test_assistant.py` |
+| Prepared changes saved only by the owner's button (someone else's click, bad tokens, double clicks), negation-aware intent, Stop owner-only, ratings logged without text, safe source links, explain only on known report pages, a hostile user report warns but never locks | `tests/test_ai_features.py` |
 | Lock on injection, locked sign-in, admin review and unlock, role ceilings for unlock, own words never lock | `tests/test_ai_lock.py` |
 | My files owner isolation, quota | `tests/test_library.py` |
 | Report Library store and roles, annual root-only, PDF validation, remove/restore/delete rules, file stored once; extraction → draft request with pages, tampered extraction refused at approval, imported tables' sources and PDF; library lists by role and the reviewers' alert; publishing only your own files; the viewer's access checks; PDF.js served with scripting off and framed only by the dashboard; GraveYard transfer, admin-only access, system-account rules | `tests/test_report_library.py`, `tests/test_privacy.py` |
@@ -648,6 +665,8 @@ Newest first. One line per change to how security is handled: date, what changed
 
 | Date | Change | Where |
 |---|---|---|
+| 2026-11-25 | AI assistant, second round: change tools only **prepare** requests (`ProposalStore`, owner-only, 12 h, in memory); the owner's Save as draft / Submit for review button makes them, with the checks run again and one request per proposal; intent ignores negated verbs ("don't submit it"); the request-made-in-this-task exception for submit/withdraw/delete is gone (the user names the request); Stop (owner only; nothing runs after the current step); 👍 / 👎 ratings logged without the answer's text (privacy notice updated); "Printed in:" source links (viewer addresses only, same tab); viewer links in the chat open in the same tab; `list_reports` / `read_report` (`explore`; user-report text warn-only so a planted PDF can't lock anyone out; 6,872 real report pages match no pattern); explain mode on the Topics page and on a report page in the viewer (`_viewer_report` accepts only known reports; instruction-like page text isn't passed on); streamed text cleaned before it's drawn | `dashboard/assistant.py`, `dashboard/ai_chat.py`, `ai/guard.py`, `ai/agent.py`, `ai/verify.py`, `ai/providers.py`, `models/report_text.py`, `dashboard/privacy.py` |
+| 2026-11-25 | Welcome lobby retired: sign-in, `/setup` and a bare or refused `next` land on `auth.HOME` (`/topics`, `explore`, which every role has); `/` redirects there for signed-in accounts (signed-out requests still go to `/login` first). No change to permissions or to what `_safe_next` refuses | `dashboard/auth.py`, `dashboard/pages/__init__.py`, `dashboard/factory.py` |
 | 2026-11-24 | AI assistant upgrade: native tool calling (Ollama, OpenAI-compatible, Claude; JSON steps as fallback); reply numbers checked against tool results (`ai/verify.py`), one retry then a warning; `calculate` tool (syntax-tree arithmetic, no code); `open_view` buttons checked against page permissions, with `?pick=`/`?show=` checked on the pages; the pop-up chat on every page, whose shell callbacks check `ai`/`explain` themselves; page context checked, fenced and dropped if instruction-like; `AI_MAX_RUNS_PER_USER` per person; new `explain` permission (every role) for a no-tools "explain this graph" mode with `AI_EXPLAIN_PER_HOUR`; the page a question came from is logged (privacy notice updated) | `ai/agent.py`, `ai/providers.py`, `ai/verify.py`, `ai/calc.py`, `dashboard/ai_chat.py`, `dashboard/assistant.py`, `auth/users.py`, `dashboard/privacy.py` |
 | 2026-11-24 | AI assistant: a step's tool arguments are the first JSON object in the model's `args_json` and nothing after it (a local model's trailing text, including invented tool results, is discarded unread); repeat detection compares parsed arguments. Ollama can be told not to think (`AI_THINK`). No change to which tools run, their permission and intent checks, or screening | `ai/agent.py:parse_args`, `ai/providers.py` |
 | 2026-11-24 | Viewer opens in the same tab, with Back and Full screen (`assets/viewer.js`: click handlers only, nothing stored or sent). The PDF.js frame gets `allow="fullscreen"`; the Permissions-Policy is unchanged and no new permission or origin is involved | `dashboard/pages/viewer.py`, `dashboard/assets/viewer.js`, `dashboard/sources_view.py` |

@@ -726,3 +726,24 @@ Per the project owner, every chart and computed table now shows how its numbers 
 - **Also:** dropped the "↗" new-tab arrow from the Compare and Data Quality page links, which open in the same tab now.
 - **Rule** (DEVELOPMENT §5.8, CLAUDE.md "Adding a page"): when a page's controls, labels or outputs change, update its steps in the same change.
 - **Tests:** every About tab has the card, first, with at least 3 steps, all folded. 293 tests pass; in Chrome all tabs work and the CSP is clean (screenshots `screenshots/about_compare_folded.png`, `about_compare_open.png`).
+
+## 2026-11-25 – Welcome page retired: sign-in opens Topics
+
+- **What:** the Welcome lobby (the glass map of the United States and the bronze-door entrance) is no longer shown. Signing in, first-run setup and any refused or empty `next=` land on **Topics** (`dashboard.auth.HOME = "/topics"`), and a signed-in visit to `/` redirects there, so old bookmarks and the privacy page's "Back to the dashboard" still work.
+- **Kept, not deleted:** `dashboard/pages/welcome.py`, `dashboard/welcome_map.py`, `assets/welcome/`, `assets/welcome.js`/`.css` and `scripts/build_welcome_map.py`. The page is left out of `PAGES`, and `create_app` passes `assets_ignore` so Dash no longer loads its script and stylesheet on every page. README "Welcome map art (retired page)" says how to bring it back.
+- **Tests:** the Welcome link test became a redirect test for every role, plus "sign-in lands on Topics"; `/` left the smoke and CSP page lists and the screenshot list. 339 tests pass.
+
+## 2026-11-25 – AI assistant, second round
+
+- **Numbers linked to where they were printed:** tools that read published values (`get_values`, `chart_data`, `table_cells`, `graph_values`, `show_graph`, `forecast`) return `cites` (each value's year, row and report page). Under each reply, **Printed in:** links open the viewer at the page each checked number came from (`verify.cited`).
+- **Wrong year or row caught:** `verify.misplaced` flags a real value quoted against the wrong year ("0.74 in 1987" when 0.74 is 2015's) or, in a sentence naming one row, the wrong row. Same one retry, then a warning, as for invented numbers.
+- **Faster short answers:** with `AI_THINK=final`, an answer under `AI_THINK_SKIP_CHARS` (600) whose numbers all check out isn't written a second time (saves ~20-45 s on the laptop).
+- **Streaming:** `chat(..., on_text=...)` for Ollama (NDJSON), OpenAI-compatible servers (SSE, tool calls assembled from fragments) and Claude (message stream); the chat shows the answer as it's written (`AI_STREAM`, on by default).
+- **Stop:** a ■ Stop button under a running task; `Run.cancel()` is checked before every model and tool call; owner only; stopped runs don't count against the per-person limit.
+- **Follow-ups:** up to three next questions under the last reply, picked in code from the tools that ran (`assistant.followups`); clicking sends one as the user's own message.
+- **Ratings:** 👍 / 👎 under each answer, logged as `ai / rate an AI reply` without the answer's text (privacy notice updated); `scripts/ai_feedback.py` pairs thumbs-down with the requests they answered as eval candidates.
+- **Changes saved only by the user's button:** change tools now *prepare* requests (`ProposalStore`, owner-only, 12 h, in memory); a card in the chat with **Save as draft** / **Submit for review** is the only way they're saved, with the checks run again and one request per proposal. Intent checks understand negation ("draft it but don't submit it").
+- **Explain on more pages:** viewers' explain mode now also works on the Topics page (which graph answers a question) and on a report page open in the viewer (that page's text; the pop-up sends the page PDF.js is showing). Table Explorer, Compare and Future Insights need none: everyone who can open them has the full assistant.
+- **Report Library tools:** `list_reports` and `read_report` (up to three pages, or the pages mentioning some words; `models/report_text.py`); `build_report` links to the Publish tab. A user report's text only ever warns (anyone can publish one), so a planted PDF can't lock anyone out; `scripts/scan_report_text.py` found no pattern match in 6,872 pages of the 25 real reports.
+- **Also:** viewer links in the chat open in the same tab (the conversation and a running task survive moving between pages).
+- **Tests:** `tests/test_ai_features.py` (29 tests); the assistant tests confirm prepared changes as the user would. 368 tests pass. In Chrome against qwen3.5:9b (`scripts/ai_features_check.py`): 13/13 checks (streaming, source links, follow-ups, 👍, follow-up then Stop, Save as draft, explain on a report page, no CSP violations); screenshots `screenshots/ai_*.png`.

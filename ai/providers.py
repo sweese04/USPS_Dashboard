@@ -23,6 +23,11 @@ Two ways to ask, and every provider answers both:
   its own API's; the answer is a `Turn` (text and/or tool calls). A provider or model without tool support raises
   `ToolsUnsupported`, and the assistant falls back to `complete_json` steps.
 
+Streaming (AI_STREAM, on unless set to off): `chat(..., on_text=callback)` hands the answer's text to `callback` piece by
+piece as the model writes it, so the chat can show a long reply growing instead of all at once. Each provider streams with
+its own API (Ollama's NDJSON, OpenAI-style server-sent events, Claude's message stream); tool calls are assembled from the
+stream and returned in the `Turn` as usual. A provider whose stream fails falls back to one plain request.
+
 AI_THINK (Ollama thinking models such as qwen3.5): `off`, `final` (think only on the assistant's final answer, the
 default the laptop uses), `on`, or unset (the model's own default). The assistant passes `think=` per call; other
 callers get "off" for `final`.
@@ -35,7 +40,7 @@ import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Iterator, Optional
 
 DEFAULTS = {
     "ollama": ("llama3.1:8b", "http://localhost:11434"),
@@ -82,6 +87,7 @@ class Provider:
     label = "No AI"
     compact = False  # True for small local models: the agent then shows them less text at a time (ai/agent.py Limits)
     supports_tools = False  # True when `chat` can call tools natively (cleared for the process if the server says it can't)
+    streams = False  # True when `chat` can hand text to `on_text` as it's written (see stream_enabled for the switch)
 
     def __init__(self, model: str = "", base_url: str = "", api_key: str = "", timeout: float = 600.0, auto_model: bool = False):
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
@@ -100,9 +106,11 @@ class Provider:
         """Ask the model; return its answer as a dict matching `schema`. Raises AIError."""
         raise AIError("AI is turned off.")
 
-    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None) -> Turn:
+    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None,
+             on_text: Optional[Callable[[str], None]] = None) -> Turn:
         """One step of a tool-using conversation. `tools` are {name, description, parameters (JSON schema)}; None means
-        the model must answer in text. Raises ToolsUnsupported when native tool calling isn't available."""
+        the model must answer in text. `on_text`, when given (and the provider streams), receives the answer's text as it's
+        written. Raises ToolsUnsupported when native tool calling isn't available."""
         raise ToolsUnsupported(f"{self.label} can't call tools natively.")
 
     # -- shared helpers ------------------------------------------------------------
@@ -120,6 +128,28 @@ class Provider:
             raise AIError(f"{self.label} returned HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise AIError(f"Couldn't reach {self.label} at {self.base_url or url}: {exc}") from exc
+
+    def _post_lines(self, url: str, payload: dict, headers: Optional[dict] = None) -> Iterator[str]:
+        """POST and yield the response's lines as they arrive (a streamed answer). Errors as in `_post`."""
+        request = urllib.request.Request(
+            url, data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", **(headers or {})}, method="POST",
+        )
+        try:
+            resp = urllib.request.urlopen(request, timeout=self.timeout)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+            raise AIError(f"{self.label} returned HTTP {exc.code}: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise AIError(f"Couldn't reach {self.label} at {self.base_url or url}: {exc}") from exc
+        with resp:
+            try:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if line:
+                        yield line
+            except (TimeoutError, OSError) as exc:
+                raise AIError(f"{self.label} stopped answering: {exc}") from exc
 
     def _get(self, url: str, timeout: float = 3.0, headers: Optional[dict] = None) -> dict:
         request = urllib.request.Request(url, headers=headers or {})
@@ -188,8 +218,11 @@ class OllamaProvider(Provider):
         reply = self._post(f"{self.base_url}/api/chat", payload)
         return parse_json(reply.get("message", {}).get("content", ""), self.label)
 
-    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None) -> Turn:
-        """One step with Ollama's native tool calling (models tagged "tools" in its library)."""
+    streams = True
+
+    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None,
+             on_text: Optional[Callable[[str], None]] = None) -> Turn:
+        """One step with Ollama's native tool calling (models tagged "tools" in its library); streamed when `on_text` is given."""
         self._auto()
         converted = [{"role": "system", "content": system}]
         for m in messages:
@@ -206,15 +239,37 @@ class OllamaProvider(Provider):
         if tools:
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
         try:
-            reply = self._post(f"{self.base_url}/api/chat", payload)
+            if on_text is not None and stream_enabled():
+                message = self._stream(payload, on_text)
+            else:
+                message = self._post(f"{self.base_url}/api/chat", payload).get("message") or {}
         except AIError as exc:
             if "does not support tools" in str(exc):
                 raise ToolsUnsupported(f"{self.model} can't call tools natively.") from exc
             raise
-        message = reply.get("message") or {}
         calls = [ToolCall(str((c.get("function") or {}).get("name") or ""), _arguments((c.get("function") or {}).get("arguments")), str(c.get("id") or ""))
                  for c in message.get("tool_calls") or []]
         return Turn(str(message.get("content") or ""), [c for c in calls if c.name])
+
+    def _stream(self, payload: dict, on_text: Callable[[str], None]) -> dict:
+        """The streamed answer (NDJSON chunks) put back together as one message; its text goes to `on_text` as it comes."""
+        content, calls = [], []
+        for line in self._post_lines(f"{self.base_url}/api/chat", {**payload, "stream": True}):
+            try:
+                chunk = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if chunk.get("error"):
+                raise AIError(f"{self.label} returned an error: {str(chunk['error'])[:300]}")
+            message = chunk.get("message") or {}
+            piece = str(message.get("content") or "")
+            if piece:
+                content.append(piece)
+                on_text(piece)
+            calls += message.get("tool_calls") or []
+            if chunk.get("done"):
+                break
+        return {"content": "".join(content), "tool_calls": calls}
 
 
 class OpenAICompatibleProvider(Provider):
@@ -236,8 +291,11 @@ class OpenAICompatibleProvider(Provider):
 
     supports_tools = True
 
-    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None) -> Turn:
-        """One step with the chat-completions API's function calling."""
+    streams = True
+
+    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None,
+             on_text: Optional[Callable[[str], None]] = None) -> Turn:
+        """One step with the chat-completions API's function calling; streamed (server-sent events) when `on_text` is given."""
         converted = [{"role": "system", "content": system}]
         for m in messages:
             if m["role"] == "assistant":
@@ -254,15 +312,45 @@ class OpenAICompatibleProvider(Provider):
         if tools:
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
         try:
-            reply = self._post(f"{self.base_url}/chat/completions", payload, self._headers())
+            if on_text is not None and stream_enabled():
+                message = self._stream(payload, on_text)
+            else:
+                reply = self._post(f"{self.base_url}/chat/completions", payload, self._headers())
+                message = (reply.get("choices") or [{}])[0].get("message") or {}
         except AIError as exc:
             if tools and "HTTP 400" in str(exc) and "tool" in str(exc).lower():
                 raise ToolsUnsupported(f"{self.label} can't call tools natively.") from exc
             raise
-        message = (reply.get("choices") or [{}])[0].get("message") or {}
         calls = [ToolCall(str((c.get("function") or {}).get("name") or ""), _arguments((c.get("function") or {}).get("arguments")),
                           str(c.get("id") or f"call_{i}")) for i, c in enumerate(message.get("tool_calls") or [])]
         return Turn(str(message.get("content") or ""), [c for c in calls if c.name])
+
+    def _stream(self, payload: dict, on_text: Callable[[str], None]) -> dict:
+        """The streamed answer (server-sent events) put back together as one message: text deltas go to `on_text`, and
+        tool calls are assembled from their fragments (by index: id, name, then the arguments' JSON in pieces)."""
+        content, calls = [], {}
+        for line in self._post_lines(f"{self.base_url}/chat/completions", {**payload, "stream": True}, self._headers()):
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            delta = ((chunk.get("choices") or [{}])[0] or {}).get("delta") or {}
+            piece = str(delta.get("content") or "")
+            if piece:
+                content.append(piece)
+                on_text(piece)
+            for fragment in delta.get("tool_calls") or []:
+                slot = calls.setdefault(int(fragment.get("index") or 0), {"id": "", "function": {"name": "", "arguments": ""}})
+                slot["id"] = fragment.get("id") or slot["id"]
+                fn = fragment.get("function") or {}
+                slot["function"]["name"] += str(fn.get("name") or "")
+                slot["function"]["arguments"] += str(fn.get("arguments") or "")
+        return {"content": "".join(content), "tool_calls": [calls[i] for i in sorted(calls)]}
 
     def complete_json(self, system: str, user: str, schema: dict, think: Optional[bool] = None) -> dict:
         """One chat request in JSON mode (retried without it for servers that don't support it)."""
@@ -309,9 +397,13 @@ class AnthropicProvider(Provider):
 
     supports_tools = True
 
-    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None) -> Turn:
+    streams = True
+
+    def chat(self, system: str, messages: list[dict], tools: Optional[list[dict]] = None, think: Optional[bool] = None,
+             on_text: Optional[Callable[[str], None]] = None) -> Turn:
         """One step of Claude's tool use: tool_use blocks out, tool_result blocks back (all of one turn's results in one
-        user message). Claude's own content is replayed unchanged (`Turn.raw`), so its thinking blocks are kept."""
+        user message). Claude's own content is replayed unchanged (`Turn.raw`), so its thinking blocks are kept. With
+        `on_text`, the message is streamed and its text deltas handed over as they arrive."""
         import anthropic
 
         converted: list[dict] = []
@@ -335,12 +427,15 @@ class AnthropicProvider(Provider):
         if results:
             converted.append({"role": "user", "content": results})
         extra = {"tools": [{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]} for t in tools]} if tools else {}
+        # If a safety check declines, the API retries on a suitable fallback model in the same call.
+        request = dict(model=self.model, max_tokens=16000, system=system, messages=converted,
+                       betas=["server-side-fallback-2026-07-01"], fallbacks="default", **extra)
         try:
-            response = self._client().beta.messages.create(
-                model=self.model, max_tokens=16000, system=system, messages=converted,
-                # If a safety check declines, the API retries on a suitable fallback model in the same call.
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default", **extra,
-            )
+            response = None
+            if on_text is not None and stream_enabled():
+                response = self._streamed(request, on_text)
+            if response is None:
+                response = self._client().beta.messages.create(**request)
         except anthropic.APIStatusError as exc:
             raise AIError(f"Claude returned HTTP {exc.status_code}: {exc.message}") from exc
         except anthropic.APIConnectionError as exc:
@@ -350,6 +445,19 @@ class AnthropicProvider(Provider):
         text = "".join(block.text for block in response.content if block.type == "text")
         calls = [ToolCall(block.name, dict(block.input or {}), block.id) for block in response.content if block.type == "tool_use"]
         return Turn(text, calls, raw=response.content)
+
+    def _streamed(self, request: dict, on_text: Callable[[str], None]):
+        """The message, streamed: text deltas go to `on_text`; returns the final message (None when this SDK can't stream
+        the request, so the caller makes a plain one instead)."""
+        try:
+            manager = self._client().beta.messages.stream(**request)
+        except (TypeError, AttributeError):
+            return None
+        with manager as stream:
+            for event in stream:
+                if getattr(event, "type", "") == "content_block_delta" and getattr(event.delta, "type", "") == "text_delta":
+                    on_text(event.delta.text)
+            return stream.get_final_message()
 
     def complete_json(self, system: str, user: str, schema: dict, think: Optional[bool] = None) -> dict:
         """One message with structured JSON output."""
@@ -428,6 +536,11 @@ def use_provider(provider: Optional[Provider]) -> None:
     """Swap the provider (tests; or None to re-read the environment)."""
     global _current
     _current = provider
+
+
+def stream_enabled() -> bool:
+    """AI_STREAM: stream answers as they're written (the default), unless set to off/false/no/0."""
+    return _bool_env("AI_STREAM") is not False
 
 
 def think_setting() -> Optional[str]:

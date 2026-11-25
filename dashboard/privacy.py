@@ -112,8 +112,10 @@ PAGE = """<!doctype html>
           <tr><td>An activity record: each sign-in (and failed attempt), page you open, and control you use, with your network address and browser. Only <strong>which</strong> button or box you used is recorded, never what you type into it.</td>
               <td>Security and accountability: administrators review it to investigate problems, and it shows who proposed and approved every change to the data.</td>
               <td>{{ audit_days }}{% if text_log %}, in the dashboard and in a copy kept as a text file on the server{% endif %}.</td></tr>
-          <tr><td>Requests to the AI assistant (on its page or in the pop-up chat on any page): the first 2,000 characters of each request (500 for "explain this graph" questions), the names and fingerprints of files you attach, which page, tab and table or graph you asked from (never the numbers on it), and each step the assistant takes.</td>
+          <tr><td>Requests to the AI assistant (on its page or in the pop-up chat on any page): the first 2,000 characters of each request (500 for "explain" questions), the names and fingerprints of files you attach, which page, tab and table, graph or report page you asked from (never the numbers on it), each step the assistant takes, when you stop a task, and the changes it prepared that you saved or submitted.</td>
               <td>So that anything the assistant does can be traced to what was asked, and to investigate attempts to misuse it.</td><td>{{ audit_days }}.</td></tr>
+          <tr><td>Your 👍 / 👎 rating of an AI answer: the rating, which conversation and answer it was, which tools the assistant used and whether it flagged any numbers. Never the answer's text.</td>
+              <td>So the dashboard's administrators can see which answers go wrong and improve the assistant (they can match a rating to the request it answered, which is logged as above).</td><td>{{ audit_days }}.</td></tr>
           <tr><td>Files you upload to propose data, and files you attach to the AI assistant.</td>
               <td>So reviewers can check where proposed data came from, and so the assistant can read them.</td><td>{{ uploads_days }}.</td></tr>
           <tr><td>Your saved files (My files): reports, charts, graph drafts and spreadsheets.</td>

@@ -52,6 +52,11 @@ def documents():
     return current_app.extensions["cx_documents"]
 
 
+def proposals():
+    """The app's `dashboard.assistant.ProposalStore`: changes the AI assistant prepared, waiting for their owner's button."""
+    return current_app.extensions["cx_proposals"]
+
+
 def uploads_dir() -> Path:
     """Where uploaded spreadsheets are kept (a copy of each, so a request's source can be checked later)."""
     return current_app.extensions["cx_uploads"]

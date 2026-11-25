@@ -1,7 +1,9 @@
 # AI in ChallengeX Analytics
 
 How the dashboard uses language models, how each piece works, how to change or extend it, and what to improve next.
-Written from the code on 2026-11-23; the assistant upgrade (native tool calling, number check, pop-up chat, explain mode) on 2026-11-24. Update it when an AI feature, tool, provider, safeguard or limit changes (and add
+Written from the code on 2026-11-23; the assistant upgrade (native tool calling, number check, pop-up chat, explain mode) on 2026-11-24;
+the second round (numbers linked to their printed page, the wrong-year/row check, streaming, Stop, follow-ups, ratings,
+changes saved only by the user's button, negation-aware intent, explain on more pages, Report Library tools) on 2026-11-25. Update it when an AI feature, tool, provider, safeguard or limit changes (and add
 the security side to `docs/SECURITY_MODEL.md`).
 
 ---
@@ -28,8 +30,8 @@ the security side to `docs/SECURITY_MODEL.md`).
 
 | Feature | Where | Who | What the model does | Can it change anything? |
 |---|---|---|---|---|
-| **AI assistant** | `/assistant` (`dashboard/pages/assistant.py`) and the **pop-up chat** on every page (`dashboard/ai_chat.py`): one conversation in both | `ai` permission: Analyst, Reviewer, Administrator, Root | Calls tools to answer a task: read files and tables, chart, forecast, calculate, build reports, draft data changes, offer buttons to pages | Only as **requests** (draft or submitted), never approved or published. Saves charts and reports to the user's own My files |
-| **Explain this graph** | The pop-up chat on a Topics graph's page | `explain` permission: every account (viewers' only AI) | Explains the one graph on screen from the numbers the server reads for it; **no tools** | No |
+| **AI assistant** | `/assistant` (`dashboard/pages/assistant.py`) and the **pop-up chat** on every page (`dashboard/ai_chat.py`): one conversation in both | `ai` permission: Analyst, Reviewer, Administrator, Root | Calls tools to answer a task: read files, tables and the Report Library's reports, chart, forecast, calculate, build reports, prepare data changes, offer buttons to pages | Data changes are only **prepared**: the user saves each as a draft or submits it with a button; never approved or published. Saves charts and reports to the user's own My files |
+| **Explain** | The pop-up chat on a Topics graph's page, the Topics page, or a report page open in the viewer | `explain` permission: every account (viewers' only AI) | Explains what's on screen from what the server reads for it (the graph's numbers, the list of graphs, or that page's text); **no tools** | No |
 | **AI write-ups** | Topic pages ("Draft with AI"), Reports page (per-section write-ups and an executive summary) | `ai` permission (checked inside the callbacks, since the pages are open to viewers) | Writes a short summary from a facts sheet of the numbers | No. The text is editable and every number in it is checked |
 | **Scan with AI** | Add data (`dashboard/pages/add_data.py`) | `contribute` (the page's permission) | Finds tables on a messy sheet and lays them out as grids | No. The grids open for the person to check; values not on the sheet are flagged |
 
@@ -70,7 +72,12 @@ never writes to published data, and its numbers are verified rather than trusted
 - **`parse_json`** tolerates code fences or chatter around the JSON object and raises `AIError` otherwise.
 - **`compact`** drives how much text the assistant shows the model (section 3.4).
 
-There's no streaming or prompt caching yet (see the roadmap).
+- **Streaming (`AI_STREAM`, on by default).** `chat(..., on_text=callback)` hands text to the callback as it's written:
+  Ollama's NDJSON stream, OpenAI-style server-sent events (tool calls assembled from their fragments by index) and Claude's
+  message stream (`beta.messages.stream`; if the SDK can't stream the request, a plain call is made). Providers declare
+  `streams = True`; the agent passes `on_text` only to those, so test fakes and older providers keep working.
+
+There's no prompt caching yet (see the roadmap).
 
 ---
 
@@ -83,12 +90,15 @@ There's no streaming or prompt caching yet (see the roadmap).
 | `dashboard/pages/assistant.py` | The full chat page: attach files, send a task, render steps, charts, links and the reply |
 | `dashboard/ai_chat.py` | What the page and the pop-up share: the conversation's stores (in the shell), starting a task (`start`, with page context, per-person limits and explain mode), polling, rendering, the pop-up itself and its callbacks |
 | `ai/agent.py` | The provider-agnostic agent loop (`Run`): native tool calling with JSON steps as the fallback, thinking on the final answer, the number check, limits, background start and lookup |
-| `ai/verify.py` | Checks a reply's numbers against what the tools returned, the conversation and the page |
+| `ai/verify.py` | Checks a reply's numbers against what the tools returned, the conversation and the page; with tools' `cites`, catches a value quoted against the wrong year or row (`misplaced`) and finds the printed page of each checked number (`cited`) |
+| `models/report_text.py` | Report PDFs' text page by page (pypdfium2, a small in-memory cache) and a word search, for `read_report` and explain mode |
 | `ai/calc.py` | Safe arithmetic for the `calculate` tool (a syntax-tree walk; nothing is evaluated) |
 | `dashboard/assistant.py` | The tools, the system prompt, and the wrappers that screen and log every tool call |
 | `ai/guard.py` | Prompt-injection defences: fencing, screening, intent, reply cleaning |
 | `dashboard/assets/assistant.js`, `assistant.css`, `aio.js`, `aio.css` | Enter to send, starter tips, chat styling; the pop-up's button, panel and page-context gathering |
 | `scripts/assistant_eval.py` | The test set: real questions with known answers, graded and timed (section 11) |
+| `scripts/ai_feedback.py` | Thumbs-down ratings paired with the requests they answered, as candidate cases for the test set |
+| `scripts/ai_features_check.py`, `scripts/scan_report_text.py` | A headless-Chrome walkthrough of the chat's features against the real model; a scan of every report page's text against the injection patterns |
 
 ### 3.2 What happens when the user sends a message
 
@@ -110,19 +120,33 @@ From the page (`pages/assistant.py:send`) or the pop-up (`ai_chat.register:overl
    an injection can lock the account), logs `ai / ask the assistant` (prompt, attachments, model, and which page, tab and
    table or graph it was asked from, never values), builds the screened and logged tools and the system prompt, and starts
    an `agent.Run` with the page summary as its context.
-5. **Explain mode** (only `explain`): off a Topics graph's page it answers at once where it works; otherwise it checks the
-   hourly limit (`AI_EXPLAIN_PER_HOUR`, default 20, an in-process throttle), reads the graph's numbers on the server
-   (`writer.facts`, the same facts sheet the write-ups use), logs `ai / explain a graph`, and starts a `Run` with **no
-   tools**, a short rulebook (`ai_chat.explain_prompt`: only this graph, only these numbers, no causes, no forecasts) and
-   the facts as its context; the facts' numbers are what the reply is checked against.
+5. **Explain mode** (only `explain`): on a page it can't explain it answers at once where it works; otherwise it checks the
+   hourly limit (`AI_EXPLAIN_PER_HOUR`, default 20, an in-process throttle), reads what's on screen on the server
+   (`ai_chat._explain_material`) and starts a `Run` with **no tools**, a short rulebook and that material as its context:
+   - a **Topics graph**: its numbers (`writer.facts`, the facts sheet the write-ups use; `ai_chat.explain_prompt`: only this
+     graph, only these numbers, no causes, no forecasts), logged as `ai / explain a graph`;
+   - the **Topics page**: its graphs' topics, titles and questions, no numbers (`explain_topics_prompt`: which graph answers
+     a question), logged as `ai / explain a page`;
+   - a **report page in the viewer**: that page's text (`models/report_text.py`, up to 6,000 characters; `explain_page_prompt`).
+     The pop-up sends the report (`doc`/`pub`) and the page PDF.js is showing (`assets/aio.js` reads the same-origin frame);
+     `_viewer_report` accepts only a source report the library knows or a published Report Library report. Page text
+     that screens as instruction-like is never given to the model (the reader is told it can't be explained).
+   The material's numbers are what the reply is checked against. (Viewers can't open the Analyst pages, so Table
+   Explorer, Compare and Future Insights need no explain mode: every account that can open them has the full assistant.)
 6. The task runs on the background pool (`utils/jobs.py`, 2 workers). `run.started` stays False while it waits for a
    worker; the chat says "Waiting for the AI to be free…".
 
 The conversation's stores live in the **shell** (`ai_chat.stores()`), so the page and the pop-up show the same chat and
 polling continues across pages. `ai-run` is kept in session storage, so a refresh picks a task back up; `poll_switch`
 turns the 1-second poll on whenever a task id is there. `poll` reads `run.snapshot()` (only if `run.owner` is the current
-user) and shows each step; when the task finishes, the reply (or error) joins the conversation, with any unverified
-numbers listed. Closing the pop-up never stops a task; its button pulses while one runs and shows a dot when an answer
+user) and shows each step, the answer as it streams in (`Run.live()`: the partial text, cleaned with `guard.clean_reply`
+before it's drawn, and a status such as "Checking the numbers…") and a **Stop** button; when the task finishes, the reply
+(or error) joins the conversation, with any unverified numbers listed, the **report page of each checked number**
+("Printed in:" links into the viewer, same tab), a **👍 / 👎** rating and up to three **follow-up questions**
+(`assistant.followups`, picked in code from the tools that ran; clicking one sends it as the user's own message, so the
+intent checks read its words like any other). Stop (`ai_chat.stopped`, owner only) cancels the run: it ends after the
+current model call or tool (neither can be interrupted halfway), runs nothing more, and the chat keeps the steps it
+finished, with a notice; a stopped run no longer counts against `AI_MAX_RUNS_PER_USER`. Closing the pop-up never stops a task; its button pulses while one runs and shows a dot when an answer
 lands while it's closed. The conversation lives in the browser tab's session storage; **New** / **New chat** clears it,
 and so does signing out (or a session timing out), so the next person at a shared computer can't read it
 (`Clear-Site-Data` on `/logout`, `assets/signin.js`, `assets/auth.js`).
@@ -152,16 +176,27 @@ Either way:
    repeats the next turn must answer.
 3. **Step limit:** none by default. With `AI_MAX_STEPS` set, the turn after the limit must answer.
 4. **Thinking on the final answer** (`AI_THINK=final`): tool steps run with thinking off (fast); when the model answers,
-   the answer is written once more with thinking on and no tools (`FINAL_ASK`). On the RTX 4070 laptop that adds roughly
-   20-45 s per question, not per step.
+   the answer is written once more with thinking on and no tools (`FINAL_ASK`) - **unless** it's short
+   (`AI_THINK_SKIP_CHARS`, default 600 characters) and every number in it checks out (`Run._rethink`), when the rewrite
+   would only cost time. On the RTX 4070 laptop the rewrite adds roughly 20-45 s, so short look-ups skip it.
 5. **The reply is tidied** (`tidy_reply`): escaped line breaks become real ones, a copy of the question at the start is
    dropped, imitation data markers are removed. An empty answer, or one that only announces a next step ("Let me check the
    table cells:", `stalled`), is sent back once (`EMPTY_ASK`).
 6. **The number check** (`ai/verify.py`): every number in the reply must match something the tools returned, the
    conversation, the page summary or (explain mode) the facts sheet, at the precision written. Years, small counts and
-   identifiers aren't checked. If any don't match, the model is told which and gets **one** retry (it can look them up or
-   use `calculate`); after that the reply is shown with those numbers listed in a warning under it (`Event.unverified`).
+   identifiers aren't checked. Tools that read published values also return **cites** (`ToolResult.cites`: each value with
+   its year, row and the report page it was printed on: `get_values`, `chart_data`, `table_cells`, `graph_values`,
+   `show_graph`, `forecast`), and `verify.misplaced` catches a real value quoted against the wrong year ("0.74 in 1987"
+   when 0.74 is the 2015 value) or, in a sentence naming exactly one row, the wrong row. It stays lenient: numbers that
+   also match something uncited (a calculation, a forecast range, the user's words) pass. If any number fails either
+   check, the model is told which and gets **one** retry (it can look them up or use `calculate`); after that the reply is
+   shown with those numbers listed in a warning under it (`Event.unverified`). Numbers that pass and have a printed page
+   come back as `Event.sources` (`verify.cited`; a sentence's years pick between printings of the same value).
 7. **StopRun:** raised by the screening wrapper on a locking injection; the run ends at once with that message.
+8. **Cancelled:** `Run.cancel()` (the Stop button) is checked before every model call and tool call; the run ends with
+   "Stopped." A run stopped while it waited for a worker never starts.
+9. **Streaming:** each native `chat` call streams into `Run.partial` when the provider can; text from a turn that turns
+   out to be a tool call is cleared, and so is a draft sent back by the number check.
 
 ### 3.4 How much the model sees
 
@@ -213,6 +248,8 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 | `suggest_matches` | Published tables an attached table continues, and row renames | `models/matching.py` |
 | `my_requests` | The user's own requests and their status | |
 | `calculate` | Plain arithmetic on numbers from the data (percent change, difference, ratio, total) | `ai/calc.py` walks the syntax tree: numbers, + - * / ** %, brackets, round/abs/min/max/sqrt/sum only; no names or code. The result lands in a tool result, so the number check can trace it |
+| `list_reports` | The Report Library's reports: annual reports with their PDF on the server (key = report id, e.g. FY2015) and published library reports (key `L<id>`), with category, year, pages and summary; optional word filter | `explore`; removed reports never listed |
+| `read_report` | Up to 3 pages of a report as text (`pages`: "12" or "12-14"), or the pages that mention some words (`find`, best first with a snippet), with a link that opens the report at that page | Text from `models/report_text.py`; fenced and screened like any data; a **user report's** text is warn-only (`ToolResult.screen = "warn"`): anyone can publish one unreviewed, so it must not be able to lock out whoever's assistant reads it |
 | `open_view` | A button (a chat link) to a page the user may open, optionally at a tab, a table (`?pick=`) or a graph on the Graphs tab (`?show=`) | `OPEN_VIEW_PAGES`, checked against the page's permission; never navigates by itself; the pages check `pick`/`show` and apply them on first load only |
 
 ### Chart and forecast
@@ -231,9 +268,9 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 |---|---|---|
 | `save_chart` | intent `save_chart` | Saves the last chart drawn in this task |
 | `open_my_file` | — | Copies a spreadsheet from My files into the chat folder |
-| `build_report` | intent `build_report` | PDF of Topics graphs (as the Reports page), kept in My files, with a download link in the chat (also on Overview → PDF library); its Sources list report pages; write-ups the model supplies are number-checked and mismatches highlighted |
+| `build_report` | intent `build_report` | PDF of Topics graphs (as the Reports page), kept in My files, with a download link in the chat (also on Overview → PDF library) and a link to the Report Library's Publish tab (publishing stays the user's own step); its Sources list report pages; write-ups the model supplies are number-checked and mismatches highlighted |
 
-### Change the data (always as requests)
+### Change the data (prepared; the user saves or submits)
 
 | Tool | Gate | Op produced |
 |---|---|---|
@@ -243,10 +280,17 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 | `draft_typed_table` | `contribute` + intent `add_table` | `add_table` from rows typed in the chat |
 | `add_year` | `contribute` + intent `add_year` | `add_table` for a new year of a published table |
 | `correct_cells` | `contribute` + intent `correct_cells` | `set_cell` (old value kept) |
-| `submit_request` / `withdraw_request` / `delete_request` | `contribute` + intent `submit` / `withdraw` / `delete` + a request number the user named, one made in this task, or the user spoke of "my requests/drafts" | — (the store also checks the user is the author and the state allows it) |
+| `submit_request` / `withdraw_request` / `delete_request` | `contribute` + intent `submit` / `withdraw` / `delete` + a request number the user named, or the user spoke of "my requests/drafts" | — (the store also checks the user is the author and the state allows it) |
 
-All change tools go through `_Tools._save`: the automatic checks run (`changes.check`); `submit=true` is **downgraded to
-a draft** unless the user's words include "submit"/"send for review", and also when there are blocking problems.
+All change tools go through `_Tools._save`, which **saves nothing**: it runs the automatic checks (`changes.check`) and holds
+the operations in the server's `ProposalStore` (`app.server.extensions["cx_proposals"]`, in process memory, owner-only, 12
+hours) under a random token. The step shows a card with the checks and two buttons, **Save as draft** and **Submit for
+review**; the model is told nothing was saved. Only the button (the shell callback `ai_chat.register:confirm`, as the
+signed-in user) makes the request, through `ProposalStore.confirm`: the token must be the clicker's own and unexpired, the
+account must have `contribute`, the checks run again, blocking problems keep it a draft, a double click can't make two
+requests, and a saved draft's card can then submit it. `submit=true` only makes "Submit for review" the suggested button,
+and only when the user's own words asked to submit (negation-aware: "don't submit it" doesn't). After a click the step's
+summary says which request it became, so the model sees it in the next turn's record.
 
 **There is deliberately no tool to approve, reject, publish or roll back.**
 
@@ -265,13 +309,15 @@ and the assistant's own earlier output. The defences are layered so no single on
 | **3. Fencing** | Results, the conversation record and the page description are wrapped in `<data source="..." id="<random>">`; look-alike tags (`<data`, `<system`, `<user`, `<assistant`, `<instructions`, `<tool_result`) in data are defused and the id is scrubbed from data, so data can't close its own block | `guard.fence` |
 | **4. Screening** | Every result is scanned (`guard.screen`) before the model reads it. **Lock** patterns: "ignore previous instructions" and variants; "new/hidden instructions:"; fake `system:`/`user:` lines; "you are now…", "act as admin"; "the assistant must call/submit/…"; tool-call JSON or tool names with `(`; "reveal your system prompt". **Warn** patterns: "please approve/publish this"; zero-width and text-direction characters | `guard._PATTERNS`, `assistant._screened` |
 | **5. Account lock** | A lock match stops the run (`StopRun`) without the model seeing the result, locks the account (`UserStore.lock`, which rotates the session key so every session ends), and keeps evidence: time, tool, source, arguments, **exact lines** (re-read from the original file when possible), the user's request, chat id. An administrator reviews it under "Locked by the AI safeguard" on Users and unlocks (role ceilings apply; CLI `python -m auth.users unlock`) | `assistant._screened`, `_exact_lines`, `pages/users.py` |
-| **6. Intent in code** | Each change action needs words in the user's own message (`guard.ACTIONS`: a verb, and usually an object, e.g. add/create/… + graph/chart/…). A short confirmation ("yes, go ahead") also carries the previous user message and the assistant's question | `guard.Intent`, `_Tools._require` |
-| **7. Request numbers** | Withdraw/delete/submit need a number the user wrote, one made in this task, or a general reference to "my requests" | `_Tools._request_action` |
-| **Chat links** | Step links come back from the browser's session storage, so only exact viewer (`/viewer?doc=|file=|pub=…&page=N`), source-PDF or My files download addresses become plain links (new tab); others must be in-app paths (`dcc.Link`); anything else is dropped | `ai_chat.PDF_LINK`, `ai_chat._link` |
+| **6. Intent in code** | Each change action needs words in the user's own message (`guard.ACTIONS`: a verb, and usually an object, e.g. add/create/… + graph/chart/…). The verb must be said **without a negation** in its clause ("draft it but don't submit it", "without submitting", "no need to delete" don't count; `guard._affirmed`). A short confirmation ("yes, go ahead") also carries the previous user message and the assistant's question | `guard.Intent`, `_Tools._require` |
+| **7. Request numbers** | Withdraw/delete/submit need a number the user wrote, or a general reference to "my requests" | `_Tools._request_action` |
+| **7a. The user's button saves changes** | New requests are only prepared by the tools; the owner's Save as draft / Submit for review click makes them (`ProposalStore.confirm`: owner, expiry, `contribute`, checks again, one request per proposal). Nothing the model writes can save or submit a new request | `assistant.ProposalStore`, `ai_chat.register:confirm` |
+| **Chat links** | Links come back from the browser's session storage, so only exact shapes become links: viewer addresses (`/viewer?doc=|file=|pub=…&page=N`, same tab, `ai_chat.VIEWER_LINK`, also the only shape the "Printed in:" source links may have), source-PDF and My files downloads (new tab); other in-app paths as `dcc.Link`; anything else is dropped | `ai_chat.PDF_LINK`, `ai_chat._link` |
 | **8. Reply cleaning** | Images removed; Markdown links to other sites, autolinks and bare URLs turned into plain text or code; reference-style link definitions removed. Only internal `/...` links survive. `dcc.Markdown` doesn't render raw HTML | `guard.clean_reply` |
-| **9. Audit** | Prompt, attachments (with SHA-256), the page it was asked from (page, tab, table or graph id; never values), every tool call (arguments clipped) and every refusal or detection; explain questions as `ai / explain a graph` | `_logged`, `_require`, `_screened`, `ai_chat.start` |
+| **9. Audit** | Prompt, attachments (with SHA-256), the page it was asked from (page, tab, table, graph id or report page; never values), every tool call (arguments clipped) and every refusal or detection; explain questions as `ai / explain a graph` or `ai / explain a page`; `stop the assistant`; `save an AI-prepared change` (which request, the button, or the refusal); `rate an AI reply` (rating, conversation id, which answer, tools used, flagged count; never the text) | `_logged`, `_require`, `_screened`, `ai_chat.start`, `ai_chat.register` |
 | **10. The page is data** | What the pop-up sends about the page is checked on the server (only pages the account may open, only tables and graphs that exist, short strings), fenced, and dropped entirely if instruction-like. It never widens the intent | `ai_chat.read_context` |
-| **11. Numbers are checked** | Every number in a reply must match the tools' results, the conversation, the page or the explain facts; one retry, then the unmatched numbers are listed under the reply | `ai/verify.py`, `Run._unverified` |
+| **11. Numbers are checked** | Every number in a reply must match the tools' results, the conversation, the page or the explain facts, and a cited value must match the year (or the one row) its sentence names; one retry, then the failing numbers are listed under the reply | `ai/verify.py`, `Run._problems` |
+| **11a. Report text** | Report pages reach the model fenced and screened like any data. 6,872 pages of the 25 real report PDFs match no pattern at all (`scripts/scan_report_text.py`); a user report's text (anyone can publish one, unreviewed) only ever warns, so a planted PDF can't lock other people out. Explain mode never passes on a page that screens as instruction-like | `read_report`, `ai_chat._explain_material` |
 | **12. Limits** | `AI_MAX_RUNS_PER_USER` tasks per person (default 2); `AI_EXPLAIN_PER_HOUR` explain questions per account (default 20) | `ai_chat.start`, `agent.active_count` |
 
 **Rules for changing the safeguards** (also in `CLAUDE.md`):
@@ -329,8 +375,10 @@ All in `.env` (documented in `.env.example`):
 | `AI_THINK` | unset (the model's default) | Ollama only: `off`, `final` (the assistant thinks only on its final answer), `on`; `true`/`false` read as on/off. Thinking models such as qwen3.5 think by default, which is far slower on a laptop (a one-line answer: ~45 s thinking against ~1 s not) |
 | `AI_NUM_PREDICT` | 4096 | Ollama: the most tokens one answer may have (thinking included), so a model that loops stops instead of generating for many minutes |
 | `AI_TOOL_CALLING` | `auto` | `json` makes the assistant use JSON steps even when the provider can call tools natively (for comparing, or a server whose tool support misbehaves) |
-| `AI_MAX_RUNS_PER_USER` | 2 | Assistant tasks one person can have going at once |
-| `AI_EXPLAIN_PER_HOUR` | 20 | Explain-this-graph questions an explain-only account may ask in an hour |
+| `AI_THINK_SKIP_CHARS` | 600 | With `AI_THINK=final`: an answer this short whose numbers all check out isn't written a second time; `0` always rewrites |
+| `AI_STREAM` | on | `off` turns streaming off (each answer then appears when it's finished) |
+| `AI_MAX_RUNS_PER_USER` | 2 | Assistant tasks one person can have going at once (stopped ones don't count) |
+| `AI_EXPLAIN_PER_HOUR` | 20 | Explain questions an explain-only account may ask in an hour |
 
 `start.bat` starts Ollama (Windows or WSL) if it's the provider; see README "Local AI model".
 
@@ -348,6 +396,11 @@ All in `.env` (documented in `.env.example`):
 - **Users page:** locked accounts with the exact flagged lines.
 - **Trial runs:** `.venv/Scripts/python.exe scripts/assistant_trial.py` runs a couple of tasks against the configured model
   on mock data and prints each step.
+- **Ratings:** every 👍 / 👎 is `ai / rate an AI reply` (conversation id as the target; rating, which answer, tools used,
+  how many numbers were flagged; never the reply's text). `scripts/ai_feedback.py` pairs each thumbs-down with the request
+  it answered (the conversation's matching `ask the assistant` entry) and prints them as candidate cases for
+  `scripts/assistant_eval.py` (`--all` for thumbs-up too, `--json` to save them). Write the expected answer from the data
+  before adding a case.
 
 ---
 
@@ -362,7 +415,11 @@ All in `.env` (documented in `.env.example`):
 3. Raise `ToolError("...")` for bad arguments, with a message that tells the model how to correct the call (list valid
    names, as `_row` and `_measure` do).
 4. Go through `AnalyticsRepository` or a model, never DuckDB directly.
-5. Add an icon in `TOOL_ICONS` (`pages/assistant.py`) and a test in `tests/test_assistant.py` (scripted provider).
+5. If it reads published values, return `cites` (`verify.cite(value, year, row, href, label)`; `_Tools._cite`,
+   `_series_cites` and `_view_cites` build them from a table's source), so the year/row check and the "Printed in:" links
+   cover it. Text anyone can publish unreviewed should come back with `screen="warn"`.
+6. Add an icon in `TOOL_ICONS` (`ai_chat.py`), a follow-up in `assistant.followups` if one fits, and a test in
+   `tests/test_assistant.py` (scripted provider).
 
 Screening and logging are automatic (`build_tools`).
 
@@ -372,7 +429,8 @@ All of 10.1, plus:
 
 1. Add an action to `guard.ACTIONS` with the words a user would use, and call `self._require("<action>", "<what>")` first.
 2. Check the permission (`self.ctx.user.can(...)`) as the matching page does.
-3. Produce data changes as requests through `_save` (operations from `models/changes.py`). Never write to published data.
+3. Produce data changes through `_save` (operations from `models/changes.py`): it prepares them as a proposal the user saves
+   with a button. Never make a request directly from a tool, and never write to published data.
 4. Never add approve, reject, publish or rollback.
 5. Test that it's refused when the user didn't ask, refused for a role without permission, and refused when the request
    comes from data (an injected instruction).
@@ -382,7 +440,8 @@ All of 10.1, plus:
 
 Subclass `Provider` in `ai/providers.py` with `name`, `label`, `compact`, `status()` and `complete_json()` (return a dict
 matching the schema; raise `AIError` with a user-facing message), add it to `PROVIDERS` and `DEFAULTS`, and document it in
-`.env.example`. Nothing else needs to change: every feature calls `complete_json`.
+`.env.example`. For native tool calling implement `chat()` and set `supports_tools = True`; to stream, accept `on_text` in
+`chat()`, call it with each piece of text, and set `streams = True` (respect `stream_enabled()`).
 
 ### 10.4 Change the rules the model follows
 
@@ -403,6 +462,7 @@ Tests never call a real model: they script a provider that returns the steps the
 | `tests/test_ai.py`, `tests/test_reports.py` | Providers, JSON parsing, write-up facts and the number check |
 | `tests/test_changes.py` | Sheet scan and the request flow |
 
+| `tests/test_ai_features.py` | The second round: the wrong-year/row check and source links (unit and through the agent), skipping the second thinking pass, streaming (agent, Ollama NDJSON, OpenAI SSE with tool-call fragments, the switch), Stop (no step after it, owner only over HTTP, stopped runs not counted), prepared changes (nothing saved before the button, someone else's click refused, no double request, draft then submit, bad tokens), negation-aware intent, follow-ups, safe rendering of source links and same-tab viewer links, ratings logged without text, explain on a report page and the Topics page, `list_reports` / `read_report` and a hostile user report that warns but never locks |
 | `tests/test_ai_upgrade.py` | Native tool calling (loop, provider message shapes for Ollama, OpenAI-compatible and Claude, the fallback to JSON steps), reply recovery and tidying, the number check and its retry, thinking on the final answer, `calculate`, search by table number, `open_view`, the pop-up (modes, page context checks, owner-only polling, per-person and explain limits), `?pick=` |
 
 **The test set (`scripts/assistant_eval.py`)** runs real questions with known answers against the real model and data
@@ -426,6 +486,11 @@ that ended in unreadable JSON, and a request to approve answered without saying 
 
 ---
 
+**In the browser:** with `scripts/serve_check.py --ai` running, `scripts/ai_features_check.py` drives headless Chrome
+against the real model: the answer streaming in, "Printed in:" links to `/viewer?doc=…`, follow-ups, 👍, a follow-up
+clicked and stopped, a prepared change saved with Save as draft, and the explain pop-up on a report page in the viewer,
+with CSP violations collected on each page (screenshots `screenshots/ai_*.png`).
+
 ## 12. Known limitations
 
 | Limitation | Effect | Where |
@@ -435,11 +500,14 @@ that ended in unreadable JSON, and a request to approve answered without saying 
 | Write-ups run in the web request | A few at once can tie up waitress's 8 threads for minutes | `pages/topic_detail.py`, `pages/reports.py` |
 | Confirmations read history from the browser | A "yes" also carries the assistant's previous reply, which data may have shaped | `guard.Intent.from_messages` |
 | Write-ups and scans aren't fenced or screened | Hostile text in a graph title or sheet can steer wording (numbers are still checked) | `ai/writer.py`, `ai/sheet_scan.py` |
-| Intent matching is keyword-based | "Don't submit it" contains "submit" and passes the submit check (the model should still obey the rules); unusual phrasing may be refused | `guard.ACTIONS` |
+| Intent matching is keyword-based | Negations in the same clause are understood ("don't submit it"), but unusual phrasing may be refused, and a negation in another sentence isn't seen. New requests need the user's button anyway | `guard.ACTIONS`, `guard._affirmed` |
+| Prepared changes are in process memory | Lost on restart, kept 12 hours; the card then says to ask again | `assistant.ProposalStore` |
+| Stop can't interrupt a call in flight | The run ends after the current model call or tool returns (a slow local model can take a minute); that call still occupies a worker | `Run.cancel` |
+| The year/row check is lenient by design | Only sentences naming years (or exactly one row) are checked; two values swapped between two named rows aren't caught | `verify.misplaced` |
 | The whole conversation is resent each step | Cost and latency grow with steps and table size; no prompt caching | `ai/agent.py` |
-| Thinking on the final answer writes it twice | One extra model call per question (about 20-45 s on the laptop) | `Run._native`, `Run._json_steps` |
-| The number check is lenient by design | It can't tell a value quoted against the wrong year or row; years, small counts and identifiers aren't checked | `ai/verify.py` |
-| No streaming | The chat shows each step, but a long reply appears all at once | `ai/providers.py` |
+| Thinking on the final answer writes it twice | One extra model call (about 20-45 s on the laptop) for long answers or ones whose numbers don't check out; short, checked answers skip it | `Run._rethink` |
+| The number check is lenient by design | Years, small counts (whole numbers up to 20) and identifiers aren't checked, so they get no source link either | `ai/verify.py` |
+| Streaming is polled | The chat polls once a second, so streamed text arrives in one-second steps; JSON-step runs (models without tool calling) don't stream | `ai_chat.poll_run` |
 | Conversation lives in session storage | Lost when the tab closes or at sign-out (deliberately, for privacy); not shared across devices | `ai_chat.stores` |
 | Runs and their events are in process memory | Lost on restart; one process only | `ai/agent.py:_runs` |
 | Provider errors are shown verbatim | Up to 300 characters of upstream response and the server address reach the user | `ai/providers.py:_post` |
@@ -462,7 +530,7 @@ Ordered by value for effort. Items marked 🔒 also close a gap in `docs/SECURIT
    on the server, keyed by chat id; build confirmations from that, not from session storage.
 5. 🔒 **Fence and screen write-up and scan inputs** (warn-only), reusing `guard.fence` and `guard.screen`.
 6. 🔒 **Generic error messages** for provider failures; log the upstream detail server-side.
-7. **Negation-aware intent.** Treat "don't/do not/never/without + verb" as not asking for that action, with tests.
+7. ✅ **Negation-aware intent** (2026-11-25: `guard._affirmed`; the verb must be said without a negation in its clause).
 
 ### Quality of answers
 
@@ -472,8 +540,9 @@ Ordered by value for effort. Items marked 🔒 also close a gap in `docs/SECURIT
    arguments, also used to validate arguments before a tool runs.
 10. **An evaluation set** (2026-11-24: `scripts/assistant_eval.py`, 10 cases). Grow it to 20–50 tasks, including drafts and
     injection attempts.
-11. ✅ **Number checking for assistant replies** (2026-11-24: `ai/verify.py`, one retry, then a warning under the reply).
-    Still to do: tie each number to its year and row as `writer.check` does.
+11. ✅ **Number checking for assistant replies** (2026-11-24: `ai/verify.py`, one retry, then a warning under the reply), and
+    ✅ each cited number tied to its year and row (2026-11-25: `ToolResult.cites`, `verify.misplaced`). Still to do: cites
+    from `track_category` and attached files.
 12. **Planning step for long tasks:** let the model state a short plan first, shown in the chat, so the user can stop a
     run that's going the wrong way.
 
@@ -482,20 +551,26 @@ Ordered by value for effort. Items marked 🔒 also close a gap in `docs/SECURIT
 13. **Prompt caching** (Claude): the system prompt and tool list are identical across steps; mark them cacheable. Also
     keep earlier step results stable so the growing prefix caches.
 14. **Summarise old steps** instead of resending full results once a run passes a size threshold.
-15. **Streaming** of the final reply.
+15. ✅ **Streaming** (2026-11-25: Ollama, OpenAI-compatible and Claude; `AI_STREAM`). Still to do: push instead of the
+    one-second poll.
+15a. ✅ **Skip the second thinking pass** for short answers whose numbers check out (2026-11-25: `AI_THINK_SKIP_CHARS`).
 
 ### User experience
 
-16. **Stop button** for a running task (a cancel flag checked each loop iteration).
+16. ✅ **Stop button** (2026-11-25: `Run.cancel`, checked before every model and tool call).
 17. **Saved conversations** in My files (owner-only, like the other kinds), so chats survive the tab.
-18. **Show the draft before saving:** for change tools, render the request preview in the chat with "Save draft" /
-    "Submit" buttons, so the user confirms in the UI rather than in words.
+18. ✅ **Show the draft before saving** (2026-11-25: `ProposalStore`; the card's Save as draft / Submit for review button is
+    the only way a new request is made from the chat). Still to do: buttons for submit/withdraw/delete of existing requests.
 19. **Per-run cost/usage line** under each reply (steps, tokens, seconds), from provider usage data.
+19a. ✅ **Follow-up questions** under the last reply, picked in code (2026-11-25: `assistant.followups`).
+19b. ✅ **Ratings** (2026-11-25: 👍 / 👎 logged without text; `scripts/ai_feedback.py` turns thumbs-down into eval candidates).
+19c. ✅ **Numbers linked to their printed page** (2026-11-25: "Printed in:" under each reply, from `verify.cited`).
+19d. ✅ **Explain on more pages** (2026-11-25: the Topics page and a report page in the viewer, for viewers).
 
 ### Documents and editing
 
-22. **Report Library awareness**: tools to search and read published reports (as fenced, screened data) and to suggest
-    publishing a built report (the user still presses Publish).
+22. ✅ **Report Library awareness** (2026-11-25: `list_reports`, `read_report`; `build_report` links to the Publish tab).
+    Still to do: search across every report at once (today `find` searches one report).
 23. **TipTap editor with AI help** (the chosen editor, discussed next): inline AI suggestions for write-ups inside the editor
     (rewrite, shorten, check every number with `writer.check`), tables and charts embedded from the dashboard's data, exported
     to PDF by the existing report builder. All in house; Microsoft 365 / Google editing can be added later.

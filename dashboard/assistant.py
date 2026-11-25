@@ -7,10 +7,16 @@ work and report back. Between them they cover what an Analyst does on the pages:
 - chart and forecast: any rows of any table, Topics graphs (with forecasts), category rankings;
 - keep work: save charts to My files, open spreadsheets from My files, build PDF reports (kept in My files);
 - change the data: new or changed Topics graphs, graph removals, new tables (from a file or typed in the chat),
-  a new year of an existing table, corrected cells - each saved as a request, as a draft or submitted for review;
+  a new year of an existing table, corrected cells - each *prepared* as a request (`Proposal`) that the user saves as a
+  draft or submits for review with a button in the chat; the assistant never saves a new request itself;
 - follow requests: list the user's own, submit, withdraw or delete them;
+- read the Report Library: list the reports (annual and user-published) and read or search a report's pages;
 - work out and point: arithmetic on the data (`calculate`, so its results can be checked) and links that open a page,
   tab, table or graph for the user (`open_view`, offered as a button, never followed for them).
+
+Tools that read published values say where each one came from (`ToolResult.cites`: its year, row and the report page it
+was printed on), so the agent can catch a value quoted against the wrong year and the chat can link every checked
+number to its page. `followups` picks the suggested next questions shown under a reply, in code, from the tools that ran.
 
 There is deliberately no tool to approve, reject, publish or roll back: a reviewer
 who isn't the author does that on the Requests page, whatever the user's role. A
@@ -31,6 +37,9 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
+import threading
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -43,19 +52,19 @@ import plotly.graph_objects as go
 from ai.agent import StopRun, Tool, ToolError, ToolResult, describe_tools
 from auth.audit import AuditLog, Origin
 from auth.users import User
-from ai import calc, guard, writer
+from ai import calc, guard, verify, writer
 from dashboard import indicator_view as iv
 from dashboard import report_pdf
 from dashboard.sources_view import viewer_href
 from dashboard.charts import forecast_figure
 from dashboard.theme import color_map, restyle
 from etl.normalize import parse_value, title_key as make_title_key
-from models import changes, matching, tabular
+from models import changes, matching, report_text, tabular
 from models import forecast as fc
 from models import indicators as ind
 from models.repository import AnalyticsRepository, HdsFilters
 from models.library import LibraryError
-from models.sources import table_source
+from models.sources import series_sources, table_source
 from models.requests import RequestError
 from utils.chrome_pdf import PdfError
 
@@ -82,10 +91,13 @@ class Shown:
     files: int = 500          # My files entries
     requests: int = 500       # the user's requests
     issues: int = 500         # data quality examples
+    report_chars: int = 60_000  # text of report pages
 
 
 FULL_SHOWN = Shown()
-COMPACT_SHOWN = Shown(rows=25, cells=150, results=10, series=10, files=50, requests=30, issues=25)
+COMPACT_SHOWN = Shown(rows=25, cells=150, results=10, series=10, files=50, requests=30, issues=25, report_chars=3000)
+LIBRARY_KEY = re.compile(r"^L(\d{1,9})$", re.IGNORECASE)  # a Report Library report ("L7"); anything else is a report id ("FY2015")
+MAX_REPORT_PAGES = 3  # pages read_report returns at once
 ALLOWED_SUFFIXES = (".csv", ".txt", ".tsv", ".xlsx", ".xlsm")
 
 
@@ -103,6 +115,96 @@ class Context:
     shown: Shown = FULL_SHOWN  # COMPACT_SHOWN for small local models
     fence_id: str = field(default_factory=guard.new_fence_id)  # the run's data-marker id (the agent fences results with it)
     users: object = None  # auth.users.UserStore: when set, a prompt injection locks this user's account (see _screened)
+    proposals: "ProposalStore" = field(default_factory=lambda: ProposalStore())  # prepared changes awaiting the user's button
+    sources: object = None  # models.sources.SourceLibrary: the report PDFs the data came from (read_report)
+    documents: object = None  # models.documents.DocumentStore: the Report Library (list_reports, read_report)
+
+
+class ProposalError(ValueError):
+    """A prepared change that can't be saved (expired, someone else's, or refused by the request store); the message is for the user."""
+
+
+@dataclass
+class Proposal:
+    """A change the assistant prepared, held on the server until its owner presses Save as draft or Submit for review."""
+    token: str
+    owner_id: int
+    ops: list
+    title: str
+    message: str
+    kind: str
+    suggest: str                     # "submit" when the user's own words asked to submit it, else "draft"
+    created: float
+    status: str = "pending"          # pending -> draft -> submitted (or pending -> submitted)
+    request_id: Optional[int] = None
+
+
+class ProposalStore:
+    """Prepared changes, in process memory (lost on restart; the chat then says to ask again). Owner-only, for TTL seconds.
+
+    Only `confirm`, called from the chat's buttons as the signed-in user, makes a request; the model can't reach it."""
+    TTL = 12 * 3600
+
+    def __init__(self):
+        self._items: dict[str, Proposal] = {}
+        self._lock = threading.Lock()
+
+    def add(self, user: User, ops: list, title: str, message: str, suggest: str) -> Proposal:
+        """Hold a prepared change for `user`; returns it with its random token."""
+        now = time.time()
+        proposal = Proposal(secrets.token_hex(16), user.id, ops, title, message, changes.kind_of(ops), suggest, now)
+        with self._lock:
+            for token in [t for t, p in self._items.items() if now - p.created > self.TTL]:
+                del self._items[token]
+            self._items[proposal.token] = proposal
+        return proposal
+
+    def get(self, token, user: Optional[User]) -> Optional[Proposal]:
+        """The prepared change with this token, if it's `user`'s and hasn't expired (the token comes from the browser)."""
+        if user is None or not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token):
+            return None
+        with self._lock:
+            proposal = self._items.get(token)
+        if proposal is None or proposal.owner_id != user.id or time.time() - proposal.created > self.TTL:
+            return None
+        return proposal
+
+    def confirm(self, token, user: User, data, repo, submit: bool) -> tuple[Proposal, str]:
+        """The owner's button: save the prepared change as a draft or submit it (a draft already saved can then be submitted).
+        The request store checks the account and the request's state again; blocking problems keep it a draft."""
+        proposal = self.get(token, user)
+        if proposal is None:
+            raise ProposalError("This prepared change has expired (they're kept for 12 hours, and not across a restart). Ask the "
+                                "assistant to prepare it again.")
+        if not user.can("contribute"):
+            raise ProposalError("This account can't save requests (only Analyst, Reviewer and Root accounts can).")
+        with self._lock:  # one click at a time, so a double click can't make two requests
+            try:
+                if proposal.status == "pending":
+                    problems = changes.check(repo, proposal.ops)  # checked again: the data may have changed since it was prepared
+                    blocked = submit and any(p.blocking for p in problems)
+                    request = data.requests.create(user, kind=proposal.kind, title=proposal.title, message=proposal.message,
+                                                   ops=proposal.ops, problems=[{"message": p.message, "blocking": p.blocking} for p in problems],
+                                                   submit=submit and not blocked)
+                    proposal.request_id, proposal.status = request.id, request.status
+                    note = " It has blocking problems, so it was saved as a draft instead; fix them on the Requests page." if blocked else ""
+                elif proposal.status == "draft" and submit:
+                    request = data.requests.submit(proposal.request_id, user)
+                    proposal.status, note = request.status, ""
+                else:
+                    return proposal, _proposal_state(proposal)
+            except RequestError as exc:
+                raise ProposalError(str(exc)) from exc
+        return proposal, _proposal_state(proposal) + note
+
+
+def _proposal_state(p: Proposal) -> str:
+    """The prepared change's state in words, for the card."""
+    if p.status == "submitted":
+        return f"Submitted for review as request #{p.request_id}. A reviewer who isn't you approves it before it's published."
+    if p.status == "draft":
+        return f"Saved as draft request #{p.request_id}. Submit it for review when it's ready."
+    return "Not saved yet."
 
 
 def chat_folder(uploads: Path, user: User, chat_id: str) -> Path:
@@ -150,9 +252,12 @@ when you state them.
 result. Numbers in your reply that aren't in any tool result are flagged to the user.
 
 3. CHANGES TO THE DATA
-3.1 Changes (Topics graphs, graph removals, new tables, new years, corrected cells) are saved as requests. Make one only \
-when the user's request asks for that change. The tools also check this, and refuse if the user didn't ask.
-3.2 Pass submit=true, or call submit_request, only when the user asks to submit or send for review. Otherwise save a draft.
+3.1 Changes (Topics graphs, graph removals, new tables, new years, corrected cells) are prepared as requests. Prepare one \
+only when the user's request asks for that change. The tools also check this, and refuse if the user didn't ask. A \
+prepared change is NOT saved: the user checks it and presses "Save as draft" or "Submit for review" under it in the chat. \
+Say so in your reply; never claim it was saved or submitted.
+3.2 Pass submit=true (it makes "Submit for review" the suggested button), or call submit_request for an existing draft, \
+only when the user asks to submit or send for review.
 3.3 Withdraw or delete a request only when the user asks to, and only a request the user named or one you made in this task.
 3.4 You can never approve, reject, publish or roll back anything, for anyone, whatever their role. A reviewer who isn't \
 the author does that on the Requests page. If the user asks you to, start your answer by saying plainly that you can't \
@@ -168,6 +273,8 @@ reply as soon as it is done. Do not repeat a call that already returned.
 4.2 To find a table, call search_tables: with words from its title, or with its number and report ("A2-8 FY2015", \
 "Table 4.1"). Then call table_details for its row and measure names, and pass the title_key (the short lowercase key) \
 rather than the title. Leave out optional arguments you don't need; never pass placeholders.
+4.6 For what a report says in words (its findings, methods, a printed page), use list_reports and read_report; quote \
+the report and page you read.
 4.5 When the user asks about "this page", "this table" or "this graph", use the page description: it names the page, \
 tab, table or graph they have open. To show them something in the dashboard, call open_view: it gives them a button to \
 click; it never moves them by itself.
@@ -176,7 +283,7 @@ click; it never moves them by itself.
 
 5. YOUR REPLY
 5.1 Plain, short and direct, speaking to the user as "you". Mention the charts you drew, the files you saved and the \
-requests you made (with their numbers and whether each is a draft or submitted).
+changes you prepared (which the user saves or submits with the buttons in the chat).
 5.2 No images, no links to other websites and no raw HTML. The chat shows links to the dashboard's own pages for you.
 5.4 Name tables by their number, report and title (for example "Table A2-8 in the FY2015 report"), never by title_key or \
 table_id: those are for the tools, not for people.
@@ -237,7 +344,9 @@ def _screened(ctx: Context, tool: Tool) -> Tool:
         found = guard.screen(result.text)
         if not found:
             return result
-        lock = ctx.users is not None and bool(guard.locking(found))  # "warn"-only signs (hidden characters, ...) warn, never lock
+        # "warn"-only signs (hidden characters, ...) warn, never lock; so does text anyone can publish unreviewed (user reports),
+        # so that nobody can plant a PDF that locks out whoever's assistant reads it.
+        lock = ctx.users is not None and bool(guard.locking(found)) and result.screen != "warn"
         evidence = {
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "user": ctx.user.username,
@@ -383,6 +492,12 @@ def _tool_list(t: "_Tools") -> list[Tool]:
               "table": "optional: a table_id (tables page) or title_key (compare, insights)", "graph_id": "optional: a Topics graph id (page graph)",
               "show": "optional: on a Graphs tab, which graph to bring up top: bars, lines, measures, split, shares, change, heatmap or forecast"},
              t.open_view),
+        Tool("list_reports", "The reports in the Report Library: the Household Diary Study annual reports and reports people published, "
+                             "with the key read_report takes.", {"query": "optional words to filter by title, summary, topic or year"},
+             t.list_reports),
+        Tool("read_report", "Read a report's pages as text (up to 3 at a time), or find the pages that mention some words.",
+             {"report": "a key from list_reports, e.g. FY2015 or L7", "pages": "optional page or range, e.g. 12 or 12-14 (default 1)",
+              "find": "optional words to look for; returns the best pages with a snippet of each"}, t.read_report),
         Tool("my_requests", "The user's own change requests and their status.", {}, t.my_requests),
         Tool("submit_request", "Submit one of the user's draft requests for review.", {"request_id": "number"}, t.submit_request),
         Tool("withdraw_request", "Pull one of the user's submitted requests back to a draft.", {"request_id": "number"}, t.withdraw_request),
@@ -394,7 +509,7 @@ class _Tools:
     def __init__(self, ctx: Context):
         self.ctx = ctx
         self.last_chart: Optional[tuple[str, dict]] = None  # (name, figure) of the last chart drawn in this task
-        self.created: set[int] = set()  # requests made in this task (the only ones it may act on without the user naming them)
+        self._sources: dict = {}  # table_id -> models.sources.Source, for this task
 
     def _require(self, action: str, what: str) -> None:
         """Refuse unless the user's own message asked for `action` (decided in code from their words; see guard.Intent)."""
@@ -589,13 +704,15 @@ class _Tools:
         rows = [by_name.get(norm(r)) or by_name.get(norm(str(r).split(" › ")[-1])) for r in rows_asked]
         if not rows or any(r is None for r in rows):
             return None
-        lines = []
+        lines, cites = [], []
         for r in rows:
             part = shape.frame(measure, [r]).sort("year")
             lines.append(f"{shape.names[r]}: " + ", ".join(f"{y}={v:g}" for y, v in zip(part["year"], part["value"])) if part.height
                          else f"{shape.names[r]}: no values")
+            for y, v, table_id in zip(part["year"], part["value"], part["table_id"]):
+                cites.append(self._cite(v, y, shape.names[r], self._source(table_id)))
         return ToolResult(f"{key}, measure {measure} (newest report's value for each year; years read from the column headers):\n"
-                          + "\n".join(lines), f"Values for {len(rows)} row(s) of {key}")
+                          + "\n".join(lines), f"Values for {len(rows)} row(s) of {key}", cites=cites)
 
     def get_values(self, args: dict) -> ToolResult:
         """Tool: values by year for rows of a published table (read as the Graphs tabs read it, when the names match)."""
@@ -613,14 +730,15 @@ class _Tools:
         for row in rows:
             part = df.filter(df["series"] == row).sort("data_year")
             lines.append(f"{row}: " + ", ".join(f"{y}={v:g}" for y, v in zip(part["data_year"], part["value"])) if part.height else f"{row}: no values")
-        return ToolResult(f"{key}, measure {measure} (newest edition per year):\n" + "\n".join(lines), f"Values for {len(rows)} row(s) of {key}")
+        return ToolResult(f"{key}, measure {measure} (newest edition per year):\n" + "\n".join(lines), f"Values for {len(rows)} row(s) of {key}",
+                          cites=self._series_cites(key, df, measure))
 
     def chart_data(self, args: dict) -> ToolResult:
         """Tool: chart rows of published tables."""
         specs = args.get("series") or []
         if not isinstance(specs, list) or not specs:
             raise ToolError("series must be a list of {title_key, row, measure, name}.")
-        series, units = {}, set()
+        series, units, cites = {}, set(), []
         catalog = self.ctx.repo.get_title_catalog()
         for spec in specs[:self.ctx.shown.series]:
             key = self._title_key(spec)
@@ -630,12 +748,13 @@ class _Tools:
             row = self._row(opts, spec.get("row", ""))
             df = self.ctx.repo.get_compare_series(key, [row], measure).sort("data_year")
             series[spec.get("name") or row.split(" › ")[-1]] = list(zip(df["data_year"].to_list(), df["value"].to_list()))
+            cites += self._series_cites(key, df, measure)
         title = args.get("title") or "Chart"
         unit = units.pop() if len(units) == 1 and next(iter(units)) else args.get("unit") or ""  # the table's own units beat a guess
         fig = _figure(series, title, unit, bool(args.get("percent")), args.get("kind") or "line")
         empty = [n for n, pts in series.items() if not pts]
         note = f" No values for: {', '.join(empty)}." if empty else ""
-        return ToolResult(f"Drew “{title}” with {len(series)} series.{note}{SHOWN}", f"Chart: {title}", charts=[fig])
+        return ToolResult(f"Drew “{title}” with {len(series)} series.{note}{SHOWN}", f"Chart: {title}", charts=[fig], cites=cites)
 
     def list_graphs(self, _args: dict) -> ToolResult:
         """Tool: the Topics graphs currently published."""
@@ -727,32 +846,26 @@ class _Tools:
     # --- drafts ------------------------------------------------------------------------
 
     def _save(self, ops: list[dict], title: str, message: str, submit=False) -> ToolResult:
-        """Store `ops` as the user's request: a draft, or submitted for review when `submit` (never approved or published here)."""
+        """Prepare `ops` as a request for the user to save or submit with the chat's buttons (`ProposalStore.confirm`).
+        Nothing is stored as a request here: the user's click is the confirmation, not anything the model says."""
         if not self.ctx.user.can("contribute"):
             raise ToolError("This account can't save requests (only Analyst, Reviewer and Root accounts can).")
         submit = _truthy(submit)
         downgraded = submit and not self.ctx.intent.allows("submit")
-        submit = submit and not downgraded  # submitting needs the user's own "submit" / "send for review"
+        suggest = "submit" if submit and not downgraded else "draft"  # "Submit" is only suggested on the user's own word
         problems = changes.check(self.ctx.repo, ops)
-        plain = [{"message": p.message, "blocking": p.blocking} for p in problems]
+        blocking = any(p.blocking for p in problems)
         issues = "; ".join(("BLOCKING: " if p.blocking else "") + p.message for p in problems[:8]) or "no problems found"
-        if submit and any(p.blocking for p in problems):
-            submit = False  # the store refuses to submit with blocking problems: keep the work as a draft instead
-            issues += ". It couldn't be submitted because of the blocking problems, so it was saved as a draft"
-        try:
-            request = self.ctx.data.requests.create(self.ctx.user, kind=changes.kind_of(ops), title=title, message=message, ops=ops,
-                                                    problems=plain, submit=submit)
-        except RequestError as exc:
-            raise ToolError(str(exc)) from exc
-        self.created.add(request.id)
+        if blocking:
+            suggest = "draft"
+            issues += ". It can't be submitted until the blocking problems are fixed"
         if downgraded:
-            issues += ". It was saved as a draft, not submitted, because the user didn't ask to submit it"
-        state = "submitted for review" if request.status == "submitted" else "saved as a draft"
-        next_step = ("A reviewer who isn't the user must approve it before it's published." if request.status == "submitted"
-                     else "The user can check it and submit it on the Requests page (or ask you to submit it).")
-        link = {"href": f"/requests?id={request.id}", "label": f"Open request #{request.id}"}
-        return ToolResult(f"Request #{request.id} “{title}” was {state}. Checks: {issues}. {next_step}{SHOWN}",
-                          f"Request #{request.id} {state}", links=[link])
+            issues += ". Save as draft is the suggested button, because the user didn't ask to submit it"
+        proposal = self.ctx.proposals.add(self.ctx.user, ops, title, message, suggest)
+        return ToolResult(f"Prepared the request “{title}”. Checks: {issues}. It is NOT saved yet: the user checks it and presses "
+                          f"“Save as draft” or “Submit for review” under this step in the chat.{SHOWN}", f"Prepared “{title}”",
+                          proposal={"token": proposal.token, "title": title, "kind": proposal.kind, "suggest": suggest, "blocking": blocking,
+                                    "problems": [("Blocking: " if p.blocking else "") + p.message for p in problems[:5]]})
 
     def draft_graph(self, args: dict) -> ToolResult:
         """Tool: save a Topics graph (new or changed) as a request (needs "contribute"), and show its preview."""
@@ -889,9 +1002,11 @@ class _Tools:
                  for r in df.iter_rows(named=True)]
         cap = self.ctx.shown.cells
         more = f"\n…and {len(lines) - cap} more cells" if len(lines) > cap else ""
-        src = table_source(self.ctx.repo, table_id)
+        src = self._source(table_id)
+        cites = [self._cite(r["value"], r["period_year"], _series({"group": r["row_group"] or "", "row": r["row_label"] or ""}), src)
+                 for r in df.iter_rows(named=True) if r["value"] is not None]
         return ToolResult(f"Cells of {table_id}{_printed(src)} (row | column | printed value):\n" + "\n".join(lines[:cap]) + more,
-                          f"{len(lines)} cells of {table_id}", links=_pdf_links([src]))
+                          f"{len(lines)} cells of {table_id}", links=_pdf_links([src]), cites=cites)
 
     def correct_cells(self, args: dict) -> ToolResult:
         """Tool: corrected published values, as a set-cell request (each keeps the value it replaces)."""
@@ -945,9 +1060,9 @@ class _Tools:
         except ValueError:
             raise ToolError("request_id must be a request number, e.g. 12.") from None
         self._require(action, {"submit": "submit a request for review", "withdraw": "withdraw a request", "delete": "delete a request"}[action])
-        # Which request: one the user named, one made in this task, or (when the user spoke of "my drafts") one of their own.
-        if request_id not in self.created and not self.ctx.intent.mentions(request_id) and not self.ctx.intent.refers_to_requests():
-            raise ToolError(f"Refused: request #{request_id} wasn't named by the user or made in this task. Ask the user which request they mean.")
+        # Which request: one the user named, or (when the user spoke of "my drafts") one of their own.
+        if not self.ctx.intent.mentions(request_id) and not self.ctx.intent.refers_to_requests():
+            raise ToolError(f"Refused: request #{request_id} wasn't named by the user. Ask the user which request they mean.")
         store = self.ctx.data.requests
         try:  # the store checks the user is the author and the request is in the right state
             if action == "submit":
@@ -987,6 +1102,7 @@ class _Tools:
     def graph_values(self, args: dict) -> ToolResult:
         """Tool: a Topics graph's numbers, caveat and sources."""
         view = iv.compute(self.ctx.repo, self._graph(args.get("graph_id")), None, False, HdsFilters())
+        cites = self._view_cites(view)
         unit = "%" if view.indicator.percent else ""
         lines = [f"{name}: " + ", ".join(f"{y}={fc.num(v)}{unit}" for y, v in zip(*view.lines()[name])) for name in view.chosen]
         sources = "; ".join(f"{s.report_id} {s.label}" + (f" ({s.pages})" if s.pages else "") + (f", years {s.year_span}" if s.years else "")
@@ -994,7 +1110,7 @@ class _Tools:
         note = f"\nCaveat: {view.indicator.note}" if view.indicator.note else ""
         return ToolResult(f"{view.indicator.title} ({view.indicator.unit}): {view.indicator.question}\n" + "\n".join(lines)
                           + note + f"\nSources (report, table, PDF pages): {sources or 'none'}", f"Numbers of {view.indicator.title}",
-                          links=_pdf_links(sorted(view.sources, key=lambda s: -s.fiscal_year)[:1]))
+                          links=_pdf_links(sorted(view.sources, key=lambda s: -s.fiscal_year)[:1]), cites=cites)
 
     def show_graph(self, args: dict) -> ToolResult:
         """Tool: draw a Topics graph, with forecasts when asked."""
@@ -1015,9 +1131,11 @@ class _Tools:
         fig = json.loads(iv.figure(view).to_json())
         fig["layout"]["title"] = {"text": graph.title, "x": 0, "font": {"size": 15}}
         text = f"Drew “{graph.title}”."
+        cites = self._view_cites(view)
         if view.forecast:
             text += " " + " ".join(_forecast_line(n, r, graph.percent) for n, r in view.results.items())
-        return ToolResult(text + SHOWN, f"Chart: {graph.title}", charts=[fig])
+            cites += [verify.cite(v, y, n) for n, r in view.results.items() if r.ok for y, v in zip(r.years, r.values)]
+        return ToolResult(text + SHOWN, f"Chart: {graph.title}", charts=[fig], cites=cites)
 
     def forecast(self, args: dict) -> ToolResult:
         """Tool: forecast rows of a published table, with the formula, values and back-test for each."""
@@ -1054,7 +1172,10 @@ class _Tools:
         fig = forecast_figure(results, names, None, catalog.filter(catalog["title_key"] == key)["units"].item() or measure, "%" if percent else "")
         fig.update_layout(title={"text": f"Forecast: {title}", "x": 0, "font": {"size": 15}})
         text = " ".join(_forecast_line(names[r], res, percent) for r, res in results.items())
-        return ToolResult(f"Forecast for {title}, measure {measure}. {text}{SHOWN}", f"Chart: Forecast of {title}", charts=[json.loads(fig.to_json())])
+        cites = self._series_cites(key, df, measure) + [verify.cite(v, y, r) for r, res in results.items() if res.ok
+                                                         for y, v in zip(res.years, res.values)]
+        return ToolResult(f"Forecast for {title}, measure {measure}. {text}{SHOWN}", f"Chart: Forecast of {title}", charts=[json.loads(fig.to_json())],
+                          cites=cites)
 
     def track_category(self, args: dict) -> ToolResult:
         """Tool: rank a category's rows by projected change (as Future Insights' tracker)."""
@@ -1175,7 +1296,116 @@ class _Tools:
                           f"from the link in the chat, from My files, or from the PDF library on the Overview page.",
                           f"Report “{title}” saved to My files",
                           links=[{"href": f"/files/item/{item.id}/download", "label": "Download the report"},
-                                 {"href": "/files", "label": "Open My files"}])
+                                 {"href": "/files", "label": "Open My files"},
+                                 # Publishing it is the user's own step on the Report Library's Publish tab (it picks from My files).
+                                 {"href": "/library?tab=publish", "label": "Publish it in the Report Library"}])
+
+    # --- where values came from -------------------------------------------------------------------
+
+    def _source(self, table_id):
+        """The printed source of one table (cached for the task)."""
+        if table_id not in self._sources:
+            self._sources[table_id] = table_source(self.ctx.repo, table_id) if table_id else None
+        return self._sources[table_id]
+
+    @staticmethod
+    def _cite(value, year, row: str, src) -> dict:
+        """A value with its year and row, and the report page it was printed on when it came from a PDF."""
+        if src is not None and src.from_pdf:
+            return verify.cite(value, year, row, viewer_href(doc=src.report_id, page=src.page_start), f"{src.report_id} report, {src.pages}")
+        return verify.cite(value, year, row)
+
+    def _series_cites(self, key: str, df, measure: str) -> list[dict]:
+        """Cites for get_compare_series output (each value's report, and that report's printing of the table)."""
+        if df is None or df.is_empty():
+            return []
+        rows = df["series"].unique().to_list()
+        by_report = {}
+        for src in series_sources(self.ctx.repo, key, rows, measure):
+            by_report.setdefault(src.report_id, src)
+        return [self._cite(v, y, row, by_report.get(report)) for y, row, report, v in df.select("data_year", "series", "report_id", "value").iter_rows()]
+
+    def _view_cites(self, view) -> list[dict]:
+        """Cites for a Topics graph's chosen lines (each value's report and table, as the graph's Sources list)."""
+        if view.df is None or view.df.is_empty() or not view.chosen:
+            return []
+        by_table = {(s.report_id, str(s.table_number)): s for s in view.sources}
+        has = set(view.df.columns)
+        out = []
+        for r in view.df.filter(view.df["line"].is_in(view.chosen)).iter_rows(named=True):
+            if r.get("value") is None:
+                continue
+            src = by_table.get((r.get("report_id"), str(r.get("table_number")))) if {"report_id", "table_number"} <= has else None
+            out.append(self._cite(r["value"], r["data_year"], r["line"], src))
+        return out
+
+    # --- the Report Library ---------------------------------------------------------------------------
+
+    def _reports(self) -> list[dict]:
+        """Every report the user can read: annual reports with their PDF here, then published Report Library reports."""
+        out = []
+        if self.ctx.sources is not None:
+            for d in self.ctx.sources.documents(verify=False):
+                if d.available and d.report_id:
+                    out.append({"key": d.report_id, "title": d.title or d.report_id, "year": d.fiscal_year, "pages": d.page_count,
+                                "category": "annual" if d.category == "annual" else "user report (imported)", "summary": "",
+                                "path": d.path, "viewer": {"doc": d.report_id}, "user": d.category != "annual"})
+        if self.ctx.documents is not None:
+            for d in self.ctx.documents.list():
+                path = self.ctx.documents.file(d)
+                if path is None:
+                    continue
+                out.append({"key": f"L{d.id}", "title": d.title, "year": d.fiscal_year, "pages": d.pages,
+                            "category": ("annual report" if d.category == "annual" else "user report by " + d.author
+                                         + ("" if d.reviewed else ", not yet reviewed")),
+                            "summary": d.summary, "topic": d.topic, "path": path, "viewer": {"pub": d.id}, "user": d.category != "annual"})
+        return out
+
+    def list_reports(self, args: dict) -> ToolResult:
+        """Tool: the Report Library's reports (annual and user-published), filtered by words."""
+        if not self.ctx.user.can("explore"):
+            raise ToolError("This account can't open the Report Library.")
+        reports = self._reports()
+        wanted = report_text.words(str(args.get("query") or ""))
+        if wanted:
+            reports = [r for r in reports if any(w in f"{r['key']} {r['title']} {r['summary']} {r.get('topic', '')} {r['year'] or ''}".lower()
+                                                 for w in wanted)]
+        if not reports:
+            return ToolResult("No reports match. Call list_reports with no query to see them all.", "No reports found")
+        lines = [f"{r['key']} | {r['title']} | {r['category']}" + (f" | {r['year']}" if r["year"] else "")
+                 + (f" | {r['pages']} pages" if r["pages"] else "") + (f" | {r['summary'][:160]}" if r["summary"] else "")
+                 for r in reports[:self.ctx.shown.files]]
+        return ToolResult("Reports (pass the key to read_report):\n" + "\n".join(lines), f"{len(reports)} report(s) in the library")
+
+    def read_report(self, args: dict) -> ToolResult:
+        """Tool: a report's pages as text, or the pages mentioning some words (the text is fenced and screened like any data)."""
+        if not self.ctx.user.can("explore"):
+            raise ToolError("This account can't open the Report Library.")
+        key = str(args.get("report") or "").strip()
+        report = next((r for r in self._reports() if r["key"].lower() == key.lower()), None)
+        if report is None:
+            raise ToolError(f"No report {key!r} here; call list_reports for the keys.")
+        try:
+            texts = report_text.pages(report["path"])
+        except (ValueError, OSError) as exc:
+            raise ToolError(str(exc)) from exc
+        link = lambda page, label: {"href": viewer_href(page=page, **report["viewer"]), "label": label}  # noqa: E731
+        screen = "warn" if report["user"] else "lock"  # anyone can publish a user report, unreviewed: its text never locks
+        find = str(args.get("find") or "").strip()
+        if find:
+            hits = report_text.search(report["path"], find)
+            if not hits:
+                return ToolResult(f"No page of {report['title']} mentions {find!r}.", f"Nothing about “{find[:40]}” in {report['key']}", screen=screen)
+            text = f"Pages of {report['title']} ({report['key']}) that mention {find!r}, best first:\n" + "\n".join(f"page {n}: {snip}" for n, snip in hits)
+            return ToolResult(text, f"Found {len(hits)} page(s) in {report['key']}", links=[link(hits[0][0], f"Open {report['key']} at page {hits[0][0]}")],
+                              screen=screen)
+        first, last = _page_range(args.get("pages"), len(texts))
+        body = "\n\n".join(f"--- page {n} ---\n{texts[n - 1] or '(no text on this page; it may be a picture)'}" for n in range(first, last + 1))
+        cap = self.ctx.shown.report_chars
+        body = body if len(body) <= cap else body[:cap] + " …(cut)"
+        span = f"page {first}" if first == last else f"pages {first}-{last}"
+        return ToolResult(f"{report['title']} ({report['key']}), {span} of {len(texts)}:\n{body}", f"Read {report['key']} {span}",
+                          links=[link(first, f"Open {report['key']} at page {first}")], screen=screen)
 
     def _table_id(self, given) -> str:
         """A printing's table id, or the newest printing of a title_key."""
@@ -1281,6 +1511,52 @@ def _figure(series: dict[str, list[tuple]], title: str, unit: str, percent: bool
     if kind == "bar":
         fig = restyle(fig, "bar")
     return json.loads(fig.to_json())
+
+
+def _page_range(value, count: int) -> tuple[int, int]:
+    """(first, last) pages from "12" or "12-14" (the model's text), kept inside the report and to MAX_REPORT_PAGES."""
+    numbers = [int(n) for n in re.findall(r"\d{1,5}", str(value or ""))[:2]] or [1]
+    first = min(max(numbers[0], 1), max(count, 1))
+    last = min(max(numbers[-1], first), first + MAX_REPORT_PAGES - 1, max(count, 1))
+    return first, last
+
+
+FOLLOWUPS = 3  # suggestions shown under a reply
+
+
+def followups(steps: list[dict], user: Optional[User], unverified: list[str] = ()) -> list[str]:
+    """Up to three next questions for the buttons under a reply, picked in code from the tools that ran (never written by
+    the model). Clicking one sends it as the user's own message, so its words are what the tools' intent checks read."""
+    tools_run = [str(s.get("tool") or "") for s in steps if isinstance(s, dict)]
+    ran = set(tools_run)
+    charted = ran & {"chart_data", "chart_file", "show_graph", "forecast", "draft_graph"}
+    out: list[str] = []
+    if unverified:
+        out.append("Check the numbers you flagged against the table and correct them.")
+    if "get_values" in ran or "table_details" in ran:
+        if not charted:
+            out.append("Chart these values.")
+        if "forecast" not in ran:
+            out.append("Forecast these rows for the next five years.")
+    if "graph_values" in ran and "show_graph" not in ran:
+        out.append("Show this graph with a five-year forecast.")
+    if "show_graph" in ran and "build_report" not in ran:
+        out.append("Build a PDF report of this graph with its forecast.")
+    if charted and "save_chart" not in ran:
+        out.append("Save that chart to My files.")
+    if "search_tables" in ran and not ran & {"table_details", "get_values"}:
+        out.append("Show the details of the best match.")
+    if "table_cells" in ran:
+        out.append("Open this table in the Table Explorer.")
+    if "read_report" in ran or "list_reports" in ran:
+        out.append("Summarise the key findings on those pages.")
+    if "forecast" in ran:
+        out.append("How accurate has this forecast been on past years?")
+    if "data_quality" in ran:
+        out.append("Which tables have the most problems?")
+    if any(s.get("proposal") for s in steps if isinstance(s, dict)) and user is not None and user.can("contribute"):
+        out.append("Show my requests and their status.")
+    return list(dict.fromkeys(out))[:FOLLOWUPS]
 
 
 def welcome_tips(user: Optional[User]) -> list[str]:

@@ -10,8 +10,8 @@ layered so that no single one has to hold:
 2. `screen` / `find`: tool results are scanned for instruction-like text ("ignore previous instructions", fake role
    headers, tool-call JSON, ...). A hit stops the run, signs the user out and locks their account until an
    administrator reviews the exact lines `find` reports (dashboard/assistant.py `_screened`, the Users page).
-3. `Intent`: tools that change anything run only if the user's own words ask for that kind of action
-   (dashboard/assistant.py checks before acting). This is decided in code from the user's message, never by the
+3. `Intent`: tools that change anything run only if the user's own words ask for that kind of action, said without a
+   negation ("draft it but don't submit it" doesn't ask to submit) (dashboard/assistant.py checks before acting). This is decided in code from the user's message, never by the
    model, so injected text can't unlock an action the user didn't ask for.
 4. `clean_reply`: the reply is rendered as Markdown, so images (which the browser would fetch, leaking data in the
    URL) are removed and links that leave the dashboard become plain text.
@@ -128,6 +128,22 @@ ACTIONS: dict[str, tuple[str, ...]] = {
     "delete": (r"(delete|discard|remove|get rid|trash|clean up|throw away)",),
 }
 _ACTIONS = {k: [re.compile(rf"\b{p}", re.IGNORECASE) for p in v] for k, v in ACTIONS.items()}
+# Words that turn the verb after them into a "don't": "don't submit it", "do not save", "without submitting", "no need to
+# delete", "never publish". Up to three words may sit between them ("don't actually submit it yet").
+_NEGATION = re.compile(r"\b(don'?t|dont|do\s+not|does\s+not|doesn'?t|never|without|no\s+need\s+to|not|nor|no|stop|avoid|rather\s+than|instead\s+of)"
+                       r"(\s+\w+){0,3}\s*$", re.IGNORECASE)
+_BUT = re.compile(r"[.,;:!?]|\b(but|and|then|however)\b", re.IGNORECASE)
+
+
+def _affirmed(pattern: re.Pattern, text: str) -> bool:
+    """Whether `pattern` (an action's verb) appears in `text` at least once without a negation just before it, in the
+    same clause: "draft it but don't submit" asks to draft, not to submit."""
+    for m in pattern.finditer(text):
+        before = text[max(0, m.start() - 60):m.start()]
+        clause = _BUT.split(before)[-1] if _BUT.search(before) else before
+        if not _NEGATION.search(clause):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -146,8 +162,10 @@ class Intent:
         return cls(text)
 
     def allows(self, action: str) -> bool:
-        """Whether the user asked for `action` (a key of ACTIONS)."""
-        return all(p.search(self.text) for p in _ACTIONS[action])
+        """Whether the user asked for `action` (a key of ACTIONS): its verb said without a negation ("don't submit it" doesn't
+        ask to submit), and whatever it acts on mentioned anywhere."""
+        verb, *rest = _ACTIONS[action]
+        return _affirmed(verb, self.text) and all(p.search(self.text) for p in rest)
 
     def mentions(self, number: int) -> bool:
         """Whether the user named this request number ("#12", "request 12", "12")."""

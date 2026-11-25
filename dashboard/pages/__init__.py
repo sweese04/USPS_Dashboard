@@ -10,14 +10,17 @@ what an account needs to open the page and run its callbacks (default "workspace
 see PERMISSIONS in auth/users.py). Pages are registered explicitly by the
 app factory rather than auto-discovered, so import order and dependencies
 stay obvious.
+
+`welcome` (the glass-map lobby that used to sit at `/`) is kept in the package but left out of PAGES:
+sign-in and `/` now open Topics directly (`dashboard.auth.HOME`).
 """
 from dashboard.pages import (
     account, add_data, assistant, audit, builder, compare, files, insights, overview, quality, report_library, reports, requests, tables,
-    topic_detail, topics, users, versions, viewer, welcome,
+    topic_detail, topics, users, versions, viewer,
 )
 
 PAGES = (
-    welcome, topics, topic_detail, reports, report_library, files, assistant, overview, tables, compare, insights, quality,
+    topics, topic_detail, reports, report_library, files, assistant, overview, tables, compare, insights, quality,
     requests, builder, add_data, versions, users, audit, account, viewer,
 )
 SECTIONS = ("Explore", "AI", "Analyst workspace", "Data changes", "Administration")

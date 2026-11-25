@@ -24,7 +24,8 @@ from dashboard import assistant as tools
 from dashboard.ai_chat import CHAT, LIVE, MESSAGES, PENDING, RUN
 from dashboard.auth import audit, audit_log, current_origin, current_user, user_store
 from dashboard.components import brand_logo
-from dashboard.state import current_repo, data_service, library, uploads_dir
+from dashboard.sources_view import source_library
+from dashboard.state import current_repo, data_service, documents, library, proposals, uploads_dir
 
 PATH = "/assistant"
 NAME = "AI assistant"
@@ -71,8 +72,8 @@ def layout(**_kwargs) -> html.Div:
                     ),
                     html.Div(id="ai-note", className="chat-note",
                              children="Charts the assistant makes appear in the conversation. The assistant can only do what your own account "
-                                      "is allowed to do, and any data change it drafts is saved as a request on the Requests page; nothing is "
-                                      "published until you submit it and a reviewer approves it. Always check its numbers against the data."
+                                      "is allowed to do. A data change it prepares is saved only when you press Save as draft or Submit for "
+                                      "review, and nothing is published until a reviewer approves it. Always check its numbers against the data."
                              if status.ready else f"The AI model isn't available right now: {status.message}"),
                 ],
                 className="ai-compose card",
@@ -144,7 +145,7 @@ def register_callbacks(app: Dash, repo) -> None:
             return (no_update,) * 6
         started = ai_chat.start(current_user(), text, messages, chat_id, pending, ai_chat.PageContext(), mode="full", repo=current_repo(),
                                 data=data_service(), uploads=uploads_dir(), audit_log=audit_log(), origin=current_origin(), library=library(),
-                                users=user_store(), audit=audit)
+                                users=user_store(), audit=audit, proposals=proposals(), sources=source_library(), documents=documents())
         return started.messages, started.chat_id, [], "", started.run_id, started.live
 
     @app.callback(
@@ -189,9 +190,10 @@ def _welcome() -> html.Div:
         [
             brand_logo("ai-welcome-mark"),
             html.H2("What should we work on?", className="ai-welcome-title"),
-            html.P("The assistant can look things up in the published Household Diary Study tables, make charts, and draft new tables or "
-                   "Topics graphs for review. You can also attach a spreadsheet with 📎 and ask it to chart or check the numbers. As it "
-                   "works, you'll see every step it takes and every table it reads, so you can follow its reasoning.", className="guide-text"),
+            html.P("The assistant can look things up in the published Household Diary Study tables and the Report Library's reports, make "
+                   "charts, and prepare new tables or Topics graphs for you to save or submit. You can also attach a spreadsheet with 📎 "
+                   "and ask it to chart or check the numbers. As it works, you'll see every step it takes and every table it reads; under "
+                   "its answer, each checked number links to the report page it was printed on.", className="guide-text"),
             html.P("Pick one of the suggestions below to get started, or type your own request.", className="guide-text"),
             html.Div([html.Button(t, className="ai-tip", type="button", **{"data-tip": t}) for t in tips], className="ai-tips"),
         ],

@@ -141,7 +141,7 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **A permission** | Low | Add to `PERMISSIONS` and `PERMISSION_LABELS` (`auth/users.py`), use as a page's `PERMISSION` or `can("...")` | Gates, sidebar, No access page wording |
 | **A setting** | Low | Field on `Settings` + line in `.env.example` | Everywhere `settings` / `cfg` is passed |
 | **An activity-log category** | Low | Add to `auth/audit.py:CATEGORIES` | Activity log filters and labels (unknown categories are stored as `ui`) |
-| **The official logo** | None | Drop `usps-logo.svg` (or `.png`/`.webp`) in `dashboard/assets/brand/` | Sidebar, login, welcome, assistant |
+| **The official logo** | None | Drop `usps-logo.svg` (or `.png`/`.webp`) in `dashboard/assets/brand/` | Sidebar, login, assistant |
 | **A stylesheet or script** | None | Drop a file in `dashboard/assets/` | Dash loads every asset automatically on **every** page (scripts stay CSP-safe because they're files); a page-specific script must check a marker before acting, as `signin.js` does |
 | **A font** | Low | Add it to `FAMILIES` in `scripts/fetch_fonts.py` and run it | `assets/fonts/fonts.css` (never link a font from another site: the CSP names only `'self'`) |
 | **Privacy notice wording** | None (settings) / Low (template) | `PRIVACY_CONTACT`, `SIGNIN_NOTICE`, retention settings fill it in; the template is `dashboard/privacy.py:PAGE` | `/privacy`, the sign-in page |
@@ -151,7 +151,8 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **A Graphs tab on a page that picks a table** | Low | `table_graphs.gallery(prefix)` in a `Subpage`, and `table_graphs.register(app, repo, prefix, inputs, load, page=, name=)` with a `load` that returns `Loaded(from_cells(repo.get_chart_cells(...)), mode)` (section 5.11) | The big graph and its cards, the source line, Save to My files, the page's permission |
 | **Something the AI pop-up knows about a page** | Low | Add the picker's session-storage key to `PICKS` in `dashboard/ai_chat.py` and `assets/aio.js`, and a branch in `ai_chat.read_context` that resolves it against the data (never trust the value) | The page summary sent to the model with every pop-up question |
 | **A page the assistant can open for the user** | Low | An entry in `dashboard/assistant.py:OPEN_VIEW_PAGES`; if it takes a table, read `pick` in its layout and apply it on the first call only (see `pages/tables.py:table_catalog`) | `open_view` buttons |
-| **An assistant test case** | None | A `Case` in `scripts/assistant_eval.py:CASES` (question, expected numbers/words/tools) | The test set run before and after AI changes |
+| **An assistant test case** | None | A `Case` in `scripts/assistant_eval.py:CASES` (question, expected numbers/words/tools); `scripts/ai_feedback.py` lists thumbs-down answers worth turning into cases | The test set run before and after AI changes |
+| **A follow-up suggestion** | None | A rule in `dashboard/assistant.py:followups` (which tools ran → which question) | The buttons under the last reply |
 | **A kind of table graph** | Low–Medium | A rule in `models/table_charts.recommend` that adds a `Chart(kind=...)`, a builder in `dashboard/table_graphs.figure`, and a `KIND_LABELS` entry (section 5.11) | Every Graphs tab whose tables suit it |
 
 **Not plug-and-play** (touch several files and need care): a new change-request operation, a new My files kind, a new
@@ -272,7 +273,7 @@ Any view that shows table data shows its sources (a rule in `CLAUDE.md`):
 
 ### 5.8 Sub-page tabs
 
-Every page (except Welcome and the AI assistant) puts a tab bar under a short header: `components.subpages(group, [Subpage(key,
+Every page (except the AI assistant) puts a tab bar under a short header: `components.subpages(group, [Subpage(key,
 label, content, badge=None), ...], tab, steps=False)`. How it works and the rules:
 
 - **All tabs' content is in the layout from the start, only hidden.** Component ids, callbacks and what people picked survive
@@ -320,7 +321,13 @@ in `FORMULAS`, and add the key to `_PREFERENCE` (simpler formulas first, they wi
 
 ### 5.5 Add an AI provider or assistant tool
 
-See `docs/AI_ASSISTANT.md` §10. A tool that changes anything needs an action in `guard.ACTIONS` and `self._require(...)`.
+See `docs/AI_ASSISTANT.md` §10. A tool that changes anything needs an action in `guard.ACTIONS` and `self._require(...)`, and makes
+requests only through `_save`, which prepares them for the user's Save / Submit button (never create one directly). A tool that reads
+published values should return `cites` (`verify.cite`), so the year/row check and the "Printed in:" links cover it.
+
+Gotcha: the chat log is drawn twice (the AI assistant page and the pop-up), so any button inside it needs a pattern id with
+`"where": "page" | "aio"` (see `ai_chat._rating`, `_proposal_card`) and a shell callback in `ai_chat.register` that checks the
+account itself. Message positions in those ids come from session storage: re-check them on the server.
 
 ### 5.6 Add a change-request operation (not plug-and-play)
 

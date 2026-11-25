@@ -78,7 +78,6 @@ def ask_aio(text: str) -> str:
 
 SHOTS = {
     "guest": [("/login", "login.png", None)],
-    "root": [("/", "welcome.png", None)],
     "analyst": [
         ("/overview", "overview.png", None),
         ("/topics", "topics.png", None),

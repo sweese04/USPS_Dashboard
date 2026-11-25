@@ -166,8 +166,7 @@ About 20 minutes. Each act stands alone, so you can cut any of them.
 
 **Goal:** show that anyone can get an answer in seconds.
 
-1. Open `/`. The Welcome page shows a US map in a glass display table. Click, and the doors open onto Topics.
-   - *Say:* "The map is decorative. Everything after this door is real data."
+1. Sign in: you land on **Topics**, the home page (`/` goes there too).
 2. Scroll **Topics**: 21 cards in 7 topics. Each card shows a sparkline, the latest value and its change.
 3. Open **How bills get paid** under Bills & payments.
    - *Say:* "In 2000, 81% of bills were paid by mail. By 2023 it was 15%."
@@ -782,7 +781,6 @@ A historic post office lobby turned archive: Carrara marble, cast-bronze sidebar
 
 | Page | URL | Needs | What it does |
 |---|---|---|---|
-| Welcome | `/` | Any account | Decorative map and entrance |
 | Topics | `/topics` | Any account | 21 graph cards, the home page |
 | Topic page | `/topics/<id>` | Any account | Chart, line picker, forecast, write-up, numbers, sources, PDF |
 | Reports | `/reports` | Any account (AI needs Analyst) | Builds a PDF from any graphs |
@@ -1000,7 +998,7 @@ Found on 2026-11-06.
 | Worked forecast in §6.8 | `understanding_tables.md` | Predates the new back-test; use the one in this guide |
 | Cache lasts 5 minutes | `understanding_tables.md` §5.1 | 24 hours, cleared on version switch |
 | Four tables and one view | `understanding_tables.md` §3 | Seven tables and one view |
-| Overview at `/` | `understanding_tables.md` §5.2 | `/overview`; `/` is Welcome |
+| Overview at `/` | `understanding_tables.md` §5.2 | `/overview`; `/` redirects to Topics |
 | Sidebar filters | `understanding_tables.md`, `codingLog.md`, `SCOPE_QUESTIONS.md` | Removed; every page shows all data |
 | Mock data is in memory | `README.md`, `app.py`, `understanding_tables.md` | A throwaway temp file |
 | "Refresh data in the sidebar" | `README.md` | In the top bar |

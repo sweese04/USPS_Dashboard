@@ -31,6 +31,7 @@ from dashboard import auth, google_auth, privacy, security, sources_view, theme,
 from dashboard.config import DATA_DIR, Settings, settings as default_settings
 from dashboard.layout import build_shell, register_shell_callbacks
 from dashboard.pages import PAGES, required_permission
+from dashboard.assistant import ProposalStore
 from models.publishing import DataService, start_history
 from models.repository import AnalyticsRepository, HdsFilters
 from models.documents import DocumentStore
@@ -141,6 +142,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
         use_pages=True,
         pages_folder="",
         assets_folder=str(PACKAGE_DIR / "assets"),
+        assets_ignore=r"(^|[\\/])welcome\.(js|css)$",  # the retired Welcome lobby's entrance (pages/welcome.py); kept, not loaded
         # Fonts are self-hosted in assets/fonts/, which Dash loads with the other assets (no external stylesheets).
         suppress_callback_exceptions=True,  # page components mount after the shell
         meta_tags=[{"name": "viewport", "content": "width=device-width, initial-scale=1"}],
@@ -153,7 +155,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     sources_view.init_app(app, SourceLibrary(paths.pdfs, repo, documents=documents))  # /source-pdf, /library/<id>/pdf, downloads
     viewer_route.init_app(app)  # /pdfjs/: the PDF.js viewer the /viewer page embeds (sign-in needed)
     app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads, cx_library=library, cx_documents=documents,
-                                 cx_imports=paths.uploads / "imports")
+                                 cx_imports=paths.uploads / "imports", cx_proposals=ProposalStore())  # the assistant's prepared changes
     app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
         permission = required_permission(page)  # checked on the server for the page and each of its callbacks

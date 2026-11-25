@@ -59,7 +59,8 @@ class ToolsTest(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "mail.csv").write_bytes(attach)
         return tools.Context(user=user, repo=self.app.repo, data=self.app.data, folder=folder, library=self.app.server.extensions["cx_library"],
-                             intent=guard.Intent.from_messages(request), audit=self.app.server.extensions.get("cx_audit"))
+                             intent=guard.Intent.from_messages(request), audit=self.app.server.extensions.get("cx_audit"),
+                             proposals=self.app.server.extensions["cx_proposals"])
 
     def run_agent(self, ctx, steps, history=None, request=None):
         provider = Scripted(steps)
@@ -69,6 +70,7 @@ class ToolsTest(unittest.TestCase):
         run.execute()
         events, done = run.snapshot()
         self.assertTrue(done)
+        self._user = ctx.user
         return events, provider
 
     def test_reads_a_file_charts_it_and_drafts_it(self):
@@ -86,8 +88,8 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(len(steps[1].charts), 1)
         self.assertEqual({t["name"] for t in steps[1].charts[0]["data"]}, {"First-class mail", "Marketing Mail"})
         self.assertIn("total mail volume to", provider.prompts[3])
-        request_id = int(steps[3].links[0]["href"].split("=")[1])
-        request = self.app.data.requests.get(request_id)
+        self.assertIn("NOT saved yet", provider.prompts[4])  # the model is told nothing was saved: the user's button saves it
+        request = self._request(events, 3)
         self.assertEqual((request.status, request.author), ("draft", "test-analyst"))  # a draft: the user submits, a reviewer approves
         rows = {c["row_label"] for c in request.ops[0]["cells"]}
         self.assertIn("First-Class Mail", rows)  # renamed to the published name
@@ -116,9 +118,9 @@ class ToolsTest(unittest.TestCase):
         graph = call("draft_graph", title="Periodicals", topic="Periodicals", question="q", unit="Billions",
                      lines=[{"name": "Periodicals", "title_key": "total mail volume to", "row": "Periodicals"}])
         events, _ = self.run_agent(self.context(), [graph])
-        self.assertTrue(events[0].links and events[0].charts)
+        self.assertTrue(events[0].proposal and events[0].charts)  # a preview and a card to save it; nothing saved yet
         events, provider = self.run_agent(self.context("admin", chat="b" * 32), [graph])  # IT can't propose data changes
-        self.assertFalse(events[0].links)
+        self.assertIsNone(events[0].proposal)
         self.assertIn("can't save requests", provider.prompts[1])
 
     def test_errors_go_back_to_the_model(self):
@@ -145,8 +147,13 @@ class ToolsTest(unittest.TestCase):
 
     # -- everything an Analyst can do on the pages ------------------------------------------------
 
-    def _request(self, events, step):
-        return self.app.data.requests.get(int(events[step].links[0]["href"].split("=")[1]))
+    def _request(self, events, step, submit=None):
+        """The request a step prepared, saved as its owner would with the card's button (the suggested one by default)."""
+        card = events[step].proposal
+        self.assertIsNotNone(card, f"step {step} prepared no change: {events[step].summary}")
+        choice = card["suggest"] == "submit" if submit is None else submit
+        proposal, _ = self.app.server.extensions["cx_proposals"].confirm(card["token"], self._user, self.app.data, self.app.repo, submit=choice)
+        return self.app.data.requests.get(proposal.request_id)
 
     def _published_graph(self):
         """A Topics graph over the mock data, published by a reviewer (the assistant can't publish)."""
@@ -219,7 +226,9 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(added, {("Periodicals", 3.9), ("First-Class Mail", 41.0)})
         self.assertEqual(year.ops[0]["report"]["report_id"], "FY2026")
         self.assertEqual((fix.ops[0]["op"], fix.ops[0]["new_value"]), ("set_cell", 4.4))
-        self.assertIn(f"#{fix.id} | Draft", provider.prompts[6])
+        self.assertNotIn(f"#{fix.id} |", provider.prompts[6])                 # nothing was saved until the user's button...
+        _, provider = self.run_agent(self.context(chat="f" * 32), [call("my_requests")])
+        self.assertIn(f"#{fix.id} | Draft", provider.prompts[1])               # ...and then it's the user's draft
         events, provider = self.run_agent(self.context(chat="f" * 32), [
             call("submit_request", request_id=fix.id), call("withdraw_request", request_id=fix.id), call("delete_request", request_id=fix.id),
             call("submit_request", request_id=typed.id),  # already submitted: the store refuses, and the model hears why

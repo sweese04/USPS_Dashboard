@@ -62,8 +62,9 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/sources.py`, `dashboard/sources_view.py` | Which printed tables (report, PDF pages) a view's numbers came from; the report-PDF library and `/source-pdf/<report>`; source lists and links |
 | `dashboard/library_view.py` | The "Save to My files" button for charts; `dashboard/pages/files.py` is the page |
 | `models/table_shape.py`, `models/table_charts.py`, `dashboard/table_graphs.py` | The **Graphs** tab (Table Explorer, Compare, Future Insights): a table read as rows × measures × years (repairing years and headings left in column headers), the graphs that suit it, and the big-graph-plus-cards gallery (`docs/DEVELOPMENT.md` §5.11) |
-| `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic; `complete_json` and native tool calling `chat`), agent loop, number check (`verify.py`), safe arithmetic (`calc.py`), write-ups, sheet scan |
-| `dashboard/ai_chat.py`, `assets/aio.*` | The AI chat shared by `/assistant` and the **pop-up on every page**: its stores live in the shell, page context, per-person limits, viewers' no-tools "explain" mode |
+| `ai/` | Provider abstraction (Ollama / OpenAI-compatible / Anthropic; `complete_json` and native tool calling `chat`, streamed via `on_text`), agent loop (Stop, streaming), number check (`verify.py`: unmatched, wrong year/row, source pages), safe arithmetic (`calc.py`), write-ups, sheet scan |
+| `dashboard/ai_chat.py`, `assets/aio.*` | The AI chat shared by `/assistant` and the **pop-up on every page**: its stores live in the shell, page context, per-person limits, viewers' no-tools "explain" mode (Topics graph, Topics page, report page), and the in-log buttons (Stop, 👍/👎, Save / Submit) as pattern-id shell callbacks |
+| `models/report_text.py` | Report PDFs' text per page (cached) and word search, for the assistant's `read_report` and explain mode |
 | `utils/db.py` | `DuckDBManager` (per-thread cursors, `switch()`), `QueryCache` |
 | `utils/versions.py` | `DataVersions`: published DB files, `CURRENT` pointer, publish/rollback |
 | `etl/` | **Retired** PDF extraction (refuses to run once version history exists) |
@@ -128,7 +129,10 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   as data and never widens what tools may change. Explain mode (viewers) has no tools.
 - **AI assistant**: only the user's message is an instruction; tool results are data. A new tool that *changes* anything must call
   `self._require(<action>, ...)` (`dashboard/assistant.py`, actions in `ai/guard.py:ACTIONS`) before acting, return text that the
-  agent fences (never build prompts by hand), and never approve, reject, publish or roll back. A "lock" pattern in `guard._PATTERNS`
+  agent fences (never build prompts by hand), and never approve, reject, publish or roll back. New requests are only *prepared*
+  (`_Tools._save` → `ProposalStore`); the owner's Save / Submit button in the chat makes them: never create a request from a tool.
+  Tools that read published values return `cites` (year, row, printed page) for the number check and the "Printed in:" links;
+  text anyone can publish unreviewed (user reports) comes back with `screen="warn"` so it can't lock the reader's account. A "lock" pattern in `guard._PATTERNS`
   locks the user's account on a match, so keep those narrow: check a new one against every distinct text in the real data and every
   string the tools return (none may match) before adding it; anything looser belongs in the "warn" tier.
 - File paths built from user input go through `assistant.safe_name` / `chat_folder` (or an

@@ -1,4 +1,4 @@
-"""Welcome: the lobby, with the United States in a glass display table; it opens onto the dashboard.
+"""Welcome (retired: kept but not in `PAGES`; sign-in and `/` open Topics directly): the lobby, with the United States in a glass display table; it opens onto the dashboard.
 
 Decorative only: the terrain, state lines and cities don't come from the survey
 data. The images are rendered by `scripts/build_welcome_map.py`; this module stacks

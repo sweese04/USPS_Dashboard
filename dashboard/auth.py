@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 LOCKED_MESSAGE = ("This account has been locked for your protection: the AI assistant read text that tried to give it instructions "
                   "(a prompt injection), so the account was signed out and locked. An administrator has been shown exactly what "
                   "happened and can unlock it. Please contact an administrator.")
+HOME = "/topics"  # where sign-in lands and where "/" goes: Topics, which every role can open
 PUBLIC_PATHS = {"/login", "/logout", "/setup", "/privacy", "/healthz", "/_favicon.ico", "/auth/google/login", "/auth/google/callback"}
 PUBLIC_PREFIXES = ("/assets/",)  # the login page's stylesheets; nothing private is kept there
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
@@ -228,6 +229,8 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
         path = request.path
         if g.user and triggers:
             _audit_controls(triggers, ui_seen)
+        if g.user and path == "/":  # the old Welcome lobby's address: Topics is the home page now
+            return redirect(HOME)
         if g.user or path in PUBLIC_PATHS:
             return None
         if path.startswith("/_"):  # Dash's layout, callback and script requests: answer, don't redirect
@@ -332,7 +335,7 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
                     if not cfg.password_login:
                         return redirect("/auth/google/login")
                     _start_session(store, cfg, user)
-                    return redirect("/")
+                    return redirect(HOME)
         return _render("setup", cfg, error=error, local=local, username=username, display_name=display_name, email=email), 200 if local else 403
 
     @server.route("/logout")
@@ -438,11 +441,11 @@ def _csrf_ok() -> bool:
 
 
 def _safe_next(target: Optional[str]) -> str:
-    """Only same-site paths, so the login page can't be used to bounce people elsewhere."""
+    """Only same-site paths, so the login page can't be used to bounce people elsewhere. Anything else (or "/") lands on HOME."""
     if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
-        return "/"
+        return HOME
     parts = urlsplit(target)
-    return "/" if parts.scheme or parts.netloc or parts.path.startswith(("/login", "/logout", "/setup")) else target
+    return HOME if parts.scheme or parts.netloc or parts.path in ("", "/") or parts.path.startswith(("/login", "/logout", "/setup")) else target
 
 
 def _stored_secret(path: Path) -> str:

@@ -89,3 +89,38 @@
   .ai-log { max-height: 70vh; }
 }
 @media (prefers-reduced-motion: reduce) { .chat-dot { animation: none; opacity: 0.7; } }
+
+/* Under a reply: where its numbers were printed, the rating, and follow-up questions (dashboard/ai_chat.py). */
+.ai-sources { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12.5px; }
+.ai-sources-label { color: var(--ink-3); font-weight: 600; }
+.ai-source { padding: 2px 8px; border-radius: 2px; color: var(--navy-2); text-decoration: none; background: #f3f5fa; border: 1px solid #d3dbea; }
+.ai-source:hover, .ai-source:focus-visible { border-color: var(--navy-2); outline: none; }
+.ai-rating { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-3); }
+.ai-rate-note { margin-right: 4px; }
+.ai-rate { padding: 1px 7px; border-radius: 3px; cursor: pointer; font-size: 13px; background: transparent; border: 1px solid transparent;
+           filter: grayscale(1); opacity: 0.65; }
+.ai-rate:hover, .ai-rate:focus-visible { opacity: 1; filter: none; border-color: var(--line); outline: none; }
+.ai-rate.is-chosen { opacity: 1; filter: none; background: #fbf4e3; border-color: #e3c788; }
+.ai-follows { display: flex; flex-wrap: wrap; gap: 6px; }
+.ai-follow { padding: 5px 11px; border-radius: 999px; cursor: pointer; font: 500 13px var(--font); color: var(--navy-2); background: #fff;
+             border: 1px solid #ccd6e8; text-align: left; }
+.ai-follow:hover, .ai-follow:focus-visible { border-color: var(--navy-2); outline: none; }
+
+/* A task in progress: the answer as it streams in, and Stop. */
+.ai-partial { opacity: 0.92; }
+.ai-stop { margin-left: auto; padding: 3px 10px; border-radius: 3px; cursor: pointer; font: 600 12px var(--font); color: #7a2a1d;
+           background: #fff; border: 1px solid #e0b4a8; }
+.ai-stop:hover, .ai-stop:focus-visible { background: #fdf1ee; outline: none; }
+
+/* A change the assistant prepared: saved only by these buttons. */
+.ai-proposal { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 3px; background: #fffdf7;
+               border: 1px solid #e3d3a8; border-left: 4px solid var(--brass); }
+.ai-proposal.is-draft { border-left-color: var(--navy-2); }
+.ai-proposal.is-submitted { border-left-color: #3f8a6d; }
+.ai-prop-title { display: flex; gap: 6px; align-items: baseline; color: var(--navy); }
+.ai-prop-checks { margin: 0; padding-left: 20px; font-size: 13px; color: var(--ink-2); }
+.ai-prop-state { font-size: 13px; color: var(--ink-2); }
+.ai-prop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ai-prop-btn { width: auto; padding: 6px 14px; font-size: 13.5px; }
+.ai-prop-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) { .ai-follow, .ai-source { transition: none; } }

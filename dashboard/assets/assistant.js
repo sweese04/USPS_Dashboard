@@ -1,7 +1,7 @@
 /* AI assistant page, in the browser.
  *
  * - Enter sends the message (Shift+Enter starts a new line).
- * - A suggestion button puts its text in the box.
+ * - A suggestion button puts its text in the box; a follow-up under a reply (.ai-follow) is sent at once.
  * - The chat log stays scrolled to the newest message as steps arrive.
  */
 (function () {
@@ -21,8 +21,15 @@
   });
 
   document.addEventListener("click", (event) => {
-    const tip = event.target.closest(".ai-tip");
     const box = document.getElementById("ai-input");
+    const follow = event.target.closest("#ai-log .ai-follow");
+    const send = document.getElementById("ai-send");
+    if (follow && box && send && !send.disabled) {
+      setValue(box, follow.dataset.tip || follow.textContent);
+      setTimeout(() => send.click(), 60); // after Dash has the value
+      return;
+    }
+    const tip = event.target.closest(".ai-tip");
     if (!tip || !box) return;
     setValue(box, tip.dataset.tip || tip.textContent);
     box.focus();

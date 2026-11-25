@@ -11,10 +11,16 @@ data), calls the dashboard's tools one or a few at a time, reads their results, 
 Either way:
 
 - Thinking (AI_THINK, ai/providers.py): with "final", tool steps run without thinking (fast) and the closing answer is
-  written once more with thinking on.
-- The reply's numbers are checked (ai/verify.py) against everything the tools returned, the conversation and the page:
-  numbers that match nothing get the model one chance to correct itself; after that the reply is shown with those
-  numbers listed (`Event.unverified`), so an invented figure can't pass as data.
+  written once more with thinking on - unless the first answer is short (AI_THINK_SKIP_CHARS, default 600 characters)
+  and every number in it checks out, when the rewrite would only cost time.
+- The reply's numbers are checked (ai/verify.py) against everything the tools returned, the conversation and the page,
+  and, where tools said which year and row a value belongs to (`ToolResult.cites`), against those too: numbers that
+  match nothing, or a real value quoted against the wrong year or row, get the model one chance to correct itself;
+  after that the reply is shown with those numbers listed (`Event.unverified`), so an invented figure can't pass as data.
+- Numbers that check out and were printed in a report come back as `Event.sources` (the report page of each), which the
+  chat shows as links under the reply.
+- The answer streams (`partial`) while the model writes it, when the provider can stream (AI_STREAM).
+- `cancel()` stops a run between steps (the Stop button): no further model call or tool runs once the current one ends.
 - There is no step limit unless AI_MAX_STEPS sets one; a model that repeats the same call is made to answer.
 
 How much the model sees (`Limits`) follows the provider: an enterprise model (Claude, an OpenAI-compatible server) gets
@@ -86,6 +92,10 @@ class StopRun(Exception):
     """A tool ended the whole run (the AI safeguard locked the account): no more steps, the message is the run's last event."""
 
 
+class Cancelled(Exception):
+    """The user stopped the run (the chat's Stop button)."""
+
+
 @dataclass
 class ToolResult:
     """What a tool hands back: text for the model, and a summary, charts and links for the chat."""
@@ -94,6 +104,9 @@ class ToolResult:
     charts: list[dict] = field(default_factory=list)   # Plotly figures (JSON) to show in the chat
     links: list[dict] = field(default_factory=list)    # {"href": ..., "label": ...}
     error: bool = False                        # the call failed (the model is told, and can correct it)
+    cites: list[dict] = field(default_factory=list)    # verify.cite(...): each value's year, row and printed page
+    proposal: Optional[dict] = None            # a prepared change the user confirms with a button (dashboard/assistant.py)
+    screen: str = "lock"                       # "warn": instruction-like text in it warns but never locks (text anyone can publish)
 
 
 @dataclass(frozen=True)
@@ -116,6 +129,8 @@ class Event:
     charts: list[dict] = field(default_factory=list)
     links: list[dict] = field(default_factory=list)
     unverified: list[str] = field(default_factory=list)  # a reply's numbers that match nothing the assistant read
+    sources: list[dict] = field(default_factory=list)     # a reply's checked numbers and the report page each was printed on
+    proposal: Optional[dict] = None                       # a step's prepared change, for the chat's Save / Submit card
 
 
 def step_schema(tool_names: list[str]) -> dict:
@@ -250,9 +265,10 @@ FINAL_ASK = ("Now write your final answer to the user's request in plain text, u
              "user as \"you\"; mention the charts, files and requests you made.")
 EMPTY_ASK = ("You didn't answer yet (you only said what you'd do next). Call the tool you need now, or write your answer to the "
              "user's request in plain text.")
-RECHECK = ("Your answer states numbers that aren't in any tool result, the conversation or the page: {numbers}. Every number "
-           "must come from the data. Look them up with a tool (or work them out with the calculate tool), or leave them out, "
-           "then answer again.")
+RECHECK = ("Your answer states numbers that aren't in any tool result, the conversation or the page, or quotes a value against "
+           "the wrong year or row: {numbers}. Every number must come from the data, for the year and row you give it. Look them "
+           "up with a tool (or work them out with the calculate tool), or leave them out, then answer again.")
+STOPPED = "Stopped."
 NO_ANSWER = "I couldn't put an answer together for that. Please try again, perhaps in other words."
 
 
@@ -271,27 +287,64 @@ class Run:
         self.events: list[Event] = []
         self.done = False
         self.started = False
+        self.partial = ""   # the answer as it streams in (cleared when it turns out to be a step, and when the reply lands)
+        self.status = ""    # what it's doing beyond the steps, e.g. "Checking the numbers…"
         self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._cites: list[dict] = []   # every value tools returned with its year, row and page
         # Numbers the reply may use besides tool results: the user's own words, earlier replies that passed the check, the page.
         earlier = [str(m.get("text") or "") for m in history
                    if isinstance(m, dict) and (m.get("role") == "user" or (m.get("role") == "assistant" and not m.get("unverified")))]
         self._known = set(known) | set(verify.pool([*earlier, request, self.context]))
+        self._free = set(self._known)  # numbers no cite accounts for (the user's words, calculations): never "misplaced"
 
     def snapshot(self) -> tuple[list[Event], bool]:
         """(events so far, finished?) - read by the chat's poll."""
         with self._lock:
             return list(self.events), self.done
 
+    def live(self) -> tuple[str, str]:
+        """(the answer streamed so far, what it's doing now) - read by the chat's poll."""
+        with self._lock:
+            return self.partial, self.status
+
+    def cancel(self) -> None:
+        """Stop after the current model call or tool (neither can be interrupted halfway); nothing runs after it."""
+        self._cancel.set()
+
+    @property
+    def cancelled(self) -> bool:
+        """Whether the user stopped this run."""
+        return self._cancel.is_set()
+
+    def _check(self) -> None:
+        if self._cancel.is_set():
+            raise Cancelled()
+
     def _add(self, event: Event) -> None:
         with self._lock:
             self.events.append(event)
+
+    def _live(self, partial: Optional[str] = None, status: Optional[str] = None) -> None:
+        with self._lock:
+            if partial is not None:
+                self.partial = partial
+            if status is not None:
+                self.status = status
+
+    def _stream_piece(self, piece: str) -> None:
+        with self._lock:
+            self.partial += piece
 
     def execute(self) -> None:
         """Run the loop to the end; errors become an error event so the chat never waits forever."""
         self.started = True
         self.think = think_setting()  # read when the task starts (the setting can change while the app runs)
         try:
+            self._check()  # stopped while it waited for a worker: don't start
             self._loop()
+        except Cancelled:
+            self._add(Event("error", text=STOPPED))
         except StopRun as exc:
             self._add(Event("error", text=str(exc)))
         except AIError as exc:
@@ -301,6 +354,7 @@ class Run:
         finally:
             with self._lock:
                 self.done = True
+                self.partial, self.status = "", ""
 
     def _loop(self) -> None:
         if getattr(self.provider, "supports_tools", False) and (os.environ.get("AI_TOOL_CALLING") or "").strip().lower() != "json":
@@ -315,6 +369,31 @@ class Run:
     def _think(self, final: bool) -> Optional[bool]:
         """Thinking for one call: AI_THINK "final" thinks only on the final answer."""
         return {"on": True, "off": False}.get(self.think or "", final if self.think == "final" else None)
+
+    def _chat(self, messages: list[dict], specs: Optional[list[dict]], think: Optional[bool]):
+        """One `chat` call, streaming its text into `partial` when the provider can."""
+        self._check()
+        self._live(partial="")
+        if getattr(self.provider, "streams", False):
+            return self.provider.chat(self.system, messages, specs, think=think, on_text=self._stream_piece)
+        return self.provider.chat(self.system, messages, specs, think=think)
+
+    def _rethink(self, text: str, problems: list[str]) -> bool:
+        """Whether to write the final answer again with thinking on (AI_THINK=final): not for a short answer whose numbers
+        all check out (AI_THINK_SKIP_CHARS, default 600; 0 always rewrites)."""
+        if self.think != "final":
+            return False
+        try:
+            skip = int(os.environ.get("AI_THINK_SKIP_CHARS") or 600)
+        except ValueError:
+            skip = 600
+        return skip <= 0 or bool(problems) or len(text) > skip
+
+    def _problems(self, text: str) -> list[str]:
+        """The reply's numbers that match nothing, then real values quoted against the wrong year or row."""
+        unknown = self._unverified(text)
+        wrong = [n for n in verify.misplaced(text, self._cites, sorted(self._free)) if n.split(" (")[0] not in unknown]
+        return unknown + wrong
 
     def _must_answer(self, n: int, repeats: int) -> bool:
         return (self.max_steps is not None and n >= self.max_steps) or repeats >= 2  # a set limit, or going in circles
@@ -334,6 +413,7 @@ class Run:
 
     def _call(self, name: str, args: Any, seen: dict, repeats: int) -> tuple[ToolResult, int]:
         """Run one tool call (or explain why not), record the step, and remember what it returned."""
+        self._check()
         if not isinstance(args, dict):
             args = {}
         if name not in self.tools:
@@ -357,7 +437,10 @@ class Run:
             result = ToolResult(text=f"Error: {exc}", summary=f"Failed: {exc}", error=True)
         if not result.error:
             self._known |= set(verify.pool([result.text]))
-        self._add(Event("step", tool=name, args=args, summary=result.summary or result.text[:120], charts=result.charts, links=result.links))
+            self._cites += result.cites
+            self._free |= set(verify.uncited(result.text, result.cites) if result.cites else verify.pool([result.text]))
+        self._add(Event("step", tool=name, args=args, summary=result.summary or result.text[:120], charts=result.charts, links=result.links,
+                        proposal=result.proposal))
         return result, repeats
 
     def _fenced(self, name: str, text: str) -> str:
@@ -371,7 +454,10 @@ class Run:
         text = text or NO_ANSWER
         if self.finish is not None:
             text = self.finish(text)
-        self._add(Event("reply", text=guard.clean_reply(text), unverified=unverified))
+        bad = {n.split(" (")[0] for n in unverified}
+        sources = [s for s in verify.cited(text, self._cites) if s["number"] not in bad]
+        self._live(partial="", status="")
+        self._add(Event("reply", text=guard.clean_reply(text), unverified=unverified, sources=sources))
 
     # --- native tool calling --------------------------------------------------------------------------------------------
 
@@ -383,7 +469,7 @@ class Run:
         while True:
             final = self._must_answer(n, repeats)
             n += 1
-            turn = self.provider.chat(self.system, messages, None if final or not specs else specs, think=self._think(False))
+            turn = self._chat(messages, None if final or not specs else specs, self._think(False))
             calls = [] if final else turn.calls
             if not calls:
                 text = tidy_reply(turn.text, self.request)
@@ -391,15 +477,19 @@ class Run:
                     nudged = True
                     messages.append({"role": "user", "content": EMPTY_ASK})
                     continue
-                if self.think == "final":
-                    better = self.provider.chat(self.system, messages + [{"role": "user", "content": FINAL_ASK}], None, think=True)
+                problems = self._problems(text)
+                if self._rethink(text, problems):
+                    self._live(status="Writing the final answer…")
+                    better = self._chat(messages + [{"role": "user", "content": FINAL_ASK}], None, True)
                     text = tidy_reply(better.text, self.request) or text
-                unverified = self._unverified(text)
-                if unverified and not retried and specs:
+                    problems = self._problems(text)
+                if problems and not retried and specs:
                     retried = True
-                    messages += [{"role": "assistant", "content": text}, {"role": "user", "content": RECHECK.format(numbers=", ".join(unverified[:10]))}]
+                    self._live(partial="", status="Checking the numbers…")
+                    messages += [{"role": "assistant", "content": text}, {"role": "user", "content": RECHECK.format(numbers=", ".join(problems[:10]))}]
                     continue
-                return self._reply(text, unverified)
+                return self._reply(text, problems)
+            self._live(partial="")  # it was a step, not the answer
             messages.append({"role": "assistant", "content": turn.text, "calls": calls, "raw": turn.raw})
             for i, call in enumerate(calls):
                 call.id = call.id or f"call_{n}_{i}"
@@ -442,6 +532,7 @@ class Run:
         while True:
             final = self._must_answer(n, repeats) or not self.tools
             n += 1
+            self._check()
             answer = self._ask(steps, final, self._think(False))
             name = str(answer.get("tool", "reply"))
             if final or name == "reply" or name not in self.tools:
@@ -451,14 +542,18 @@ class Run:
                     steps.append("You chose to reply but didn't answer (you only said what you'd do next). Call the tool you need, "
                                  "or put your whole answer in the reply field.")
                     continue
-                if self.think == "final":
+                problems = self._problems(text)
+                if self._rethink(text, problems):
+                    self._live(status="Writing the final answer…")
+                    self._check()
                     text = reply_from_step(self._ask(steps, True, True), self.request) or text
-                unverified = self._unverified(text)
-                if unverified and not retried and self.tools:
+                    problems = self._problems(text)
+                if problems and not retried and self.tools:
                     retried = True
-                    steps.append(f"Your draft answer was:\n{text}\n\n" + RECHECK.format(numbers=", ".join(unverified[:10])))
+                    self._live(status="Checking the numbers…")
+                    steps.append(f"Your draft answer was:\n{text}\n\n" + RECHECK.format(numbers=", ".join(problems[:10])))
                     continue
-                return self._reply(text, unverified)
+                return self._reply(text, problems)
             try:
                 args = parse_args(str(answer.get("args_json") or "{}"))
             except (ToolError, json.JSONDecodeError) as exc:
@@ -494,9 +589,9 @@ def get(run_id: Optional[str]) -> Optional[Run]:
 
 
 def active_count(owner: Any) -> int:
-    """How many of `owner`'s runs are still going (waiting for a worker or working)."""
+    """How many of `owner`'s runs are still going (waiting for a worker or working); stopped ones don't count."""
     with _runs_lock:
-        return sum(1 for r in _runs.values() if r.owner == owner and not r.done)
+        return sum(1 for r in _runs.values() if r.owner == owner and not r.done and not r.cancelled)
 
 
-__all__ = ["Run", "Tool", "ToolCall", "ToolError", "ToolResult", "Event", "StopRun", "start", "get", "active_count"]
+__all__ = ["Run", "Tool", "ToolCall", "ToolError", "ToolResult", "Event", "StopRun", "Cancelled", "start", "get", "active_count"]

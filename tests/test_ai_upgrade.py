@@ -99,7 +99,7 @@ class NativeLoopTest(unittest.TestCase):
     def test_final_answer_is_rewritten_with_thinking(self):
         provider = NativeScripted([turn(("lookup", {})), turn(text="Quick draft."), turn(text="Banks fell from 1.06 to 0.74.")])
         run = agent.Run(provider, [echo_tool()], "rules", [], "Bank values?")
-        with mock.patch.dict(os.environ, {"AI_THINK": "final"}):
+        with mock.patch.dict(os.environ, {"AI_THINK": "final", "AI_THINK_SKIP_CHARS": "0"}):  # 0: always rewrite
             run.execute()
         self.assertEqual([s["think"] for s in provider.sent], [False, False, True])
         self.assertIsNone(provider.sent[2]["tools"])
@@ -313,7 +313,7 @@ class OverlayTest(unittest.TestCase):
 
     def test_viewer_off_a_graph_page_is_told_where_it_works(self):
         providers.use_provider(Scripted([]))
-        resp = self.send("viewer", {"text": "What does this show?", "path": "/topics"}).get_json()["response"]
+        resp = self.send("viewer", {"text": "What does this show?", "path": "/reports"}).get_json()["response"]
         reply = resp["ai-messages"]["data"][-1]
         self.assertIn("Topics graph", reply["text"])
         self.assertIsNone(resp["ai-run"]["data"])  # no model call
