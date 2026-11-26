@@ -259,7 +259,9 @@ with the big graph. Three layers:
 
 To add a **graph kind**: a rule in `recommend` that appends a `Chart(key, kind, title, blurb, measure=, group=)` (keys must be
 unique and stable for the same table), a builder in `figure`'s table returning `(figure, height)`, and a `KIND_LABELS`
-entry; `_mini` turns any figure into a card preview. `tests/test_table_graphs.py` draws every kind big and small.
+entry; `_mini` turns any figure into a card preview, and `key(fig)` reads the card's key from the preview's traces (the Topics
+cards' swatch-and-name style: give each trace a `name`, a colour and, for parts of one row, a shared `legendgroup`; mark grey
+remainder traces `legendgroup="other"` or name them "Other rows (n)"). `tests/test_table_graphs.py` draws every kind big and small.
 
 ### 5.9 Show where a view's numbers come from
 

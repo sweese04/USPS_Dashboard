@@ -161,6 +161,63 @@ class FigureTest(unittest.TestCase):
         self.assertGreater(height, 700)
 
 
+class CardKeyTest(unittest.TestCase):
+    """The key under each card's preview (table_graphs.key), styled like the Topics cards' and read from the preview's traces."""
+
+    @staticmethod
+    def labels(fig):
+        from dashboard import table_graphs as tg
+        found = tg.key(fig)
+        if found is None:
+            return None
+        items = found.children if isinstance(found.children, list) else [found.children]
+        texts = [c.children[-1] if isinstance(c.children, list) else c.children for c in items]
+        return texts[0] if len(texts) == 1 and not isinstance(found.children, list) else texts
+
+    def test_one_entry_per_series_then_more(self):
+        import plotly.graph_objects as go
+        fig = go.Figure([go.Scatter(name=n, mode="lines", line=dict(color=c)) for n, c in
+                         (("Bank", "#123456"), ("Online", "#654321"), ("Mail", "#111111"), ("Phone", "#222222"))])
+        fig.add_trace(go.Scatter(name="Other rows (6)", legendgroup="other", mode="lines", line=dict(color="#cccccc")))
+        self.assertEqual(self.labels(fig), ["Bank", "Online", "Mail", "+7 more"])  # 3 names, then the 4th and the 6 grey rows
+        from dashboard import table_graphs as tg
+        swatch = tg.key(fig).children[0].children[0]
+        self.assertEqual(swatch.style, {"background": "#123456"})  # the colour the preview draws
+
+    def test_a_rows_forecast_and_range_are_one_entry_and_dashes_are_named(self):
+        import plotly.graph_objects as go
+        fig = go.Figure([go.Scatter(name="Bank", legendgroup="bank", mode="lines", line=dict(color="#123456")),
+                         go.Scatter(name="Bank range", legendgroup="bank", fill="toself", showlegend=False),
+                         go.Scatter(name="Bank (forecast)", legendgroup="bank", showlegend=False, mode="lines", line=dict(color="#123456", dash="dash"))])
+        self.assertEqual(self.labels(fig), ["Bank", "dashed = forecast"])
+
+    def test_open_markers_get_a_hollow_swatch_and_heat_maps_a_note(self):
+        import plotly.graph_objects as go
+        from dashboard import table_graphs as tg
+        from dashboard.theme import SURFACE
+        change = go.Figure([go.Scatter(name="2019", mode="markers", marker=dict(color=SURFACE, line=dict(color="#123456"))),
+                            go.Scatter(name="2024", mode="markers", marker=dict(color="#123456"))])
+        first = tg.key(change).children[0].children[0]
+        second = tg.key(change).children[1].children[0]
+        self.assertEqual((first.className, first.style), ("tg-swatch-ring", {"borderColor": "#123456"}))
+        self.assertEqual((second.className, second.style), ("tg-swatch-dot", {"background": "#123456"}))
+        self.assertEqual(self.labels(go.Figure(go.Heatmap(z=[[1, 2]]))), "Darker = larger within its column")
+
+    def test_every_card_kind_on_the_mock_tables_has_a_key(self):
+        from dashboard import table_graphs as tg
+        from dashboard.factory import create_app
+        app = create_app(MOCK)
+        try:
+            for title_key in app.repo.get_trend_tables()["title_key"].to_list():
+                shape = ts.from_cells(app.repo.get_chart_cells(title_key=title_key))
+                for mode in ("years", "forecast"):
+                    for chart in tc.recommend(shape, mode).charts:
+                        with self.subTest(table=title_key, kind=chart.kind):
+                            self.assertIsNotNone(tg.key(tg.figure(shape, chart, mini=True, start_year=2025)[0]))
+        finally:
+            app.db.close()
+
+
 class GraphsTabTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -194,6 +251,7 @@ class GraphsTabTest(unittest.TestCase):
         self.assertTrue(first["trends-tg-hero"]["figure"]["data"])
         self.assertFalse(first["trends-tg-card-0"]["hidden"])
         self.assertIn("Source:", json.dumps(first["trends-tg-source"]["children"]))
+        self.assertIn("topic-keys", json.dumps(first["trends-tg-card-0"]["children"]))  # each card has its key, as on Topics
         swapped = self.fire("analyst", order=order, clicked=0).get_json()["response"]["trends-tg-order"]["data"]
         self.assertEqual(swapped[:2], [order[1], order[0]])
 

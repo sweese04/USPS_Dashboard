@@ -18,3 +18,9 @@
   color: var(--navy-2); background: #eef2f9; border: 1px solid #ccd6e8;
 }
 .tg-table-name { padding-top: 6px; font-weight: 600; color: var(--navy); line-height: 1.4; }
+/* A card's key under its preview: the Topics cards' swatch-and-name style (topics.css .topic-keys), with the swatch shaped like
+   the mark it names: a line (as on Topics), a block for bars, a dot, or a ring for an open marker (a Change graph's first year). */
+.tg-keys { margin-top: -2px; }
+.topic-key i.tg-swatch-bar { width: 9px; height: 9px; border-radius: 2px; }
+.topic-key i.tg-swatch-dot { width: 8px; height: 8px; border-radius: 50%; }
+.topic-key i.tg-swatch-ring { width: 6px; height: 6px; border-radius: 50%; border: 2px solid; background: transparent; }

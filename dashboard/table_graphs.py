@@ -9,6 +9,8 @@ graphs that suit it, and this module draws them and runs the tab:
     register(app, repo, prefix, inputs, load, page, name)
                                               one callback that draws everything; clicking a card swaps it with the big graph
     figure(shape, chart, ...)                 one graph, big or as a card's small preview
+    key(fig)                                  a card's key under its preview, as on the Topics cards: a swatch and name for
+                                              each line or bar series the preview draws (at most KEY_ENTRIES, then "+N more")
 
 A page can also hand over a **lead** chart of its own (`Lead`, on `Loaded.lead`): Trends draws the rows the user picked.
 It comes first, as the big graph, whenever the page's choices change, and otherwise sits among the cards and swaps like
@@ -21,6 +23,7 @@ The callback is registered through the page's `app`, so it carries the page's pe
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
@@ -49,6 +52,7 @@ KIND_LABELS = {"bars": "Bars", "lines": "Over time", "measures": "All columns", 
 HORIZON = 5
 CONFIG = {"displaylogo": False, "responsive": True, "modeBarButtonsToRemove": ["lasso2d", "select2d"]}
 MINI_CONFIG = {"staticPlot": True, "displayModeBar": False, "responsive": True}
+KEY_ENTRIES = 3                    # names in a card's key, as on the Topics cards (pages/topics.py SPARK_LINES); the rest "+N more"
 
 
 LEAD = "lead"                      # the lead chart's key in the gallery's order
@@ -480,6 +484,8 @@ def how_step(what: str) -> tuple[str, list]:
          "The cards below are the other ways of looking at the same table: bars for every row and year, lines over time, every "
          "column side by side, shares of a whole, the change since the first year, a heat map of the whole table, one graph per "
          "row group, and (on Trends with Forecast ticked) forecasts. Only the graphs that make sense for the table are shown.",
+         "Under each card's small graph, a key names its lines or bars in their colours (three at most, then \"+N more\"), as on "
+         "the Topics cards.",
          "Click a card (or press Enter on it) to move its graph up to the big view; the graph that was there drops into the "
          "card's place. Picking another table starts again from its own most useful graph.",
          "Long tables get taller graphs instead of squeezing their rows, and when a table has more than eight rows only the "
@@ -610,23 +616,76 @@ def register(app, repo, prefix: str, inputs: list[Input], load: Callable[..., Lo
 
 
 def _card(chart: Chart, mini: go.Figure) -> list:
-    """A card's contents: kind, title, one-line description, preview, and the call to action."""
+    """A card's contents: kind, title, one-line description, preview with its key, and the call to action."""
     return [
         html.Span(KIND_LABELS.get(chart.kind, chart.kind), className="tg-kind"),
         html.Div(chart.title, className="topic-card-title"),
         html.P(chart.blurb, className="topic-card-question"),
         dcc.Graph(figure=mini, config=MINI_CONFIG, style={"height": f"{MINI_HEIGHT}px"}, className="tg-mini"),
+        key(mini),
         html.Span("Show this graph up top ↑", className="topic-card-cta", **{"aria-hidden": "true"}),
     ]
 
 
+def key(fig: go.Figure, limit: int = KEY_ENTRIES) -> Optional[html.Div]:
+    """The key under a card's preview, styled like the Topics cards' (a coloured swatch and a name per series), read from
+    the traces the preview actually draws so the colours always match. Traces that share a legend group (a row's history,
+    forecast and range; a row's printings in several reports) are one entry; grey "Other rows (n)" and anything past `limit`
+    become "+N more". Dashed lines add "dashed = forecast"; a heat map, which has no series, gets a note on its shading."""
+    if any(t.type == "heatmap" for t in fig.data):
+        return html.Div(html.Span("Darker = larger within its column", className="topic-key topic-key-more"), className="topic-keys tg-keys")
+    entries: dict[str, tuple[str, str, str]] = {}   # group -> (name, colour, swatch shape)
+    others, dashed = 0, False
+    for trace in fig.data:
+        if trace.type not in ("scatter", "bar") or not trace.name or getattr(trace, "fill", None) == "toself":
+            continue
+        line = getattr(trace, "line", None)
+        dashed = dashed or bool(line is not None and line.dash == "dash")
+        group = trace.legendgroup or trace.name
+        if group == "other" or str(trace.name).startswith("Other rows"):
+            count = re.search(r"\((\d+)\)", str(trace.name))
+            others = max(others, int(count.group(1)) if count else 1)
+            continue
+        if group in entries or trace.showlegend is False:  # a row's forecast, range or earlier printings: its history names it
+            continue
+        color, shape = _swatch(trace)
+        name = str(trace.name).split(" · ")[0] if trace.legendgroup else str(trace.name)  # "Row · FY2023" printings -> "Row"
+        entries[group] = (name.removesuffix(" (forecast)"), color, shape)
+    if not entries and not others:
+        return None
+    shown = list(entries.values())[:limit]
+    more = len(entries) - len(shown) + others
+    spans = [html.Span([html.I(className=f"tg-swatch-{shape}", style={"borderColor": color} if shape == "ring" else {"background": color}),
+                        name], className="topic-key") for name, color, shape in shown]
+    if more:
+        spans.append(html.Span(f"+{more} more", className="topic-key topic-key-more"))
+    if dashed:
+        spans.append(html.Span("dashed = forecast", className="topic-key topic-key-more"))
+    return html.Div(spans, className="topic-keys tg-keys")
+
+
+def _swatch(trace) -> tuple[str, str]:
+    """A trace's colour for its key swatch, and the swatch's shape, matching the mark it draws: "line", "bar", "dot", or
+    "ring" for an open marker (the first year of a Change graph)."""
+    line, marker = getattr(trace, "line", None), getattr(trace, "marker", None)
+    if trace.type == "scatter" and "lines" in (trace.mode or "lines") and line is not None and isinstance(line.color, str):
+        return line.color, "line"
+    fill = marker.color if marker is not None and isinstance(marker.color, str) else None
+    edge = marker.line.color if marker is not None and marker.line is not None and isinstance(marker.line.color, str) else None
+    if trace.type == "scatter" and (fill is None or fill == SURFACE or "open" in str(getattr(marker, "symbol", "") or "")) and edge:
+        return edge, "ring"
+    return fill or edge or OTHER, "bar" if trace.type == "bar" else "dot"
+
+
 def _lead_card(lead: Lead) -> list:
     """The lead chart's card, while another graph is up top."""
+    mini = _mini(go.Figure(lead.figure))
     return [
         html.Span(lead.label, className="tg-kind"),
         html.Div(lead.title, className="topic-card-title"),
         html.P(lead.blurb.split(". ")[0].rstrip(".") + ".", className="topic-card-question"),
-        dcc.Graph(figure=_mini(go.Figure(lead.figure)), config=MINI_CONFIG, style={"height": f"{MINI_HEIGHT}px"}, className="tg-mini"),
+        dcc.Graph(figure=mini, config=MINI_CONFIG, style={"height": f"{MINI_HEIGHT}px"}, className="tg-mini"),
+        key(mini),
         html.Span("Show this graph up top ↑", className="topic-card-cta", **{"aria-hidden": "true"}),
     ]
 
