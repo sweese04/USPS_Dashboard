@@ -23,8 +23,7 @@ ROOT_TABS = {
     "/files": ["files", "about"],
     "/overview": ["summary", "reports", "pdfs", "about"],
     "/tables": ["table", "graphs", "guide", "about"],
-    "/compare": ["chart", "graphs", "values", "about"],
-    "/insights": ["forecast", "graphs", "details", "category", "about"],
+    "/trends": ["chart", "values", "category", "about"],
     "/quality": ["issues", "types", "about"],
     "/requests": ["review", "mine", "all", "about"],
     "/builder": ["start", "lines", "preview", "about"],
@@ -133,14 +132,13 @@ class PagesTest(unittest.TestCase):
         self.assertNotIn("ver-pick", json.dumps(self.layout("analyst", "/versions", "?tab=rollback")))  # the controls aren't there at all
         self.assertEqual(self.tabs("analyst", "/requests", "?tab=review")[0], ["mine", "all", "about"])
         self.assertEqual(self.tabs("reviewer", "/requests")[1], ["review"])
-        self.assertIn("No access", json.dumps(self.layout("viewer", "/insights", "?tab=details")))  # tabs don't change who opens a page
+        self.assertIn("No access", json.dumps(self.layout("viewer", "/trends", "?tab=values")))  # tabs don't change who opens a page
 
     def test_the_callbacks_tabs_added_are_checked_on_the_server(self):
         refused = (
             ("viewer", "req-badge-mine.children", {("req-changed", "data"): 0}),
             ("analyst", "users-badge-locked.children", {("users-table", "data"): []}),
-            ("viewer", "fi-context.children", {("fi-table", "data"): "x", ("fi-rows", "data"): ["y"]}),
-            ("viewer", "compare-context.children", {("compare-table", "data"): "x", ("compare-rows", "data"): ["y"]}),
+            ("viewer", "trends-context.children", {("trends-table", "data"): "x", ("trends-rows", "data"): ["y"]}),
             ("viewer", "tables-guide.children", {("tables-table", "data"): "FY2024:2.3"}),
         )
         for role, output, values in refused:
@@ -154,14 +152,14 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(set(resp.get_json()["response"]), {"req-badge-review", "req-badge-mine"})
 
     def test_context_lines_describe_the_choice(self):
-        resp = _fire(self.clients["analyst"], self.deps, "fi-context.children",
-                     {("fi-table", "data"): None, ("fi-rows", "data"): []})
+        resp = _fire(self.clients["analyst"], self.deps, "trends-context.children",
+                     {("trends-table", "data"): None, ("trends-rows", "data"): []})
         self.assertIn("Pick a table", json.dumps(resp.get_json()))
         catalog = self.app.repo.get_title_catalog()
         key, title = catalog["title_key"][0], catalog["title"][0]
-        resp = _fire(self.clients["analyst"], self.deps, "fi-context.children",
-                     {("fi-table", "data"): key, ("fi-measure", "data"): "Value", ("fi-rows", "data"): ["A › First", "Second"],
-                      ("fi-horizon", "value"): 99, ("fi-formula", "data"): "not-a-formula"})
+        resp = _fire(self.clients["analyst"], self.deps, "trends-context.children",
+                     {("trends-table", "data"): key, ("trends-measure", "data"): "Value", ("trends-rows", "data"): ["A › First", "Second"],
+                      ("trends-forecast", "value"): ["on"], ("trends-horizon", "value"): 99, ("trends-formula", "data"): "not-a-formula"})
         text = json.dumps(resp.get_json())
         self.assertIn(title, text)
         self.assertIn("First, Second", text)

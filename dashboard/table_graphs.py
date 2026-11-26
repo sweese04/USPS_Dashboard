@@ -1,13 +1,18 @@
 """The Graphs tab: a whole table drawn as a set of graphs, one big graph on top and the others as cards below.
 
-Shared by the Table Explorer (one report's table), Compare Across Years (every printing of a title) and Future
-Insights (forecasts). `models.table_shape` reads the table as rows × measures × years, `models.table_charts` picks the
+Shared by the Table Explorer (one report's table) and Trends (every printing of a title, over the years or, with
+Forecast ticked, as forecasts). `models.table_shape` reads the table as rows × measures × years, `models.table_charts` picks the
 graphs that suit it, and this module draws them and runs the tab:
 
-    gallery(prefix, controls=None)            the tab's layout: the big graph, its source line, and N_SLOTS card slots
+    gallery(prefix, controls=None, lead_actions=None)
+                                              the layout: the big graph, its source line, and N_SLOTS card slots
     register(app, repo, prefix, inputs, load, page, name)
                                               one callback that draws everything; clicking a card swaps it with the big graph
     figure(shape, chart, ...)                 one graph, big or as a card's small preview
+
+A page can also hand over a **lead** chart of its own (`Lead`, on `Loaded.lead`): Trends draws the rows the user picked.
+It comes first, as the big graph, whenever the page's choices change, and otherwise sits among the cards and swaps like
+any of them. `lead_actions` (e.g. a chart-type switch) apply only to it, so they show only while it's the big graph.
 
 The cards are fixed slots (`<prefix>-tg-card-<i>`) whose contents change, so a click is an ordinary n_clicks input (no
 pattern-matching ids) and re-drawing a card never counts as a click. Which graph sits where is kept in
@@ -16,7 +21,7 @@ The callback is registered through the page's `app`, so it carries the page's pe
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 import plotly.graph_objects as go
@@ -46,6 +51,22 @@ CONFIG = {"displaylogo": False, "responsive": True, "modeBarButtonsToRemove": ["
 MINI_CONFIG = {"staticPlot": True, "displayModeBar": False, "responsive": True}
 
 
+LEAD = "lead"                      # the lead chart's key in the gallery's order
+
+
+@dataclass
+class Lead:
+    """A page's own chart, drawn from the user's choices (Trends: the picked rows), shown first among the table's graphs."""
+    figure: go.Figure
+    title: str
+    blurb: str
+    label: str = "Your rows"           # the card's kind label when it's down among the cards
+    sources: list = field(default_factory=list)   # models.sources.Source: the printed tables behind it, for its source line
+    sources_where: str = "the Values tab"         # where the full list of sources is, for the source line
+    note: Any = None                   # a component shown under the big graph while it's there (e.g. rows too short to forecast)
+    height: int = 440
+
+
 @dataclass
 class Loaded:
     """What a page hands the gallery for its current choices: the table, how to read it, and the empty-state message."""
@@ -54,6 +75,7 @@ class Loaded:
     editions: bool = False         # draw earlier printings as hollow dots on the over-time graphs
     start_year: Optional[int] = None  # first forecast year (forecast mode)
     empty: str = "Pick a table to see its graphs."
+    lead: Optional[Lead] = None    # the page's own chart, first among the graphs
 
 
 # --- figures --------------------------------------------------------------------------------------------------------
@@ -457,7 +479,7 @@ def how_step(what: str) -> tuple[str, list]:
          "names the printed table the numbers came from, with a link to open the report at that page.",
          "The cards below are the other ways of looking at the same table: bars for every row and year, lines over time, every "
          "column side by side, shares of a whole, the change since the first year, a heat map of the whole table, one graph per "
-         "row group, and (on Future Insights) forecasts. Only the graphs that make sense for the table are shown.",
+         "row group, and (on Trends with Forecast ticked) forecasts. Only the graphs that make sense for the table are shown.",
          "Click a card (or press Enter on it) to move its graph up to the big view; the graph that was there drops into the "
          "card's place. Picking another table starts again from its own most useful graph.",
          "Long tables get taller graphs instead of squeezing their rows, and when a table has more than eight rows only the "
@@ -469,16 +491,18 @@ def _id(prefix: str, name: str) -> str:
     return f"{prefix}-tg-{name}"
 
 
-def gallery(prefix: str, controls: Any = None, show: Any = None) -> html.Div:
-    """The Graphs tab's layout: optional controls, the big graph with its title and source, notes, and the card slots.
-    `show` (from the address, untrusted) names a kind of graph to bring up top on first load; unknown kinds are ignored."""
+def gallery(prefix: str, controls: Any = None, show: Any = None, lead_actions: Any = None) -> html.Div:
+    """The gallery's layout: optional controls, the big graph with its title and source, notes, and the card slots.
+    `show` (from the address, untrusted) names a kind of graph to bring up top on first load; unknown kinds are ignored.
+    `lead_actions` sit beside Save while the page's lead chart is the big graph (they apply only to it)."""
     hero = html.Section(
         [
             html.Div(
                 [
                     html.Div([html.Span("Featured graph", className="tg-eyebrow"), html.H2(id=_id(prefix, "title"), className="panel-title"),
                               html.P(id=_id(prefix, "blurb"), className="panel-subtitle")], className="panel-head-text"),
-                    html.Div(save_button(_id(prefix, "chart")), className="panel-actions"),
+                    html.Div([html.Div(lead_actions, id=_id(prefix, "lead-actions"), hidden=True), save_button(_id(prefix, "chart"))],
+                             className="panel-actions panel-actions-row"),
                 ],
                 className="panel-head",
             ),
@@ -521,28 +545,34 @@ def register(app, repo, prefix: str, inputs: list[Input], load: Callable[..., Lo
         Output(_id(prefix, "hero"), "figure"), Output(_id(prefix, "hero"), "style"), Output(_id(prefix, "title"), "children"),
         Output(_id(prefix, "blurb"), "children"), Output(_id(prefix, "source"), "children"), Output(_id(prefix, "note"), "children"),
         Output(_id(prefix, "order"), "data"), Output(_id(prefix, "more"), "hidden"), Output(_id(prefix, "show"), "data"),
+        Output(_id(prefix, "lead-actions"), "hidden"),
         *[Output(c, "children") for c in cards], *[Output(c, "hidden") for c in cards],
         *inputs, *[Input(c, "n_clicks") for c in cards], *STATE_INPUTS,
         State(_id(prefix, "order"), "data"),
         State(_id(prefix, "show"), "data"),
     )
     def show_graphs(*args):
-        """Table picked (or a tab control changed) -> its graphs, the first one big; a card clicked -> it swaps with the big graph."""
+        """The page's choices change -> the table's graphs, the lead chart (or the most useful graph) big; a card clicked ->
+        it swaps with the big graph."""
         values = args[:len(inputs)]
         filter_state, order, wanted = args[len(inputs) + N_SLOTS], args[-2], args[-1]
         loaded = load(*values, filter_state)
-        plan = recommend(loaded.shape, loaded.mode) if loaded.shape is not None else None
-        if not plan or not plan.charts:
+        lead = loaded.lead
+        plan = recommend(loaded.shape, loaded.mode) if loaded.shape is not None and not loaded.shape.empty else None
+        keys = ([LEAD] if lead is not None else []) + [c.key for c in (plan.charts if plan else [])]
+        if not keys:
             message = loaded.empty if loaded.shape is None or loaded.shape.empty else "This table has no values that can be drawn."
             notes = callout(" ".join(plan.notes), tone="warn") if plan and plan.notes else None
-            return (empty_figure(message), {"height": "320px"}, "No graphs yet", message, None, notes, [], True, no_update,
+            return (empty_figure(message), {"height": "320px"}, "No graphs yet", message, None, notes, [], True, no_update, True,
                     *[None] * N_SLOTS, *[True] * N_SLOTS)
-        keys = [c.key for c in plan.charts]
         order = order if isinstance(order, list) and all(isinstance(k, str) for k in order) and sorted(order) == sorted(keys) else keys
         trigger = ctx.triggered_id
+        clicked = isinstance(trigger, str) and trigger in cards
+        if lead is not None and not clicked:  # the page's choices changed: show the chart of those choices
+            order = [LEAD] + [k for k in order if k != LEAD]
         shown = no_update
-        if wanted in KIND_LABELS and not (isinstance(trigger, str) and trigger in cards):  # ?show= from an assistant button, once
-            pick = next((k for k in keys if plan.get(k).kind == wanted), None)
+        if plan and wanted in KIND_LABELS and not clicked:  # ?show= from an assistant button, once
+            pick = next((c.key for c in plan.charts if c.kind == wanted), None)
             if pick is not None:
                 order = [pick] + [k for k in order if k != pick]
                 shown = None
@@ -553,22 +583,30 @@ def register(app, repo, prefix: str, inputs: list[Input], load: Callable[..., Lo
                 order[0], order[slot] = order[slot], order[0]
         cache: dict = {}
         common = dict(editions=loaded.editions, start_year=loaded.start_year, cache=cache)
-        hero = plan.get(order[0])
-        fig, height = figure(loaded.shape, hero, **common)
+        available = source_library().available()
+        notes = [callout(" ".join(plan.notes), tone="warn")] if plan and plan.notes else []
+        if order[0] == LEAD:
+            fig, height, title, blurb = lead.figure, lead.height, lead.title, lead.blurb
+            source = source_line(lead.sources, available, lead.sources_where)
+            notes = ([lead.note] if lead.note is not None else []) + notes
+        else:
+            hero = plan.get(order[0])
+            fig, height = figure(loaded.shape, hero, **common)
+            title, blurb = hero.title, _hero_blurb(hero)
+            source = source_line(drawn_sources(repo, _drawn(loaded.shape, hero, loaded.editions)), available)
         children, hidden = [], []
         for i in range(N_SLOTS):
-            chart = plan.get(order[i + 1]) if i + 1 < len(order) else None
-            if chart is None:
+            key = order[i + 1] if i + 1 < len(order) else None
+            if key == LEAD:
+                children.append(_lead_card(lead))
+            elif key is not None and plan and plan.get(key) is not None:
+                chart = plan.get(key)
+                children.append(_card(chart, figure(loaded.shape, chart, mini=True, **common)[0]))
+            else:
                 children.append(None)
-                hidden.append(True)
-                continue
-            mini, _ = figure(loaded.shape, chart, mini=True, **common)
-            children.append(_card(chart, mini))
-            hidden.append(False)
-        srcs = drawn_sources(repo, _drawn(loaded.shape, hero, loaded.editions))
-        notes = callout(" ".join(plan.notes), tone="warn") if plan.notes else None
-        return (fig, {"height": f"{height}px"}, hero.title, _hero_blurb(hero), source_line(srcs, source_library().available()), notes,
-                order, len(order) < 2, shown, *children, *hidden)
+            hidden.append(children[-1] is None)
+        return (fig, {"height": f"{height}px"}, title, blurb, source, html.Div(notes) if notes else None,
+                order, len(order) < 2, shown, order[0] != LEAD, *children, *hidden)
 
 
 def _card(chart: Chart, mini: go.Figure) -> list:
@@ -578,6 +616,17 @@ def _card(chart: Chart, mini: go.Figure) -> list:
         html.Div(chart.title, className="topic-card-title"),
         html.P(chart.blurb, className="topic-card-question"),
         dcc.Graph(figure=mini, config=MINI_CONFIG, style={"height": f"{MINI_HEIGHT}px"}, className="tg-mini"),
+        html.Span("Show this graph up top ↑", className="topic-card-cta", **{"aria-hidden": "true"}),
+    ]
+
+
+def _lead_card(lead: Lead) -> list:
+    """The lead chart's card, while another graph is up top."""
+    return [
+        html.Span(lead.label, className="tg-kind"),
+        html.Div(lead.title, className="topic-card-title"),
+        html.P(lead.blurb.split(". ")[0].rstrip(".") + ".", className="topic-card-question"),
+        dcc.Graph(figure=_mini(go.Figure(lead.figure)), config=MINI_CONFIG, style={"height": f"{MINI_HEIGHT}px"}, className="tg-mini"),
         html.Span("Show this graph up top ↑", className="topic-card-cta", **{"aria-hidden": "true"}),
     ]
 

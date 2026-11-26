@@ -10,7 +10,7 @@ first becomes the big graph). Each graph shows as much of the table as reads wel
     shares    each year's rows stacked to 100%                                       (when the rows split a whole)
     change    first year against the latest, one line per row                        (two years or more)
     heatmap   every value of the table at once, shaded within each column            (big tables)
-    forecast  the next five years of every row with enough history                   (Future Insights)
+    forecast  the next five years of every row with enough history                   (Trends, Forecast ticked)
 
 A table with row groups also gets one graph per group. Pure Python; the specs carry no figures, only what to draw.
 """

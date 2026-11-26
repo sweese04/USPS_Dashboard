@@ -154,8 +154,8 @@ class GoogleSignInTest(GoogleTestCase):
     def test_signs_in_the_account_with_that_email_and_pins_it(self):
         user = self.app.users.create("ada", PASSWORD, "analyst", email="Ada@Example.org")
         client = self.app.server.test_client()
-        resp = self.google_sign_in(client, "/compare")
-        self.assertEqual(resp.headers["Location"], "/compare")
+        resp = self.google_sign_in(client, "/trends")
+        self.assertEqual(resp.headers["Location"], "/trends")
         self.assertEqual(client.get("/_dash-layout").status_code, 200)  # signed in
         self.assertTrue(self.app.users.get(user.id).google_linked)
         # A different Google account using the same email later is refused: the account is pinned to the first.

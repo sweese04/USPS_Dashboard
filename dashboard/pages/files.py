@@ -135,7 +135,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             "Your own private space for the work you do in the dashboard: PDF reports, saved charts, graph drafts and spreadsheets. "
             "Everything here is kept with your account, so it is still here the next time you sign in.",
             "Work arrives here in several ways. The Reports page keeps a copy of each report you build, the \"Save to My files\" "
-            "button beside charts on Topics, Compare and Future Insights keeps a chart exactly as you had it, and the Graph builder "
+            "button beside charts on Topics and Trends keeps a chart exactly as you had it, and the Graph builder "
             "can save a draft to finish later. You can also upload your own spreadsheets and PDFs.",
             "Only you can see your files; not even administrators can open them from the dashboard. Organize them into folders, or "
             "use the buttons above the list to see every report, chart, draft or spreadsheet at once wherever it is filed.",

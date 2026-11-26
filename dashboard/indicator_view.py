@@ -123,7 +123,7 @@ def sources(view: View, available: set[str]) -> html.Div:
                 "that supplied a year. Most years were printed in more than one report, because each report repeats some earlier "
                 "years for comparison; the newest report's value is used, since later reports include any corrections the Postal "
                 "Service made. Open a report at the table's page to check any number against the original.")),
-            html.P(["To see every row exactly as it was printed, open ", dcc.Link("Compare Across Years", href="/compare"),
+            html.P(["To see every row exactly as it was printed, open ", dcc.Link("Trends", href="/trends"),
                     " in the analyst workspace and pick the same table."], className="guide-text"),
         ]
     )

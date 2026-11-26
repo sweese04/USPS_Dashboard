@@ -29,8 +29,8 @@ from utils.chrome_pdf import find_browser  # noqa: E402
 NOT_DASH = ("/login", "/privacy")  # plain HTML pages: no Dash app to wait for
 PAGES = {
     "guest": ["/login", "/privacy"],
-    "analyst": ["/topics", "/overview", "/compare", "/assistant", "/requests", "/files"],
-    "root": ["/topics", "/topics/mail-received", "/overview", "/tables", "/compare", "/insights", "/reports", "/add-data", "/builder",
+    "analyst": ["/topics", "/overview", "/trends", "/assistant", "/requests", "/files"],
+    "root": ["/topics", "/topics/mail-received", "/overview", "/tables", "/trends", "/trends?forecast=on&tab=category", "/reports", "/add-data", "/builder",
              "/requests", "/versions", "/users", "/assistant", "/audit", "/library", "/viewer?doc=FY2024&page=12"],
 }
 WATCH = ("window.__csp = []; document.addEventListener('securitypolicyviolation', "

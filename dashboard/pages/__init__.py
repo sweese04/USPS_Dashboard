@@ -7,7 +7,9 @@ Optional too: SECTION (the sidebar group, default "Analyst workspace"), NAV = Fa
 to leave a page out of the sidebar, PATH_TEMPLATE for pages with a variable in their
 URL, PARENT (the sidebar entry to highlight while the page is open), and PERMISSION,
 what an account needs to open the page and run its callbacks (default "workspace";
-see PERMISSIONS in auth/users.py). Pages are registered explicitly by the
+see PERMISSIONS in auth/users.py). A page that replaced others lists their paths in MOVED_FROM and gives
+`moved_to(path, args)`, the new address for an old one: the factory redirects those paths (e.g. Trends, which merged
+Compare Across Years and Future Insights). Pages are registered explicitly by the
 app factory rather than auto-discovered, so import order and dependencies
 stay obvious.
 
@@ -15,12 +17,12 @@ stay obvious.
 sign-in and `/` now open Topics directly (`dashboard.auth.HOME`).
 """
 from dashboard.pages import (
-    account, add_data, assistant, audit, builder, compare, files, insights, overview, quality, report_library, reports, requests, tables,
-    topic_detail, topics, users, versions, viewer,
+    account, add_data, assistant, audit, builder, files, overview, quality, report_library, reports, requests, tables, topic_detail, topics,
+    trends, users, versions, viewer,
 )
 
 PAGES = (
-    topics, topic_detail, reports, report_library, files, assistant, overview, tables, compare, insights, quality,
+    topics, topic_detail, reports, report_library, files, assistant, overview, tables, trends, quality,
     requests, builder, add_data, versions, users, audit, account, viewer,
 )
 SECTIONS = ("Explore", "AI", "Analyst workspace", "Data changes", "Administration")

@@ -17,7 +17,7 @@ from tests.support import MOCK, account, signed_in_client
 from utils.mock_data import seed_mock_database
 
 PAGE_PATHS = (
-    "/topics", "/topics/bills-paid-by-method", "/reports", "/overview", "/tables", "/compare", "/insights", "/quality",
+    "/topics", "/topics/bills-paid-by-method", "/reports", "/overview", "/tables", "/trends", "/quality",
     "/requests", "/builder", "/add-data", "/versions", "/users", "/account",
 )
 
@@ -109,8 +109,8 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(totals["cells"], 0)
         self.assertTrue(self.repo.get_report_summary(HdsFilters(reports=("FY1900",))).is_empty())
 
-    def test_compare_uses_newest_edition_per_year(self):
-        title_key = self.repo.get_comparable_tables()["title_key"].to_list()
+    def test_trends_use_newest_edition_per_year(self):
+        title_key = self.repo.get_trend_tables()["title_key"].to_list()
         self.assertIn("total mail volume to", title_key)
         options = self.repo.get_compare_options("total mail volume to")
         self.assertEqual(options["measures"], ["Value"])
@@ -176,31 +176,25 @@ class AppBootTest(unittest.TestCase):
             ("topic-lines", "data"): ["Mail", "Online (computer)"],
             ("topic-forecast", "value"): ["on"],
             ("topic-chart-type", "value"): "bar",
-            ("compare-chart-type", "value"): "area",
-            ("fi-chart-type", "value"): "scatter",
+            ("trends-chart-type", "value"): "area",
             ("filter-state", "data"): filter_state,
             ("refresh-token", "data"): 0,
             ("refresh-btn", "n_clicks"): 1,
             ("tables-table", "data"): "FY2024:1.1",
             ("tables-table-browse", "data"): "FY2023",
-            ("compare-table", "data"): "total mail volume to",
-            ("compare-measure", "data"): "Value",
-            ("compare-rows", "data"): ["Periodicals", "Marketing Mail"],
-            ("compare-editions", "value"): ["all"],
+            ("trends-table", "data"): "total mail volume to",
+            ("trends-measure", "data"): "Value",
+            ("trends-rows", "data"): ["Periodicals", "Marketing Mail"],
+            ("trends-editions", "value"): ["on"],
+            ("trends-forecast", "value"): ["on"],
+            ("trends-start", "value"): 2019,
+            ("trends-formula", "data"): "auto",
+            ("trends-horizon", "value"): 5,
+            ("trends-cat-group", "value"): "Household Income",
             ("quality-kinds", "value"): ["uncaptioned_grid"],
-            ("fi-table", "data"): "total mail volume to",
-            ("fi-measure", "data"): "Value",
-            ("fi-rows", "data"): ["Periodicals", "Marketing Mail"],
-            ("fi-start", "value"): 2019,
-            ("fi-formula", "data"): "auto",
-            ("fi-horizon", "value"): 5,
-            ("fi-pick", "data"): {"title_key": "total mail volume to", "measure": "Value", "row": "Periodicals"},
-            ("fi-cat-table", "data"): "household income and mail volume",
-            ("fi-cat-measure", "data"): "Received",
-            ("fi-cat-group", "value"): "Household Income",
-            ("fi-cat-formula", "data"): "damped",
-            ("fi-cat-horizon", "value"): 3,
-            ("fi-cat-tracker", "active_cell"): {"row": 0, "column": 0, "column_id": "row"},
+            ("trends-cat-formula", "data"): "damped",
+            ("trends-cat-horizon", "value"): 3,
+            ("trends-cat-tracker", "active_cell"): {"row": 0, "column": 0, "column_id": "row"},
             ("users-create", "n_clicks"): 1,
             ("account-save", "n_clicks"): 1,
         }
@@ -263,26 +257,24 @@ class CallbackOutputTest(unittest.TestCase):
         self.assertEqual(out["kpi-years-value"]["children"], "2022–2024")
         self.assertEqual([r["report"] for r in out["overview-reports-table"]["data"]], ["FY2024"])
 
-    def test_compare_plots_newest_edition_per_year(self):
-        out = self.call("compare-chart.figure", {
-            ("compare-table", "data"): "total mail volume to", ("compare-measure", "data"): "Value",
-            ("compare-rows", "data"): ["Periodicals"], ("compare-editions", "value"): [],
+    def test_trends_plot_newest_edition_per_year(self):
+        out = self.call("trends-values.data", {
+            ("trends-table", "data"): "total mail volume to", ("trends-measure", "data"): "Value",
+            ("trends-rows", "data"): ["Periodicals"], ("trends-editions", "value"): [], ("trends-forecast", "value"): [],
             ("filter-state", "data"): self.STATE,
         })
-        rows = out["compare-values"]["data"]
+        rows = out["trends-values"]["data"]
         self.assertEqual([r["data_year"] for r in rows], list(range(2019, 2025)))
         self.assertEqual({r["series"] for r in rows}, {"Periodicals"})
         self.assertEqual(next(r["report_id"] for r in rows if r["data_year"] == 2022), "FY2024")
-        names = {t.get("name") for t in out["compare-chart"]["figure"]["data"]}
-        self.assertIn("Periodicals", names)
 
     def test_forecast_starts_after_latest_year_inside_its_range(self):
-        out = self.call("fi-chart.figure", {
-            ("fi-table", "data"): "total mail volume to", ("fi-measure", "data"): "Value",
-            ("fi-rows", "data"): ["Periodicals"], ("fi-formula", "data"): "linear", ("fi-horizon", "value"): 3,
-            ("filter-state", "data"): self.STATE,
+        out = self.call("trends-values.data", {
+            ("trends-table", "data"): "total mail volume to", ("trends-measure", "data"): "Value",
+            ("trends-rows", "data"): ["Periodicals"], ("trends-forecast", "value"): ["on"], ("trends-formula", "data"): "linear",
+            ("trends-horizon", "value"): 3, ("filter-state", "data"): self.STATE,
         })
-        rows = out["fi-forecast-table"]["data"]
+        rows = out["trends-forecast-table"]["data"]
         self.assertEqual([r["year"] for r in rows], [2025, 2026, 2027])  # mock data runs to 2024
         for r in rows:
             self.assertLessEqual(r["low"], r["forecast"])

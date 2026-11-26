@@ -132,7 +132,7 @@ From the page (`pages/assistant.py:send`) or the pop-up (`ai_chat.register:overl
      `_viewer_report` accepts only a source report the library knows or a published Report Library report. Page text
      that screens as instruction-like is never given to the model (the reader is told it can't be explained).
    The material's numbers are what the reply is checked against. (Viewers can't open the Analyst pages, so Table
-   Explorer, Compare and Future Insights need no explain mode: every account that can open them has the full assistant.)
+   Explorer and Trends need no explain mode: every account that can open them has the full assistant.)
 6. The task runs on the background pool (`utils/jobs.py`, 2 workers). `run.started` stays False while it waits for a
    worker; the chat says "Waiting for the AI to be free…".
 
@@ -240,7 +240,7 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 | `read_file` | An attached file's tables: title, units, columns, rows | `models/tabular.py` reader and detector |
 | `search_tables` | Published tables by table number and report ("A2-8 FY2015", "Table 4.1"), or by words in their titles | A number finds those printings (`find_tables_by_number`, with table_id and title_key); words are ranked by the share of the query's words a title holds (common words dropped) plus similarity, best first |
 | `table_details` | A table's rows, measures (with their real year spans, and as printed), years, categories, newest printing and where it's printed (report, PDF pages) | The chat shows a link that opens the report at that page |
-| `get_values` | Values by year for rows of a table (newest edition per year) | Reads the table as the Graphs tabs do (`models/table_shape.py`: years pulled out of column headers, rows matched across reports) when the measure and rows match; otherwise as Compare Across Years |
+| `get_values` | Values by year for rows of a table (newest edition per year) | Reads the table as the Graphs tabs do (`models/table_shape.py`: years pulled out of column headers, rows matched across reports) when the measure and rows match; otherwise as the Trends chart (newest edition per year) |
 | `table_cells` | A printing's cells exactly as printed, and the report pages they're on | Needed before `correct_cells`; links to the PDF page |
 | `list_graphs`, `graph_values` | Topics graphs, and the numbers behind one, with each source's report, table and PDF pages | Links to the newest source's page |
 | `data_quality` | Extraction issues, by kind, with examples | |
@@ -250,7 +250,7 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 | `calculate` | Plain arithmetic on numbers from the data (percent change, difference, ratio, total) | `ai/calc.py` walks the syntax tree: numbers, + - * / ** %, brackets, round/abs/min/max/sqrt/sum only; no names or code. The result lands in a tool result, so the number check can trace it |
 | `list_reports` | The Report Library's reports: annual reports with their PDF on the server (key = report id, e.g. FY2015) and published library reports (key `L<id>`), with category, year, pages and summary; optional word filter | `explore`; removed reports never listed |
 | `read_report` | Up to 3 pages of a report as text (`pages`: "12" or "12-14"), or the pages that mention some words (`find`, best first with a snippet), with a link that opens the report at that page | Text from `models/report_text.py`; fenced and screened like any data; a **user report's** text is warn-only (`ToolResult.screen = "warn"`): anyone can publish one unreviewed, so it must not be able to lock out whoever's assistant reads it |
-| `open_view` | A button (a chat link) to a page the user may open, optionally at a tab, a table (`?pick=`) or a graph on the Graphs tab (`?show=`) | `OPEN_VIEW_PAGES`, checked against the page's permission; never navigates by itself; the pages check `pick`/`show` and apply them on first load only |
+| `open_view` | A button (a chat link) to a page the user may open, optionally at a tab, a table (`?pick=`), a graph brought up top in a table gallery (`?show=`; the Graphs tab, or Trends' Over time tab) or, on Trends, with Forecast ticked (`?forecast=on`) | `OPEN_VIEW_PAGES`, checked against the page's permission; never navigates by itself; the pages check `pick`/`show` and apply them on first load only |
 
 ### Chart and forecast
 
@@ -259,7 +259,7 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 | `chart_data` | Chart from published data (line or bar) |
 | `chart_file` | Chart from an attached file's table |
 | `show_graph` | A Topics graph, optionally with a forecast (1–10 years) |
-| `forecast` | Forecast rows of a table: formula, values, 80% range, back-test accuracy (as Future Insights) |
+| `forecast` | Forecast rows of a table: formula, values, 80% range, back-test accuracy (as Trends with Forecast ticked) |
 | `track_category` | Rank a category's rows by projected change |
 
 ### Keep work (user's own My files)

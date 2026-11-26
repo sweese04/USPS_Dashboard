@@ -193,9 +193,9 @@ About 20 minutes. Each act stands alone, so you can cut any of them.
 1. **Overview:** four headline tiles, the stone-column chart of values per year, and the reports table.
 2. **Table Explorer:** press **Ctrl+K**, pick FY2024, then Table 1.1. The table appears as printed, with its page number, units, source note and an "About this table" panel.
    - *Say:* "The raw text sits beside every parsed number, so any value can be checked against the PDF."
-3. **Compare Across Years:** pick a widely printed table such as *Shares of Bills Paid by Method*, then tick **Show every report's value**.
+3. **Trends:** pick a widely printed table such as *Shares of Bills Paid by Method*, then tick **Every report's value**.
    - *Say:* "USPS revises its own history. We keep every edition, show the newest by default, and let you see the disagreements."
-4. **Future Insights**, Track a category: choose a table and category. Rows are ranked by projected change. Click a row to load its forecast above.
+4. **Trends**, tick **Forecast** to project the rows; then the **Category tracker** tab: choose a category. Rows are ranked by projected change. Click a row to open its forecast on Over time.
 5. **Data Quality:** "We don't hide what the extractor struggled with. Each issue is listed."
 
 ## Act 3: Graph builder and review (4 min)
@@ -588,7 +588,7 @@ Check 2026 by hand: 17.2 × 0.9292³ = **13.8**. The band is 1.2816 × 2.43 × �
 - The horizon comes from the browser, so it is capped at 20 years. Pages offer 1 to 10.
 - Everything refits on each run, so new data needs no retraining step.
 
-**The tracker** (Future Insights, Track a category) forecasts every row in a category and ranks them by projected change. Change under ±1 counts as flat.
+**The tracker** (Trends, Category tracker tab) forecasts every row in a category and ranks them by projected change. Change under ±1 counts as flat.
 
 ## 4.8 The AI assistant
 
@@ -788,8 +788,7 @@ A historic post office lobby turned archive: Carrara marble, cast-bronze sidebar
 | AI assistant | `/assistant` | Analyst, Reviewer, Admin, Root | Chat agent with attachments |
 | Overview | `/overview` | Same | KPIs, values per year, reports table |
 | Table Explorer | `/tables` | Same | Any table as printed |
-| Compare Across Years | `/compare` | Same | One table's rows across editions |
-| Future Insights | `/insights` | Same | Forecasts and the category tracker |
+| Trends | `/trends` | Same | One table's rows across editions, forecasts and the category tracker (`/compare` and `/insights` redirect here) |
 | Data Quality | `/quality` | Same | Extraction issues |
 | Requests | `/requests` | Analyst, Reviewer, Root | Review queue and your own requests |
 | Graph builder | `/builder` | Same | Make or change Topics graphs |

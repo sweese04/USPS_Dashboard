@@ -275,7 +275,7 @@ def layout(file: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:
             "table, type in a new year of an existing table, build a table from scratch, or fix individual cells.",
             "Choose how you want to start in step 1. Whatever the source, the data lands in an editable grid (step 2) where you can "
             "check every value against the original, and step 3 suggests which published table it most resembles so its rows can "
-            "join up with the earlier years on the Topics and Compare pages.",
+            "join up with the earlier years on the Topics and Trends pages.",
             "Nothing you enter here is visible to anyone else straight away. Your data becomes a change request: the automatic checks "
             "look for typing mistakes and unusual values, then a reviewer other than you approves it, and only then is it published "
             "as a new version of the data. Every earlier version is kept, so any change can be undone.",

@@ -12,7 +12,7 @@
  */
 (function () {
   const OPEN_KEY = "cx-aio-open";
-  const PICKS = ["tables-table", "compare-table", "fi-table"];
+  const PICKS = ["tables-table", "trends-table"];
 
   function panel() { return document.getElementById("aio-panel"); }
   function root() { return document.getElementById("aio"); }

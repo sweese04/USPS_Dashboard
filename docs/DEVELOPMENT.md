@@ -134,7 +134,7 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **Open a file in the dashboard** | Low | Link to `sources_view.viewer_href(doc=|pub=|file=|grave=, page=)` with `dcc.Link` (same tab, never `target="_blank"`: the viewer's Back button returns; DataTable markdown uses `link_target: "_self"`) | `pages/viewer.py`: PDF.js for PDFs, a preview for spreadsheets |
 | **A report PDF** | None | Put it in `SOURCE_PDF_DIR` (default `pdf/`) under the file name its report recorded (`hds_reports.source_file`); a PDF with no data appears in Overview → PDF library as "not extracted" | Every source link and the PDF library; the fingerprint check |
 | **A tab on a page** | None–Low | One more `Subpage(...)` in the page's `subpages([...])` list | The tab bar, switching, `?tab=` links, keyboard navigation (section 5.8) |
-| **A forecast formula** | Low | A `Formula(key, label, description, fit)` in `models/forecast.py:FORMULAS`, and its place in `_PREFERENCE` | "Auto" back-testing, Future Insights, Topics forecasts, the assistant's `forecast` tool, the forecast-working panel and PDF appendix |
+| **A forecast formula** | Low | A `Formula(key, label, description, fit)` in `models/forecast.py:FORMULAS`, and its place in `_PREFERENCE` | "Auto" back-testing, Trends, Topics forecasts, the assistant's `forecast` tool, the forecast-working panel and PDF appendix |
 | **A chart type** | Low–Medium | An entry in `dashboard/theme.py:CHART_TYPES` and a branch in `restyle` | Every chart-type picker, PDFs |
 | **An AI provider** | Low | Subclass `Provider` in `ai/providers.py`, add to `PROVIDERS` and `DEFAULTS` | The assistant, write-ups and AI scans (all call `complete_json`) |
 | **An assistant tool** | Low–Medium | Method on `_Tools` + entry in `_tool_list` (`dashboard/assistant.py`); change tools also need `guard.ACTIONS` + `_require` | Screening, logging, the system prompt's tool list (automatic) |
@@ -233,8 +233,9 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
 
 ### 5.11 The Graphs tab (a whole table as a set of graphs)
 
-The Table Explorer, Compare Across Years and Future Insights each have a **Graphs** tab: the picked table drawn as one big
-graph with the table's other graphs as cards below; clicking a card swaps it with the big graph. Three layers:
+The Table Explorer has a **Graphs** tab, and Trends has the same gallery on its Over time tab (forecasts when Forecast is
+ticked): the picked table drawn as one big graph with the table's other graphs as cards below; clicking a card swaps it
+with the big graph. Three layers:
 
 1. **`models/table_shape.py`** reads a table's cells (`AnalyticsRepository.get_chart_cells(table_id=|title_key=)`) as rows ×
    measures × years. It repairs two extraction faults **when reading** (the data isn't changed): years left inside the column
@@ -252,6 +253,9 @@ graph with the table's other graphs as cards below; clicking a card swaps it wit
    with `tests/test_auth.py:_fire`. The order of graphs lives in `<prefix>-tg-order` (browser memory, untrusted): it's used
    only when it names exactly the current table's graphs. Long tables get taller graphs (`_category_height`); with more than
    eight rows only the largest are coloured (`COLORED`), the rest grey; the left margin is sized from the longest label.
+   A page can add a **lead** chart of its own (`Loaded.lead = Lead(figure, title, blurb, sources=...)`): it's the big graph
+   whenever an input changes, sits among the cards (key `LEAD`) after a card click, and swaps like any card; controls that
+   apply only to it go in `gallery(..., lead_actions=...)`, shown only while it's up top. Trends uses it for the picked rows.
 
 To add a **graph kind**: a rule in `recommend` that appends a `Chart(key, kind, title, blurb, measure=, group=)` (keys must be
 unique and stable for the same table), a builder in `figure`'s table returning `(figure, height)`, and a `KIND_LABELS`
@@ -261,8 +265,8 @@ entry; `_mini` turns any figure into a card preview. `tests/test_table_graphs.py
 
 Any view that shows table data shows its sources (a rule in `CLAUDE.md`):
 
-1. Find the printed tables with `models.sources`: `series_sources(repo, title_key, rows, measure, filters)` for a Compare /
-   Future Insights series (the same values the chart uses), `category_sources` for every printing in one measure,
+1. Find the printed tables with `models.sources`: `series_sources(repo, title_key, rows, measure, filters)` for a Trends
+   series (the same values the chart uses), `category_sources` for every printing in one measure,
    `stitched_sources(repo, df)` for a Topics graph (`iv.compute` already fills `view.sources`), `table_source(repo, table_id)` for one table.
 2. Render them with `dashboard.sources_view`: `sources_list(sources, available)` (newest first, long lists fold) on the numbers
    tab, `source_line(sources, available, "<where the list is>")` under the chart, `markdown_pdf_link(...)` for a DataTable cell
@@ -367,7 +371,7 @@ Update `utils/mock_data.py` so mock mode has it too.
 | `dashboard/indicator_view.py` | Topic pages, PDFs, write-up facts, the assistant's report tool | They're meant to match: change once here |
 | `ai/agent.py` (loop, reply tidying, number check) | The assistant page, the pop-up, explain mode | `tests/test_ai_upgrade.py`, `test_assistant.py`; then `scripts/assistant_eval.py` against the real model, before and after |
 | `dashboard/ai_chat.py` (shell callbacks) | Every page for every account with `ai` or `explain` | Each callback checks the permission itself; keep store ids in step with `pages/assistant.py` |
-| `models/table_shape.py` / `table_charts.py` | Every Graphs tab (Table Explorer, Compare, Future Insights) | `tests/test_table_graphs.py`; check a change against real tables (the extraction's quirks are many), not only mock data |
+| `models/table_shape.py` / `table_charts.py` | Every table gallery (Table Explorer's Graphs tab, Trends' Over time tab) | `tests/test_table_graphs.py`; check a change against real tables (the extraction's quirks are many), not only mock data |
 | `ai/guard.py` lock patterns | Accounts get locked on a match | Check against every distinct text in the real data and every tool message (no match allowed); else use "warn" |
 | `ai/guard.py:ACTIONS` | Which assistant actions the user's words unlock | Tests in `test_guard.py`, `test_assistant.py` |
 | `dashboard/assistant.py:system_prompt` | Model behaviour | Enforce anything important in code too |
@@ -461,7 +465,7 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **Mock mode uses a fresh temp folder per boot**: versions, requests and My files vanish on restart.
 - **Column headers aren't always what they seem.** About 830 tables keep their years inside the header text and about 490
   have cells whose header is a row-group heading. The Graphs tab repairs both when reading (`models/table_shape.py`); the
-  older Compare and Future Insights pickers still list those columns as printed (one "column" per year).
+  Trends Column picker still lists those columns as printed (one "column" per year).
 - **SQLite WAL files** (`-wal`, `-shm`) appear next to `users.db`, `audit.db`, `workspace.db` (gitignored).
 - **`HOST` defaults to `0.0.0.0`** (shared on the network, by design). `DEBUG=true` is refused unless `HOST` is loopback.
 - **`etl.load_hds` refuses to run** once `data/versions/CURRENT` exists (`--force` overrides; it only rewrites version 0).

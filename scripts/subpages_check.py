@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.screenshots import BASE, OUT, DevTools, login  # noqa: E402
 from utils.chrome_pdf import find_browser  # noqa: E402
 
-PAGES = ["/topics", "/topics/mail-received", "/reports", "/library", "/files", "/overview", "/tables", "/compare", "/insights", "/quality",
+PAGES = ["/topics", "/topics/mail-received", "/reports", "/library", "/files", "/overview", "/tables", "/trends", "/quality",
          "/requests", "/builder", "/add-data", "/versions", "/users", "/audit", "/account"]
 # Script errors and failed Dash requests, collected in the page.
 WATCH = """
@@ -143,13 +143,15 @@ def check_flows(tools: DevTools, wait: float) -> list[str]:
     detail = evaluate(tools, "document.querySelector('#req-detail').innerText")
     report("selecting a request opens it", "What would change" in (detail or ""))
 
-    # Future Insights: selecting a Category tracker row opens it on the Forecast tab.
-    tools.send("Page.navigate", url=BASE + "/insights?tab=category")
+    # Trends: selecting a Category tracker row opens it on the Over time tab, with Forecast ticked.
+    tools.send("Page.navigate", url=BASE + "/trends?tab=category")
     time.sleep(wait + 2)
-    evaluate(tools, "document.querySelector('#fi-cat-tracker td.dash-cell').click()")
+    evaluate(tools, "document.querySelector('#trends-cat-tracker td.dash-cell').click()")
     time.sleep(4)
     state = json.loads(evaluate(tools, STATE))
-    report("tracker row opens the Forecast tab", state["visible"] == ["forecast"] and "tab=" not in state["search"], str(state["visible"]))
+    forecast_on = evaluate(tools, "!!document.querySelector('#trends-forecast input:checked')")
+    report("tracker row opens Over time with Forecast on", state["visible"] == ["chart"] and "tab=" not in state["search"] and forecast_on,
+           str(state["visible"]))
 
     # Add data: reading a pasted table fills the grid and moves on to step 2.
     tools.send("Page.navigate", url=BASE + "/add-data")

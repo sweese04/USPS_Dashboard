@@ -170,35 +170,35 @@ class GraphsTabTest(unittest.TestCase):
         cls.app.server.config["PROPAGATE_EXCEPTIONS"] = True
         cls.clients = {role: signed_in_client(cls.app, role) for role in ("viewer", "analyst")}
         cls.deps = signed_in_client(cls.app, "root").get("/_dash-dependencies").get_json()
-        cls.key = cls.app.server.extensions["cx_repo"].get_comparable_tables()["title_key"][0]
+        cls.key = cls.app.server.extensions["cx_repo"].get_trend_tables()["title_key"][0]
 
     @classmethod
     def tearDownClass(cls):
         cls.app.db.close()
 
     def fire(self, role, order=None, clicked=None):
-        values = {("compare-table", "data"): self.key, ("compare-tg-editions", "value"): ["all"], ("filter-state", "data"): {},
-                  ("refresh-token", "data"): 0, ("compare-tg-order", "data"): order}
+        values = {("trends-table", "data"): self.key, ("trends-editions", "value"): ["on"], ("trends-forecast", "value"): [],
+                  ("filter-state", "data"): {}, ("refresh-token", "data"): 0, ("trends-tg-order", "data"): order}
         if clicked is not None:
-            values[(f"compare-tg-card-{clicked}", "n_clicks")] = 1
-        return _fire(self.clients[role], self.deps, "compare-tg-hero.figure", values,
-                     changed=f"compare-tg-card-{clicked}.n_clicks" if clicked is not None else "")
+            values[(f"trends-tg-card-{clicked}", "n_clicks")] = 1
+        return _fire(self.clients[role], self.deps, "trends-tg-hero.figure", values,
+                     changed=f"trends-tg-card-{clicked}.n_clicks" if clicked is not None else "")
 
     def test_viewers_cant_draw_the_graphs(self):
-        self.assertEqual(self.fire("viewer").status_code, 204)  # Compare is an analyst page; its Graphs callback is gated with it
+        self.assertEqual(self.fire("viewer").status_code, 204)  # Trends is an analyst page; its Graphs callback is gated with it
 
     def test_draws_the_table_and_a_card_click_swaps_it_with_the_big_graph(self):
         first = self.fire("analyst").get_json()["response"]
-        order = first["compare-tg-order"]["data"]
+        order = first["trends-tg-order"]["data"]
         self.assertGreaterEqual(len(order), 2)
-        self.assertTrue(first["compare-tg-hero"]["figure"]["data"])
-        self.assertFalse(first["compare-tg-card-0"]["hidden"])
-        self.assertIn("Source:", json.dumps(first["compare-tg-source"]["children"]))
-        swapped = self.fire("analyst", order=order, clicked=0).get_json()["response"]["compare-tg-order"]["data"]
+        self.assertTrue(first["trends-tg-hero"]["figure"]["data"])
+        self.assertFalse(first["trends-tg-card-0"]["hidden"])
+        self.assertIn("Source:", json.dumps(first["trends-tg-source"]["children"]))
+        swapped = self.fire("analyst", order=order, clicked=0).get_json()["response"]["trends-tg-order"]["data"]
         self.assertEqual(swapped[:2], [order[1], order[0]])
 
     def test_a_tampered_order_is_ignored(self):
-        order = self.fire("analyst", order=["not-a-graph", 7], clicked=0).get_json()["response"]["compare-tg-order"]["data"]
+        order = self.fire("analyst", order=["not-a-graph", 7], clicked=0).get_json()["response"]["trends-tg-order"]["data"]
         self.assertNotIn("not-a-graph", order)
 
 

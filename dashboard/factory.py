@@ -24,6 +24,7 @@ from typing import Optional
 import dash
 import duckdb
 from dash import Dash, html
+from flask import redirect, request
 
 from auth.audit import AuditLog, attach_text_log
 from auth.users import UserStore
@@ -117,6 +118,23 @@ def warm_cache(repo: AnalyticsRepository) -> None:
     logger.info("Cache warmed in %.0f ms", 1000 * (time.perf_counter() - started))
 
 
+def install_moved_pages(server) -> None:
+    """Redirect the addresses of pages that were merged into another (a page's MOVED_FROM) to their new address
+    (`page.moved_to`), so bookmarks and old links keep working. Runs after sign-in is checked: signed out, the visitor
+    signs in first and then lands here."""
+    moved = {old: page for page in PAGES for old in getattr(page, "MOVED_FROM", ())}
+    if not moved:
+        return
+
+    @server.before_request
+    def redirect_moved_page():
+        """A GET for a merged page's old path -> its new address."""
+        page = moved.get(request.path)
+        if page is not None and request.method == "GET":
+            return redirect(page.moved_to(request.path, request.args.to_dict()))
+        return None
+
+
 def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None) -> Dash:
     """Build the whole app. `users` lets tests pass their own UserStore; everything else comes from `cfg`."""
     cfg = cfg or default_settings
@@ -164,6 +182,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
             name=page.NAME, title=f"{page.NAME} · {cfg.app_name}", order=order, layout=auth.guard_layout(page.layout, permission),
         )
         page.register_callbacks(auth.PermissionGatedApp(app, permission), repo)
+    install_moved_pages(app.server)
 
     dash.register_page(
         "not_found_404",

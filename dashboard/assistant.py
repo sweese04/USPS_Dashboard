@@ -70,7 +70,7 @@ from utils.chrome_pdf import PdfError
 
 CHAT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 # Pages open_view may link to: key -> path. Each is checked against the user's permission before a link is made.
-OPEN_VIEW_PAGES = {"tables": "/tables", "compare": "/compare", "insights": "/insights", "topics": "/topics", "graph": "/topics/",
+OPEN_VIEW_PAGES = {"tables": "/tables", "trends": "/trends", "topics": "/topics", "graph": "/topics/",
                    "reports": "/reports", "library": "/library", "files": "/files", "requests": "/requests", "overview": "/overview",
                    "quality": "/quality", "builder": "/builder", "add-data": "/add-data", "versions": "/versions"}
 GRAPH_KINDS = ("bars", "lines", "measures", "split", "shares", "change", "heatmap", "forecast")
@@ -437,11 +437,11 @@ def _tool_list(t: "_Tools") -> list[Tool]:
         Tool("show_graph", "Draw a Topics graph in the chat, optionally with a forecast.",
              {"graph_id": "from list_graphs", "lines": "optional list of line names (default: all)", "forecast": "true to add a forecast",
               "years_ahead": "forecast length, 1-10 (default 5)"}, t.show_graph),
-        Tool("forecast", "Forecast rows of a published table (as on Future Insights): draws the forecast and reports the formula, values and accuracy.",
+        Tool("forecast", "Forecast rows of a published table (as on Trends with Forecast ticked): draws the forecast and reports the formula, values and accuracy.",
              {"title_key": "from search_tables", "rows": "list of row names", "measure": "optional measure name",
               "years_ahead": "1-10 (default 5)", "formula": f"auto (default) or one of: {', '.join(fc.FORMULAS)}",
               "from_year": "optional first year to learn from"}, t.forecast),
-        Tool("track_category", "Rank the rows of a table's category by their projected change (Future Insights' category tracker).",
+        Tool("track_category", "Rank the rows of a table's category by their projected change (Trends' Category tracker).",
              {"title_key": "from search_tables", "category": "a row group from table_details (default: the first)", "measure": "optional",
               "years_ahead": "1-10 (default 5)"}, t.track_category),
         Tool("data_quality", "Problems the PDF extraction flagged: counts by kind, and examples (optionally for one table or report).",
@@ -488,8 +488,9 @@ def _tool_list(t: "_Tools") -> list[Tool]:
               "label": "optional: what it is, e.g. percent change 1987-2015"}, t.calculate),
         Tool("open_view", "Give the user a button that opens a page of the dashboard, optionally at a tab, a table or a Topics graph "
                           "(it never navigates by itself).",
-             {"page": f"one of: {', '.join(OPEN_VIEW_PAGES)}", "tab": "optional tab, e.g. graphs, values, forecast",
-              "table": "optional: a table_id (tables page) or title_key (compare, insights)", "graph_id": "optional: a Topics graph id (page graph)",
+             {"page": f"one of: {', '.join(OPEN_VIEW_PAGES)}", "tab": "optional tab, e.g. graphs (tables page), values, category (trends page)",
+              "table": "optional: a table_id (tables page) or title_key (trends page)", "graph_id": "optional: a Topics graph id (page graph)",
+              "forecast": "optional: true to open the trends page with Forecast ticked",
               "show": "optional: on a Graphs tab, which graph to bring up top: bars, lines, measures, split, shares, change, heatmap or forecast"},
              t.open_view),
         Tool("list_reports", "The reports in the Report Library: the Household Diary Study annual reports and reports people published, "
@@ -826,7 +827,7 @@ class _Tools:
         if table and key == "tables":
             row = self.ctx.repo.get_table(self._table_id(table))
             params["pick"], label = row["table_id"], f"Table {row['table_number']} ({row['report_id']})"
-        elif table and key in ("compare", "insights"):
+        elif table and key == "trends":
             params["pick"] = self._title_key({"title_key": table})
             label = self.ctx.repo.get_title_info(params["pick"])["title"]
         show = str(args.get("show") or "").strip().lower()
@@ -834,7 +835,9 @@ class _Tools:
             if show not in GRAPH_KINDS:
                 raise ToolError(f"show must be one of: {', '.join(GRAPH_KINDS)}.")
             params["show"] = show
-            params.setdefault("tab", "graphs")
+            params.setdefault("tab", "chart" if key == "trends" else "graphs")  # Trends' graphs are on its Over time tab
+        if key == "trends" and (_truthy(args.get("forecast")) or show == "forecast"):
+            params["forecast"] = "on"  # the Graphs tab draws forecasts only with Forecast ticked
         page = page_for(path)
         if page is None or not self.ctx.user.can(required_permission(page)):
             raise ToolError("The user's account can't open that page.")
@@ -1178,7 +1181,7 @@ class _Tools:
                           cites=cites)
 
     def track_category(self, args: dict) -> ToolResult:
-        """Tool: rank a category's rows by projected change (as Future Insights' tracker)."""
+        """Tool: rank a category's rows by projected change (as Trends' Category tracker)."""
         key = self._title_key(args)
         opts = self.ctx.repo.get_compare_options(key)
         measure = self._measure(opts, args.get("measure"))

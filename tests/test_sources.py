@@ -159,13 +159,16 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(_fire(self.clients["viewer"], self.deps, "overview-pdfs.data", {("refresh-token", "data"): 0}).status_code, 204)
 
     def test_pages_link_their_numbers_to_the_pdf(self):
-        compare = _fire(self.clients["analyst"], self.deps, "compare-chart.figure", {
-            ("compare-table", "data"): "total mail volume to", ("compare-measure", "data"): "Value",
-            ("compare-rows", "data"): ["First-Class Mail"], ("compare-editions", "value"): [], ("compare-chart-type", "value"): "line",
+        trends = _fire(self.clients["analyst"], self.deps, "trends-values.data", {
+            ("trends-table", "data"): "total mail volume to", ("trends-measure", "data"): "Value",
+            ("trends-rows", "data"): ["First-Class Mail"], ("trends-editions", "value"): [], ("trends-forecast", "value"): [],
+            ("trends-chart-type", "value"): "line", ("filter-state", "data"): {}, ("refresh-token", "data"): 0}).get_json()["response"]
+        self.assertIn("/viewer?doc=FY", json.dumps(trends["trends-values"]["data"]))   # each value: the page it's printed on
+        self.assertIn("page=12", json.dumps(trends["trends-sources"]))
+        hero = _fire(self.clients["analyst"], self.deps, "trends-tg-hero.figure", {
+            ("trends-table", "data"): "total mail volume to", ("trends-measure", "data"): "Value", ("trends-rows", "data"): ["First-Class Mail"],
             ("filter-state", "data"): {}, ("refresh-token", "data"): 0}).get_json()["response"]
-        self.assertIn("/viewer?doc=FY", json.dumps(compare["compare-values"]["data"]))   # each value: the page it's printed on
-        self.assertIn("page=12", json.dumps(compare["compare-sources"]))
-        self.assertIn("Download PDF", json.dumps(compare["compare-source-line"]))
+        self.assertIn("Download PDF", json.dumps(hero["trends-tg-source"]))  # the line under the big graph
         meta = _fire(self.clients["analyst"], self.deps, "tables-meta.children", {("tables-table", "data"): "FY2024:2.3"}).get_json()
         self.assertIn("/viewer?doc=FY2024&page=18", json.dumps(meta))  # opens in the dashboard's viewer at its page
         self.assertIn("/source-pdf/FY2024?download=1", json.dumps(meta))

@@ -8,8 +8,7 @@ the report's own year. `split_column` reads the year back out of the header when
     measure  what a column measures ("Pieces Per Household Per Week"); "Value" when the columns are only years
     year     the year the value describes (the printed year, else one read from the header, else the report's year)
 
-`Shape` is one table (Table Explorer) or every printing of a title across reports (Compare Across Years, Future
-Insights). Rows are matched across reports by their label, ignoring case, spacing and a trailing colon; the row group
+`Shape` is one table (Table Explorer) or every printing of a title across reports (Trends). Rows are matched across reports by their label, ignoring case, spacing and a trailing colon; the row group
 only counts when a label appears more than once in one printing ("Other" under two groups), because reports filed the
 same row under differently named groups ("Credit Card" under "Industry" in one year and "Financial" in another). Where
 several reports printed the same row, measure and year, `newest` marks the value from the newest report, which is the

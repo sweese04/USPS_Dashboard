@@ -1,7 +1,7 @@
 """One indicator's own page (/topics/<indicator_id>), opened from a Topics card.
 
 A large chart of every line, a picker to choose which lines show, an optional
-five-year forecast (the same formulas as Future Insights), an AI write-up that
+five-year forecast (the same formulas as Trends), an AI write-up that
 is checked against the numbers, the numbers, where they came from, and a PDF
 export of the page as it stands. Not listed in the sidebar; the Topics cards
 link here. The calculations live in `dashboard.indicator_view`, shared with the

@@ -5,8 +5,8 @@ reviewed change request). This module answers, for whatever a page is showing:
 
 - `Source`: one printed table: its report, number, title, the PDF pages it's on, the years of the view it supplied,
   and, for tables added through a change request, which request and version instead of PDF pages.
-- `series_sources` / `category_sources` / `stitched_sources` / `drawn_sources` / `table_source`: the sources of a Compare
-  or Future Insights series, a Category tracker, a Topics graph, a table graph (dashboard/table_graphs.py), or one table.
+- `series_sources` / `category_sources` / `stitched_sources` / `drawn_sources` / `table_source`: the sources of a Trends
+  series, its Category tracker, a Topics graph, a table graph (dashboard/table_graphs.py), or one table.
 - `SourceLibrary`: the report PDFs on this server (SOURCE_PDF_DIR, default pdf/). A report's PDF is found only by
   the file name recorded when it was extracted (`hds_reports.source_file`), never by anything a browser sends, and
   its SHA-256 is compared with the one recorded then, so the dashboard can say whether the file is the one the data
@@ -98,7 +98,7 @@ def _spans(df: pl.DataFrame) -> dict[str, Optional[tuple[int, int]]]:
 
 def series_sources(repo: AnalyticsRepository, title_key: Optional[str], rows: Iterable[str], measure: Optional[str],
                    filters: HdsFilters = HdsFilters(), all_editions: bool = False) -> list[Source]:
-    """The tables behind a Compare / Future Insights series (the same values the chart uses)."""
+    """The tables behind a Trends series (the same values the chart uses)."""
     rows = [str(r) for r in (rows or [])]
     if not (title_key and rows and measure):
         return []

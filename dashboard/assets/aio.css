@@ -22,7 +22,7 @@
 .aio.has-news .aio-dot { opacity: 1; transform: scale(1); background: #7ad08f; animation: none; }
 
 .aio-panel {
-  order: 1; display: none; flex-direction: column; width: min(440px, calc(100vw - 32px)); height: min(640px, calc(100vh - 120px));
+  order: 1; display: none; flex-direction: column; width: min(540px, calc(100vw - 32px)); height: min(780px, calc(100vh - 100px));
   border-radius: 6px; overflow: hidden; border: 1px solid #cfc6b4;
   background: linear-gradient(rgba(251, 250, 248, 0.97), rgba(251, 250, 248, 0.97)), var(--marble) 0 0 / 900px;
   box-shadow: 0 24px 48px -18px rgba(20, 24, 50, 0.55), 0 2px 6px rgba(20, 24, 50, 0.12);
@@ -53,11 +53,16 @@
 .aio-tip { flex: none; padding: 5px 10px; border-radius: 999px; font: 500 12.5px var(--font); color: var(--navy-2); cursor: pointer;
            background: #fff; border: 1px solid #ccd6e8; white-space: nowrap; }
 .aio-tip:hover { border-color: var(--navy-2); }
-.aio-compose { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: rgba(255, 255, 255, 0.85); }
-.aio-input { flex: 1; min-height: 44px; max-height: 120px; resize: vertical; padding: 9px 11px; border-radius: 3px; font: 14px/1.45 var(--font);
-             color: var(--ink); background: #fff; border: 1px solid var(--line-strong); }
+/* The box takes the full width; a slim bar under it holds the hint and a compact Send. (`.btn` in styles.css sets flex: 1 and
+   loads after this file, so the Send rule needs the extra class to stay small.) */
+.aio-compose { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 8px; border-top: 1px solid var(--line);
+               background: rgba(255, 255, 255, 0.85); }
+.aio-input { width: 100%; box-sizing: border-box; min-height: 72px; max-height: 220px; resize: vertical; padding: 10px 12px; border-radius: 3px;
+             font: 14.5px/1.45 var(--font); color: var(--ink); background: #fff; border: 1px solid var(--line-strong); }
 .aio-input:focus { outline: none; border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(42, 93, 176, 0.16); }
-.aio-send { flex: none; align-self: flex-end; width: auto; padding: 10px 16px; }
+.aio-compose-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.aio-hint { font-size: 11.5px; color: var(--ink-3); }
+.aio-compose .aio-send { flex: none; width: auto; padding: 6px 18px; font-size: 13.5px; }
 .aio-note { margin: 0; padding: 0 12px 10px; font-size: 11.5px; line-height: 1.4; color: var(--ink-3); background: rgba(255, 255, 255, 0.85); }
 
 @media (max-width: 640px) {

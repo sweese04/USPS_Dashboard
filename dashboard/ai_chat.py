@@ -61,7 +61,7 @@ TOOL_ICONS = {"read_file": "📄", "list_files": "📁", "search_tables": "🔎"
               "draft_typed_table": "📝", "add_year": "📝", "correct_cells": "📝", "my_requests": "⇄", "submit_request": "⇄",
               "withdraw_request": "⇄", "delete_request": "⇄", "calculate": "🧮", "open_view": "↗", "list_reports": "❏", "read_report": "❏"}
 # Session-storage keys of the pickers whose choice the pop-up sends with a question (command_hub stores).
-PICKS = ("tables-table", "compare-table", "fi-table")
+PICKS = ("tables-table", "trends-table")
 
 
 def mode_for(user) -> Optional[str]:
@@ -137,8 +137,8 @@ def read_context(raw: Any, user, repo) -> PageContext:
             lines.append(f"Table open: Table {table['table_number']} in the {table['report_id']} report, “{table['title']}” "
                          f"(table_id {table['table_id']}, title_key {table['title_key']})")
             log["table"] = table["table_id"]
-    elif path in ("/compare", "/insights"):
-        key = _text(picks.get("compare-table" if path == "/compare" else "fi-table"), 200)
+    elif path == "/trends":
+        key = _text(picks.get("trends-table"), 200)
         catalog = repo.get_title_catalog()
         match = catalog.filter(catalog["title_key"] == key) if key else None
         if match is not None and match.height:
@@ -146,8 +146,9 @@ def read_context(raw: Any, user, repo) -> PageContext:
             lines.append(f"Table picked: “{row['title']}” (Table {row['table_number']}, title_key {key})")
             log["table"] = key
     featured = re.sub(r"\s+", " ", _text(raw.get("featured"), 160)).strip()
-    if featured and tab == "graphs" and log.get("table"):
-        lines.append(f"Graph shown big on the Graphs tab (\"the featured graph\", drawn from the open table; not a Topics graph): {featured}")
+    on_graphs = tab == "graphs" or (path == "/trends" and tab in ("", "chart"))  # Trends' graphs are on its first tab
+    if featured and on_graphs and log.get("table"):
+        lines.append(f"Graph shown big (\"the featured graph\", drawn from the open table; not a Topics graph): {featured}")
         lines += _featured_values(repo, path, log["table"], featured)
     summary = "\n".join(lines)
     if guard.screen(summary):  # published titles are data others wrote; anything instruction-like leaves the page out entirely
@@ -200,12 +201,12 @@ def _featured_values(repo, path: str, table: str, featured: str) -> list[str]:
         if path == "/tables":
             info = repo.get_table(table)
             shape = from_cells(repo.get_chart_cells(table_id=table), title=info["title"] or "", units=info["units"] or "")
-            mode = "table"
-        else:
+            modes = ("table",)
+        else:  # Trends: the gallery draws the years, or forecasts when Forecast is ticked; the featured title says which
             info = repo.get_title_info(table)
             shape = from_cells(repo.get_chart_cells(title_key=table), title=info.get("title") or "", units=info.get("units") or "")
-            mode = "forecast" if path == "/insights" else "years"
-        chart = next((c for c in recommend(shape, mode).charts if c.title == featured), None)
+            modes = ("years", "forecast")
+        chart = next((c for mode in modes for c in recommend(shape, mode).charts if c.title == featured), None)
     except Exception:  # a nicety: never block a question on it
         return []
     if chart is None or not chart.measure:
@@ -592,8 +593,10 @@ def overlay(user) -> Optional[html.Div]:
                     html.Div([html.Button(t, className="aio-tip", type="button", **{"data-tip": t}) for t in tips], className="aio-tips"),
                     html.Div(
                         [
-                            dcc.Textarea(id="aio-input", className="aio-input", placeholder="Ask about this page…  (Enter sends)"),
-                            html.Button("Send", id="aio-send", className="btn btn-primary aio-send", n_clicks=0, type="button"),
+                            dcc.Textarea(id="aio-input", className="aio-input", placeholder="Ask about this page…"),
+                            html.Div([html.Span("Enter sends · Shift+Enter for a new line", className="aio-hint"),
+                                      html.Button("Send", id="aio-send", className="btn btn-primary aio-send", n_clicks=0, type="button")],
+                                     className="aio-compose-bar"),
                         ],
                         className="aio-compose",
                     ),

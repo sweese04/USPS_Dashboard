@@ -258,26 +258,49 @@ class AnalyticsRepository:
 
     # -- comparison across reports --------------------------------------------
 
-    def get_comparable_tables(self, filters: HdsFilters = NO_FILTERS) -> pl.DataFrame:
-        """Table titles printed in two or more reports, most widely repeated first."""
-        where, params = filters.where(years=False)
+    def get_trend_tables(self, filters: HdsFilters = NO_FILTERS, min_years: int = 4) -> pl.DataFrame:
+        """Tables worth following over time (the Trends page): printed in two or more reports, or with a row that has
+        `min_years` years of data (a trend table printed once, such as an appendix table with 2014-2024 columns).
+
+        One row per title_key: title, table_number and last_year from the newest printing, first_year, how many reports
+        printed it, the most years any row has (`max_years`) and how many rows have enough years to forecast
+        (`forecast_rows`). Most widely repeated first, then longest history.
+        """
+        printed, printed_params = filters.where(years=False)
+        valued, valued_params = filters.where()
         return self.db.query(
             f"""
-            SELECT
-                title_key,
-                arg_max(hds_tables.title, fiscal_year) AS title,
-                arg_max(table_number, fiscal_year) AS table_number,
-                COUNT(DISTINCT report_id) AS reports,
-                MIN(fiscal_year) AS first_year,
-                MAX(fiscal_year) AS last_year
-            FROM hds_tables
-            JOIN hds_reports USING (report_id)
-            WHERE {where} AND title_key IS NOT NULL
-            GROUP BY title_key
-            HAVING COUNT(DISTINCT report_id) >= 2
-            ORDER BY reports DESC, title
+            WITH printings AS (
+                SELECT title_key,
+                       arg_max(hds_tables.title, fiscal_year) AS title,
+                       arg_max(table_number, fiscal_year) AS table_number,
+                       COUNT(DISTINCT report_id) AS reports,
+                       MIN(fiscal_year) AS first_year,
+                       MAX(fiscal_year) AS last_year
+                FROM hds_tables
+                JOIN hds_reports USING (report_id)
+                WHERE {printed} AND title_key IS NOT NULL
+                GROUP BY title_key
+            ),
+            per_row AS (
+                SELECT title_key, row_group, row_label, {MEASURE_SQL} AS measure, COUNT(DISTINCT data_year) AS years
+                FROM v_hds_values
+                WHERE {valued} AND value IS NOT NULL AND title_key IS NOT NULL AND row_label IS NOT NULL
+                GROUP BY ALL
+            ),
+            history AS (
+                SELECT title_key, MAX(years) AS max_years, COUNT(*) FILTER (WHERE years >= ?) AS forecast_rows
+                FROM per_row
+                GROUP BY title_key
+            )
+            SELECT p.title_key, p.title, p.table_number, p.reports, p.first_year, p.last_year,
+                   COALESCE(h.max_years, 0) AS max_years, COALESCE(h.forecast_rows, 0) AS forecast_rows
+            FROM printings p
+            LEFT JOIN history h USING (title_key)
+            WHERE p.reports >= 2 OR h.max_years >= ?
+            ORDER BY p.reports DESC, max_years DESC, p.title
             """,
-            params,
+            [*printed_params, *valued_params, min_years, min_years],
         )
 
     def get_compare_options(self, title_key: str, filters: HdsFilters = NO_FILTERS) -> Dict[str, list]:
@@ -362,39 +385,6 @@ class AnalyticsRepository:
         return df.row(0, named=True) if df.height else {"title": title_key, "table_number": None, "units": None, "report_id": None}
 
     # -- future insights ------------------------------------------------------
-
-    def get_forecastable_tables(self, filters: HdsFilters = NO_FILTERS, min_years: int = 4) -> pl.DataFrame:
-        """Tables with at least one row that has `min_years` distinct data years.
-
-        Includes trend tables printed in a single report (an appendix table with
-        2014-2024 columns is forecastable on its own).
-        """
-        where, params = filters.where()
-        return self.db.query(
-            f"""
-            WITH per_row AS (
-                SELECT title_key, row_group, row_label, {MEASURE_SQL} AS measure,
-                       COUNT(DISTINCT data_year) AS years
-                FROM v_hds_values
-                WHERE {where} AND value IS NOT NULL AND title_key IS NOT NULL AND row_label IS NOT NULL
-                GROUP BY ALL
-            ),
-            per_table AS (
-                SELECT title_key, MAX(years) AS max_years, COUNT(*) FILTER (WHERE years >= ?) AS rows
-                FROM per_row
-                GROUP BY title_key
-                HAVING MAX(years) >= ?
-            )
-            SELECT p.title_key, arg_max(t.title, r.fiscal_year) AS title, p.max_years, p.rows,
-                   arg_max(t.table_number, r.fiscal_year) AS table_number, MAX(r.fiscal_year) AS last_year
-            FROM per_table p
-            JOIN hds_tables t USING (title_key)
-            JOIN hds_reports r ON r.report_id = t.report_id
-            GROUP BY p.title_key, p.max_years, p.rows
-            ORDER BY p.max_years DESC, title
-            """,
-            [*params, min_years, min_years],
-        )
 
     def get_category_groups(self, title_key: str, measure: str, filters: HdsFilters = NO_FILTERS) -> list[str]:
         """Row groups ('Income', 'Age of Head of Household', ...) with two or more rows.

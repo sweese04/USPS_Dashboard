@@ -117,8 +117,8 @@ class SignInTest(unittest.TestCase):
                 self.assertEqual(resp.status_code, 200)
 
     def test_login_and_logout(self):
-        resp = self.client.post("/login", data={"csrf": _csrf(self.client), "username": "test-admin", "password": PASSWORD, "next": "/compare"})
-        self.assertEqual((resp.status_code, resp.headers["Location"]), (302, "/compare"))
+        resp = self.client.post("/login", data={"csrf": _csrf(self.client), "username": "test-admin", "password": PASSWORD, "next": "/trends"})
+        self.assertEqual((resp.status_code, resp.headers["Location"]), (302, "/trends"))
         self.assertEqual(self.client.get("/_dash-layout").status_code, 200)
         self.assertEqual(self.client.get("/login").headers["Location"], "/topics")  # already signed in
         self.client.get("/logout")

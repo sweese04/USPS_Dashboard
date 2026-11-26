@@ -3,7 +3,7 @@
 For each line: the formula used and why, the equation with its fitted numbers,
 what each number means, the reported values it was fitted to, how every formula
 scored when back-tested, how the likely range was worked out, and the forecast
-values. Used by the Topics indicator pages and Future Insights.
+values. Used by the Topics indicator pages and Trends.
 """
 from __future__ import annotations
 

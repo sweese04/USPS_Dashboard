@@ -7,7 +7,7 @@ from dataclasses import replace
 from dashboard import command_hub as hub
 from dashboard.config import Settings
 from dashboard.factory import create_db
-from dashboard.pages import compare, tables
+from dashboard.pages import tables, trends
 from models.repository import AnalyticsRepository
 from models.table_guide import topic
 
@@ -40,8 +40,8 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(counts["FY2023"], len(catalog["items"]))
 
     def test_topic_catalog_groups_every_table(self):
-        rows = self.repo.get_comparable_tables()
-        catalog = compare.topic_catalog(rows, lambda row: [f"{row['reports']} reports"])
+        rows = self.repo.get_trend_tables()
+        catalog = trends.topic_catalog(rows, lambda row: [f"{row['reports']} reports"])
         self.assertFalse(catalog["lazy"])
         self.assertEqual(len(catalog["items"]), rows.height)
         self.assertEqual(sum(c["count"] for c in catalog["categories"]), rows.height)
@@ -56,10 +56,10 @@ class CatalogTest(unittest.TestCase):
 
     def test_column_and_row_catalogs(self):
         options = self.repo.get_compare_options("household income and mail volume")
-        columns = compare.measure_catalog(options)
+        columns = trends.measure_catalog(options)
         self.assertEqual([i["value"] for i in columns["items"]], options["measures"])
         self.assertTrue(all(i["description"].endswith("values") for i in columns["items"]))
-        rows = compare.rows_catalog(options)
+        rows = trends.rows_catalog(options)
         self.assertTrue(rows["multi"])
         self.assertEqual([i["value"] for i in rows["items"]], options["rows"])
         self.assertTrue(all("of data" in i["badges"][0] for i in rows["items"]))

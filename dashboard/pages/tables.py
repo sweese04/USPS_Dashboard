@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from typing import Optional
+from urllib.parse import urlencode
 
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
@@ -68,7 +69,7 @@ def layout(tab: str = "", pick: str = "", show: str = "", **_kwargs) -> html.Div
             ("The About this table tab", ["Explains the open table: the section of the report it comes from, what it measures, what its "
                                           "numbers mean and how it changed over the years. It follows whichever table is open on the "
                                           "Table tab."]),
-            ("Taking it further", ["To follow one of this table's rows across every report, open the same table on Compare Across Years. "
+            ("Taking it further", ["To follow one of this table's rows across every report, open the same table on Trends (where you can also forecast it). "
                                    "To propose a correction to a cell, use Add data → Correct cells (accounts that can propose changes)."]),
         ], page="the Table Explorer"),
         about_card("About the Table Explorer", [
@@ -227,13 +228,15 @@ def _guide(table: dict, context: dict) -> html.Section:
             html.H3("Categories in this table", className="guide-heading"),
             html.Dl([item for name, why in guide.categories for item in (html.Dt(name), html.Dd(why))], className="guide-categories"),
         ]
-    body += [html.H3("Across the reports", className="guide-heading"), html.Ul(_history(context), className="guide-list")]
+    body += [html.H3("Across the reports", className="guide-heading"), html.Ul(_history(context, table.get("title_key")), className="guide-list")]
     return panel("About this table", html.Div(body, className="guide"),
                  subtitle="What this table is, why the Postal Service tracks it, how to read its numbers, and where else it appears. "
                           "This background comes from the dashboard's guide to the Household Diary Study tables."),
 
 
-def _history(context: dict) -> list:
+def _history(context: dict, title_key: Optional[str]) -> list:
+    """"Across the reports": the years the table covers, how many reports printed it, and links to it on Trends."""
+    trends = f"/trends?{urlencode({'pick': title_key})}" if title_key else "/trends"
     first, last = context["first_year"], context["last_year"]
     items = []
     if first is not None:
@@ -243,7 +246,7 @@ def _history(context: dict) -> list:
         items.append(html.Li([
             f"This table was printed in {reports} reports, from FY{context['first_report']} to FY{context['last_report']}. To follow "
             "its rows from one report to the next, open it on ",
-            dcc.Link("Compare Across Years", href="/compare"), ".",
+            dcc.Link("Trends", href=trends), ".",
         ]))
     else:
         items.append(html.Li("This title appears only in this report. That doesn't always mean the table is new: the Postal Service "
@@ -251,6 +254,6 @@ def _history(context: dict) -> list:
     if context["max_row_years"] >= MIN_POINTS:
         items.append(html.Li([
             f"At least one row has {context['max_row_years']} years of data, which is enough to project it forward on ",
-            dcc.Link("Future Insights", href="/insights"), ".",
+            dcc.Link("Trends", href=f"{trends}&forecast=on" if title_key else "/trends?forecast=on"), " (with Forecast ticked).",
         ]))
     return items

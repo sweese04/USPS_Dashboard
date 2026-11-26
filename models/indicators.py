@@ -5,7 +5,7 @@ indicator picks one meaning out of them, say "share of bills paid by mail", and
 lists every place that meaning was printed: the table titles it ran under, the
 column names and the row names, which drift between editions ("Standard Mail"
 became "Marketing Mail" in 2017; FY2025 retitled E.1 "...in FY2025"). Each year
-takes the newest report's value, the same rule as Compare Across Years.
+takes the newest report's value, the same rule as Trends.
 
 The definitions below are the seed: version 1 of the published data stores them
 in `hds_indicators`, and from then on the Topics pages read that table
