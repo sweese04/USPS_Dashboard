@@ -1,0 +1,82 @@
+/* Trends → Insights (dashboard/insights_view.py): a ticker of the biggest moves, the top movers as cards, the ranked table.
+ * Dash loads every asset on every page; everything here is scoped to ins-* and tick* classes no other page uses. */
+
+.ins-meta { font-size: 12.5px; color: var(--ink-3); }
+
+/* The ticker: a slow, endless scroll (paused on hover or focus, and still for anyone who asks for reduced motion). */
+.ins-ticker { overflow: hidden; border-radius: 6px; border: 1px solid #c9b48a;
+              background: linear-gradient(rgba(251, 250, 247, 0.95), rgba(251, 250, 247, 0.95)), var(--marble) 0 0 / 700px; }
+.ins-ticker:empty { display: none; }
+.ticker-track { display: flex; width: max-content; animation: ticker 90s linear infinite; }
+.ins-ticker:hover .ticker-track, .ins-ticker:focus-within .ticker-track { animation-play-state: paused; }
+@keyframes ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.tick { display: inline-flex; align-items: baseline; gap: 2px; padding: 7px 18px; white-space: nowrap; text-decoration: none; color: var(--ink);
+        border-right: 1px solid var(--line); font-size: 13px; }
+a.tick:hover { background: rgba(176, 138, 62, 0.1); }
+.tick-chip { font-weight: 700; font-variant-numeric: tabular-nums; }
+.tick-name { font-weight: 600; }
+.tick-title { color: var(--ink-3); }
+@media (prefers-reduced-motion: reduce) { .ticker-track { animation: none; } .ins-ticker { overflow-x: auto; } }
+
+/* The top movers. */
+.ins-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ins-cards:empty { display: none; }
+.ins-card { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 10px; text-decoration: none; color: inherit;
+            border-top: 4px solid var(--line-strong); transition: box-shadow 0.15s, transform 0.15s; }
+.ins-card:hover { box-shadow: var(--slab-shadow), 0 0 0 1px rgba(176, 138, 62, 0.35); transform: translateY(-1px); }
+.ins-card:focus-visible { outline: 2px solid var(--postal-blue); outline-offset: 3px; }
+.ins-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.ins-big { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.ins-kind { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+.ins-card-name { font-size: 14px; font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-card-title { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-spark { display: block; width: 100%; height: 46px; margin: 4px 0 2px; }
+.ins-card-line { font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
+.ins-card-outlook { font-size: 12px; color: var(--ink-3); }
+.ins-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.ins-flag { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 3px; border: 1px solid currentColor; background: #fff; }
+@media (max-width: 1400px) { .ins-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .ins-cards { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .ins-card { transition: none; } .ins-card:hover { transform: none; } }
+
+/* Colour (insights_view.COLOURS): green rose, red fell, blue forecast, amber check first, purple carried over, grey no change.
+ * Marks (borders, swatches) use the full colour; text uses the darker ink of the same hue. */
+.tone-rise { --tone: #0ca30c; --tone-text: #0f7b2e; --tone-bg: #eaf7ea; }
+.tone-fall { --tone: #d03b3b; --tone-text: #b7262e; --tone-bg: #fbecec; }
+.tone-forecast { --tone: #2a5db0; --tone-text: #2a5db0; --tone-bg: #eaf0fa; }
+.tone-check { --tone: #b07800; --tone-text: #8a5e00; --tone-bg: #fbf4e3; }
+.tone-carried { --tone: #7a5ccc; --tone-text: #5d43a8; --tone-bg: #f1edfa; }
+.tone-flat { --tone: #b9b3a6; --tone-text: #626a79; --tone-bg: #f3f2ef; }
+.ins-card[class*="tone-"] { border-top-color: var(--tone); }
+.ins-card.tone-rise { background-image: linear-gradient(180deg, var(--tone-bg), transparent 70px); }
+.ins-card.tone-fall { background-image: linear-gradient(180deg, var(--tone-bg), transparent 70px); }
+.ins-big[class*="tone-"], .tick-chip[class*="tone-"], .ins-flag[class*="tone-"] { color: var(--tone-text); }
+.tone-text-rise { color: #0f7b2e; font-weight: 700; }
+.tone-text-fall { color: #b7262e; font-weight: 700; }
+
+/* One line of controls across the top (wraps only on narrow screens). */
+.ins-controls { display: flex; align-items: flex-end; gap: 10px; padding: 8px 12px; flex-wrap: wrap; }
+.ins-field { flex: 0 1 170px; min-width: 130px; }
+.ins-field.ins-wide { flex-basis: 270px; }
+.ins-field.ins-grow { flex: 1 1 220px; }
+.ins-field .field-label { margin: 0 0 3px; font-size: 12px; }
+.ins-field .Select-control, .ins-field .text-input { min-height: 34px; }
+.ins-field .text-input { width: 100%; padding: 6px 10px; font-size: 13.5px; }
+
+/* The summary beside the colour key. */
+.ins-summary-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ins-key { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.key-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-2); cursor: help; }
+.key-swatch { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; font-size: 10.5px; color: #fff;
+              background: var(--tone); }
+.ins-colour-key { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.key-row { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); }
+.key-row .key-swatch { flex: none; transform: translateY(3px); }
+.key-row strong { color: var(--ink); }
+.key-note { color: var(--ink-3); font-size: 12.5px; }
+
+/* The graphs: a wide one beside a narrow one, then two even, then the full-width small multiples. */
+.ins-graphs { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
+.ins-graphs-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ins-graphs > .panel { margin: 0; min-width: 0; }
+@media (max-width: 1100px) { .ins-graphs, .ins-graphs-even { grid-template-columns: minmax(0, 1fr); } }

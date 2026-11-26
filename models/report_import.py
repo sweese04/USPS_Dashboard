@@ -124,23 +124,29 @@ def import_op(result: dict, extraction_sha: str, document_id: Optional[int], cat
 def run_import(*, doc, path, report_id: str, fiscal_year: int, user, imports_dir, repo, requests, documents) -> dict:
     """The whole pipeline for one Report Library PDF, as a background job: read it, store the extraction, check it, and save
     a draft change request (the person who started it then submits it, and a reviewer approves it like any data change).
+    The checks include `table_links.import_checks`: years whose number it changes (newest wins, so they're flagged for the
+    reviewer and later listed on Data Quality → Revisions) and tables that look like an older table renamed.
 
     `doc` is a models.documents.Document, `path` its stored PDF; `requests` a RequestStore (it checks `contribute`).
-    Returns {"request_id", "tables", "values", "issues"} for the page's progress message.
+    Returns {"request_id", "tables", "values", "issues", "revisions", "renamed"} for the page's progress message.
     """
-    from models import changes
+    from models import changes, table_links
 
     result = extract(path, report_id=report_id, fiscal_year=fiscal_year, title=doc.title, source_file=doc.stored_name, sha256=doc.sha256)
     sha = save_extraction(result, imports_dir)
     op = import_op(result, sha, doc.id, doc.category)
-    problems = [{"message": p.message, "blocking": p.blocking} for p in changes.check(repo, [op])]
+    flags, op["checks"] = table_links.import_checks(repo, result)  # numbers it changes, and tables that look renamed
+    problems = [{"message": p.message, "blocking": p.blocking} for p in changes.check(repo, [op])] + flags
     counts = op["counts"]
     request = requests.create(
         user, kind="data", title=f"Import the {report_id} report: {doc.title}"[:200],
         message=(f"Read from “{doc.filename}” in the Report Library ({doc.pages or '?'} pages): {counts['tables']} tables, "
                  f"{counts['values']:,} values. Every table keeps its PDF pages, so its sources link straight to them. "
-                 f"The reader flagged {counts['issues']} issue(s); check those tables against the PDF."),
+                 f"The reader flagged {counts['issues']} issue(s); check those tables against the PDF."
+                 + (f" It prints a different number for {op['checks']['revisions']:,} year(s) earlier reports also printed; its "
+                    "numbers would replace those." if op["checks"]["revisions"] else "")
+                 + (f" {len(op['checks']['renamed'])} table(s) look like older tables renamed." if op["checks"]["renamed"] else "")),
         ops=[op], problems=problems, submit=False,
     )
     documents.note_import(doc.id, request.id, report_id)
-    return {"request_id": request.id, **counts}
+    return {"request_id": request.id, **counts, "revisions": op["checks"]["revisions"], "renamed": len(op["checks"]["renamed"])}

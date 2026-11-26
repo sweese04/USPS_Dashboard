@@ -120,6 +120,9 @@ PAGE = """<!doctype html>
               <td>So reviewers can check where proposed data came from, and so the assistant can read them.</td><td>{{ uploads_days }}.</td></tr>
           <tr><td>Your saved files (My files): reports, charts, graph drafts and spreadsheets.</td>
               <td>Your own storage. Only you can open them.</td><td>Until you delete them. If your account is deleted, they move to the GraveYard (below).</td></tr>
+          <tr><td>Your Dashboard layout: which cards you chose, their order, size and style (never anything you typed).</td>
+              <td>So your Dashboard looks the way you arranged it. Only your account can see or change it.</td>
+              <td>Until you reset it to the default, or your account is deleted (it is then deleted too).</td></tr>
           <tr><td>Reports you publish to the Report Library: the PDF, its title and summary, and your username as its author.</td>
               <td>So everyone with an account can read them, and knows who wrote them.</td>
               <td>Until an administrator or root deletes them. You can take your own report out of the library; it is then kept, hidden, with the reason.</td></tr>
@@ -129,7 +132,7 @@ PAGE = """<!doctype html>
       </table>
       <p>When an account is deleted, its saved files and AI attachments are moved to the <strong>GraveYard</strong>, a holding area
       only administrators and root can open, where they are kept until an administrator or root deletes them. Its Google Drive
-      connection is ended. Its reports in the Report Library stay published under its name, and its entries in the activity
+      connection is ended and its Dashboard layout is deleted. Its reports in the Report Library stay published under its name, and its entries in the activity
       record and in the history of published changes are kept, because they are the evidence of what happened.</p>
 
       <h2>Cookies and browser storage</h2>
@@ -138,7 +141,7 @@ PAGE = """<!doctype html>
         page's scripts, and is never sent to other sites. {% if remember %}It is kept for {{ session_hours }} hours, even if you close the browser.{% else %}It is deleted when you close the browser.{% endif %}
         {% if idle_minutes %}Your sign-in also ends after {{ idle_minutes }} minutes without activity.{% endif %}</li>
         <li><strong>Session storage</strong> in your browser tab holds page state such as your AI assistant conversation (shared by its
-        page and the pop-up chat), whether the pop-up is open, and chart choices. It is cleared when you sign out or your session ends, and when you close the tab.</li>
+        page and the pop-up chat), whether the pop-up is open, whether the sidebar shows page names, and chart choices. It is cleared when you sign out or your session ends, and when you close the tab.</li>
         <li><strong>Local storage</strong> holds one preference: whether the table picker plays sounds. The PDF viewer keeps nothing in your browser.</li>
         <li>There are <strong>no</strong> advertising, analytics or tracking cookies, and pages load nothing from other sites (fonts are served by the dashboard itself).</li>
       </ul>

@@ -113,13 +113,20 @@ def category_sources(repo: AnalyticsRepository, title_key: Optional[str], measur
 
 
 def stitched_sources(repo: AnalyticsRepository, df: pl.DataFrame) -> list[Source]:
-    """The tables behind a Topics graph: `df` is `indicators.load` output (report_id, table_number, data_year per value)."""
+    """The tables behind a Topics graph: `df` is `indicators.load` output (report_id, table_number, data_year per value), plus
+    the tables whose household counts converted older values (`link_hh_table`, models/table_links.py)."""
     if df is None or df.is_empty() or "report_id" not in df.columns or "table_number" not in df.columns:
         return []
     by_table = df.group_by("report_id", "table_number").agg(pl.col("data_year").min().alias("y0"), pl.col("data_year").max().alias("y1"))
     spans_by_pair = {f"{r['report_id']}|{r['table_number']}": (int(r["y0"]), int(r["y1"])) for r in by_table.iter_rows(named=True)}
     tables = repo.get_tables_by_number(list(spans_by_pair))
-    return _sources(repo, {r["table_id"]: spans_by_pair.get(f"{r['report_id']}|{r['table_number']}") for r in tables.iter_rows(named=True)})
+    spans = {r["table_id"]: spans_by_pair.get(f"{r['report_id']}|{r['table_number']}") for r in tables.iter_rows(named=True)}
+    if "link_hh_table" in df.columns:
+        used = df.filter(pl.col("link_hh_table").is_not_null())
+        if not used.is_empty():
+            for r in used.group_by("link_hh_table").agg(pl.col("data_year").min().alias("y0"), pl.col("data_year").max().alias("y1")).iter_rows(named=True):
+                spans.setdefault(r["link_hh_table"], (int(r["y0"]), int(r["y1"])))
+    return _sources(repo, spans)
 
 
 def drawn_sources(repo: AnalyticsRepository, df: pl.DataFrame) -> list[Source]:

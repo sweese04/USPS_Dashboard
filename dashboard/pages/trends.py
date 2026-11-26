@@ -1,7 +1,12 @@
 """Trends: follow any table's rows across the years, and project them forward.
 
-One table, column and set of rows, picked once on the Over time tab, drive the whole page:
+The Insights tab (dashboard/insights_view.py, models/insights.py) watches every series of every table at once: when new data
+is published it forecasts everything in the background and ranks what moved most, like a market's movers. Every other tab
+follows one table, column and set of rows, picked once on the Over time tab:
 
+- Insights: the ticker, the top movers and five graphs of what moved, by move, surprise against the forecast or change in
+  the outlook, coloured green (rose) and red (fell); each opens its series on Over time (or its Topics graph).
+- All series: every series ranked in one table, following the Insights tab's choices.
 - Over time: the pickers, two switches ("Every report's value": every printing, to see where a later report restated a
   year; "Forecast": dashed projections with an 80% likely range, plus the formula, years ahead and the first year to learn
   from), and the graphs (`dashboard/table_graphs.py`): the picked rows' chart big on top (the gallery's lead chart), and
@@ -17,7 +22,7 @@ Formulas live in `models.forecast` and their explanations in `dashboard/forecast
 series, runs them and draws the results. The old Compare Across Years (/compare) and Future Insights (/insights) pages
 were merged into this one: their addresses redirect here (`MOVED_FROM`, `moved_to`, installed by the app factory).
 
-Callbacks (Input -> what changes): filters/refresh -> the table list; table -> its columns, rows and start years; any
+Callbacks (Input -> what changes): the Insights tab's (see dashboard/insights_view.py); filters/refresh -> the table list; table -> its columns, rows and start years; any
 Over time choice -> the graphs (the picked rows' chart and the table's other graphs; a card click swaps one up top) and
 the Values tab (values, sources, method, forecast details); Forecast switch -> the forecast controls and the Values tab's
 forecast section; table and column -> the tracker's categories; tracker choices -> its chart, table and working; tracker
@@ -34,7 +39,7 @@ import polars as pl
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import command_hub as hub
-from dashboard import forecast_explain
+from dashboard import forecast_explain, insights_view
 from dashboard import table_graphs as tg
 from dashboard.charts import forecast_figure
 from dashboard.components import (
@@ -51,6 +56,7 @@ from dashboard.theme import (
 from models import forecast as fc
 from models import table_guide
 from models.repository import ALL_ROWS, VALUE_MEASURE, AnalyticsRepository, HdsFilters
+from models import table_links
 from models.sources import category_sources, series_sources
 from models.table_shape import from_cells
 
@@ -112,12 +118,13 @@ def _horizon_slider(slider_id: str) -> dcc.Slider:
     return dcc.Slider(id=slider_id, min=1, max=10, step=1, value=DEFAULT_HORIZON, marks={i: str(i) for i in (1, 3, 5, 7, 10)})
 
 
-def layout(tab: str = "", pick: str = "", show: str = "", forecast: str = "", **_kwargs) -> html.Div:
-    """Tabs: Over time, Graphs, Values, Category tracker, About.
+def layout(tab: str = "", pick: str = "", show: str = "", forecast: str = "", measure: str = "", row: str = "", **_kwargs) -> html.Div:
+    """Tabs: Insights, All series, Over time, Values, Category tracker, About.
 
-    ``?pick=`` (a table to open), ``?show=`` (a graph to bring up top on the Graphs tab) and ``?forecast=on`` (open with
-    forecasting on) come from the address, e.g. the AI assistant's open_view buttons: untrusted, checked in the callbacks
-    (``forecast`` only ever switches forecasting on).
+    ``?pick=`` (a table to open), ``?measure=`` and ``?row=`` (its column and row: an insight's series), ``?show=`` (a graph to
+    bring up top on the Graphs tab) and ``?forecast=on`` (open with forecasting on) come from the address, e.g. the AI
+    assistant's open_view buttons and the insight cards: untrusted, checked in the callbacks against the table's own columns
+    and rows (``forecast`` only ever switches forecasting on).
     """
     forecasting = forecast == ON
     controls = html.Div([
@@ -145,7 +152,8 @@ def layout(tab: str = "", pick: str = "", show: str = "", forecast: str = "", **
         ),
     ], className="stack")
     over_time = [
-        dcc.Store(id="trends-open", data=pick if isinstance(pick, str) else None),
+        dcc.Store(id="trends-open", data={"pick": str(pick)[:300], "measure": str(measure or "")[:300], "row": str(row or "")[:300]}
+                  if isinstance(pick, str) and pick else None),
         tg.gallery("trends", controls=controls, show=show, lead_actions=chart_type_picker("trends-chart-type")),
     ]
     values = [
@@ -216,6 +224,8 @@ def layout(tab: str = "", pick: str = "", show: str = "", forecast: str = "", **
             page_header(NAME, "Follow any table's rows across the years, and see where they're heading if the pattern continues."),
             dcc.Store(id="trends-pick"),
             subpages("trends", [
+                Subpage("insights", "Insights", insights_view.tab()),
+                Subpage("all", "All series", insights_view.table_tab()),
                 Subpage("chart", "Over time", over_time),
                 Subpage("values", "Values", values),
                 Subpage("category", "Category tracker", category),
@@ -230,6 +240,27 @@ def _about() -> list:
     """The About tab: how to use the page, then what it's for."""
     return [
         how_it_works([
+            ("The Insights tab", ["Every series of every table (and every Topics line) is checked each time new data is published, the "
+                                  "way a market reports its biggest movers. The status line says which data version the insights are "
+                                  "for; while a new one is being worked out, the previous one stays on screen.",
+                                  ["Rank by: the biggest move since the previous figure; the biggest surprise (how far the newest "
+                                   "figure is from what the forecast, fitted to the earlier years, expected); or the biggest change in "
+                                   "the outlook (how far next year's forecast moved since the last update).",
+                                   "Show: rises, falls or both; every table or only the Topics graphs.",
+                                   "Include: only the newest year's figures (on at first); flagged changes, which usually need checking "
+                                   "first (a tenfold jump, a count that turned negative, or a previous figure close to zero); series "
+                                   "that stopped years ago.",
+                                   "Look for: words that must appear in the table, row or column."],
+                                  "The controls sit on one line at the top. Under them, the colour key, the ticker and the cards show "
+                                  "the biggest movers; each card's small graph is its history, the newest point, and next year's "
+                                  "forecast with its likely range. Then five graphs: the biggest rises and falls, how everything moved "
+                                  "(how many series changed by how much), which sections of the reports moved, whether the forecast saw "
+                                  "each move coming, and the biggest Topics movers with next year's forecast. Click a card or ticker "
+                                  "item to open that series on the Over time tab (a Topics line opens its graph); hover over a graph "
+                                  "for the figures."]),
+            ("The All series tab", ["Every series the Insights tab found, ranked in one table with the same choices (change them on the "
+                                    "Insights tab): its table and section, the change, the newest and previous figures, what the forecast "
+                                    "expected, next year's forecast and any notes. Select a series to open it.", SORT_TABLE]),
             ("Pick a table", [PICK_ONE, CTRL_K,
                               "The Table picker lists every table with a history: printed in two or more reports, or covering "
                               f"{fc.MIN_POINTS} or more years in one. Each says how many reports printed it and whether it has enough "
@@ -280,12 +311,17 @@ def _about() -> list:
             "its values lined up by the year they describe rather than the report they appeared in, and see where each row is "
             "heading if its past pattern continues.",
             "Most tables are repeated each year, and each report usually reprints a few earlier years. This page puts all of those "
-            "printings together. Every value is exactly as printed, which makes it the right place to check a number or to see "
-            "where the Postal Service later restated a year; unlike the Topics page, nothing is joined across renamed tables.",
+            "printings together, which makes it the right place to check a number or to see where the Postal Service later "
+            "restated a year. Tables the FY2024 and FY2025 reports renamed or re-measured carry their older years over (converted "
+            "to the newest layout where needed); the Values tab says how each such value was carried over.",
+            "The Insights tab watches all of it at once: when new data is published it forecasts every series and ranks what moved "
+            "most, like a market's biggest movers.",
             "Forecasts are switched on with one tick. Leave the formula on Auto unless you have a reason to prefer one: it tests "
             "every formula against each row's own history and uses the most accurate. The Category tracker answers questions like "
             "\"which kinds of bills are disappearing fastest?\" by forecasting and ranking every row of a group.",
         ]),
+        panel("Colour key", insights_view.colour_key(),
+              subtitle="What the colours on the Insights and All series tabs mean."),
         callout(CAVEAT),
     ]
 
@@ -296,8 +332,10 @@ def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
     repo.get_latest_data_year()
 
 
-def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
-    """Callbacks for the pickers, the chart and its numbers, the forecast switch, the Graphs tab and the Category tracker."""
+def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:  # noqa: C901 (one page, many panels)
+    """Callbacks for the Insights tab (dashboard/insights_view.py), the pickers, the chart and its numbers, the forecast switch,
+    the Graphs tab and the Category tracker."""
+    insights_view.register(app, repo)
     for hub_id in (TABLE, "trends-measure", "trends-rows", "trends-formula", "trends-cat-formula"):
         hub.register(app, hub_id)
     choices = [Input(TABLE, "data"), Input("trends-measure", "data"), Input("trends-rows", "data"), Input("trends-editions", "value"),
@@ -334,8 +372,9 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         in the address by an assistant button)."""
         tables = repo.get_trend_tables(HdsFilters.from_state(filter_state), min_years=fc.MIN_POINTS)
         keys = tables["title_key"].to_list()
-        if ctx.triggered_id is None and opened in keys:
-            current = opened
+        wanted = opened.get("pick") if isinstance(opened, dict) else None
+        if ctx.triggered_id is None and wanted in keys:
+            current = wanted
         return topic_catalog(tables, _table_badges), current if current in keys else (keys[0] if keys else None)
 
     @app.callback(
@@ -346,17 +385,24 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         Output("trends-start", "options"),
         Input(TABLE, "data"),
         State(FILTER_STORE, "data"),
+        State("trends-open", "data"),
     )
-    def series_options(title_key, filter_state):
-        """Table picked -> its columns and rows (first column, first few rows chosen) and the years a forecast can learn from."""
+    def series_options(title_key, filter_state, opened):
+        """Table picked -> its columns and rows (first column, first few rows chosen; or the column and row an insight card
+        named in the address, when they're this table's) and the years a forecast can learn from."""
         if not title_key:
             return [], None, [], [], []
         filters = HdsFilters.from_state(filter_state)
         options = repo.get_compare_options(title_key, filters)
         measures, rows = options["measures"], options["rows"]
+        measure, picked = (measures[0] if measures else None), rows[:DEFAULT_ROWS]
+        if isinstance(opened, dict) and opened.get("pick") == title_key:
+            if opened.get("measure") in measures:
+                measure = opened["measure"]
+            if opened.get("row") in rows:
+                picked = [opened["row"]]
         years = repo.get_points(title_key)["data_year"].unique().sort().to_list()
-        return (measure_catalog(options), measures[0] if measures else None, rows_catalog(options), rows[:DEFAULT_ROWS],
-                [{"label": str(y), "value": y} for y in years])
+        return measure_catalog(options), measure, rows_catalog(options), picked, [{"label": str(y), "value": y} for y in years]
 
     @app.callback(Output("trends-forecast-controls", "hidden"), Output("trends-forecast-details", "hidden"), Input("trends-forecast", "value"))
     def forecast_switch(forecast):
@@ -384,7 +430,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         if series is None:
             return [], [], None, None, [], [], [], [], None
         available = source_library().available()
-        records, columns = _values_table(series.shown, series.sources, available, series.y_title)
+        records, columns = _values_table(series.shown, series.sources, available, series.y_title, frozenset(_household_tables(repo)))
         details = ([], [], [], [], None)
         if series.forecasting:
             details = (*_forecast_table(series.results, series.names, series.y_title), *_scores_table(series.results, series.names),
@@ -604,10 +650,24 @@ def _lead(series: _Series, chart_type) -> tg.Lead:
         blurb = ("Each year shows the value from the newest report that printed it, because later reports include the Postal "
                  "Service's corrections." + (" Every report's value is shown, so you can see where a year was revised." if series.every
                                              else " Tick \"Every report's value\" to see every printing."))
+    if _linked(series.shown):  # some years carried over from an older table (models/table_links.py)
+        warn = callout(table_links.WARNING + " The Values tab says how each one was carried over.", tone="warn")
+        note = html.Div([warn, note], className="stack-sm") if note else warn
     rows = short_list(list(series.names.values()))
     title = f"{rows}: {'forecast' if series.forecasting else 'over the years'}"
     return tg.Lead(restyle(figure, chart_type), title, blurb, label="Your forecast" if series.forecasting else "Your rows",
                    sources=series.sources, note=note, height=440)
+
+
+def _linked(df: pl.DataFrame) -> bool:
+    """Whether any value shown was carried over from an older table (renamed or converted)."""
+    return not df.is_empty() and "link_how" in df.columns and df["link_how"].is_not_null().any()
+
+
+def _household_tables(repo: AnalyticsRepository) -> set[str]:
+    """The tables whose household counts converted older values (cited as sources, but not where a value was printed)."""
+    build = repo.link_build
+    return {h.table_id for h in build.households.values() if h.table_id} if build else set()
 
 
 def _axis_title(info: dict, measure: str, unit: str) -> str:
@@ -671,13 +731,18 @@ def _linked_table(table_id: str):
     return table
 
 
-def _values_table(df: pl.DataFrame, srcs: list, available: set, y_title: str) -> tuple[list[dict], list[dict]]:
-    """The chart's values as table records, each with a "Printed on" link to its report's page."""
-    columns = table_columns(df, labels={"value": y_title})
+def _values_table(df: pl.DataFrame, srcs: list, available: set, y_title: str, skip: frozenset = frozenset()) -> tuple[list[dict], list[dict]]:
+    """The chart's values as table records, each with a "Printed on" link to its report's page, and for values carried over
+    from an older table, how (`skip`: tables cited only for a household count, never where a value was printed)."""
+    linked = _linked(df)
+    if not linked and "link_how" in df.columns:
+        df = df.drop("link_how")
+    columns = table_columns(df, labels={"value": y_title, "link_how": "How it was carried over"})
     records = df.to_dicts()
     page_of = {}
     for src in srcs:  # one printed table per report for a title, normally; the first part's page if it ran over several
-        page_of.setdefault(src.report_id, src)
+        if src.table_id not in skip:
+            page_of.setdefault(src.report_id, src)
     for record in records:
         src = page_of.get(record.get("report_id"))
         record["source_pdf"] = (markdown_pdf_link(src.report_id, src.page_start, src.report_id in available, src.pages.capitalize())

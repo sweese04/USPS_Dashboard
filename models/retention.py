@@ -27,13 +27,14 @@ ASSISTANT_DIR = "assistant"  # under the uploads folder: <user id>/<chat id>/ at
 
 
 def retire_account(user_id: int, username: str, *, graveyard=None, library=None, uploads_dir: Optional[Path] = None,
-                   drive_tokens=None) -> dict:
+                   drive_tokens=None, layouts=None) -> dict:
     """What happens to a deleted account's things. Returns what was moved or ended, for the activity log.
 
     - My files move to the GraveYard account (`graveyard`, auth.users.UserStore.graveyard()), into a folder named after the
       account, where administrators review them and delete them for good when they choose (nothing is deleted here).
     - AI assistant attachments are kept the same way: as files in an "AI attachments" folder inside that GraveYard folder.
     - The Google Drive connection is revoked at Google and forgotten: it's a credential, not a file.
+    - The account's own Dashboard layout (`layouts`, models.dashboard_layout.LayoutStore) is forgotten.
 
     `library` is a models.library.LibraryStore, `drive_tokens` an auth.google.DriveTokens (None when Google isn't set up).
     Each step is best effort: one failing (a file held open, Google unreachable) doesn't stop the others.
@@ -69,6 +70,11 @@ def retire_account(user_id: int, username: str, *, graveyard=None, library=None,
                     done["assistant_files_to_graveyard"] = "failed"
             elif not files:
                 shutil.rmtree(chats, ignore_errors=True)
+    if layouts is not None:
+        try:
+            done["dashboard_layout_forgotten"] = layouts.forget(user_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("Couldn't forget the Dashboard layout of account %s", user_id)
     if drive_tokens is not None:
         from auth import google
 

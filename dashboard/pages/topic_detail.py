@@ -27,6 +27,7 @@ from dashboard.components import (
 from dashboard.sources_view import source_library, source_line
 from dashboard.state import FILTER_STORE, STATE_INPUTS, current_repo, library
 from models import indicators as ind
+from models import table_links
 from models.library import LibraryError
 from models.repository import AnalyticsRepository, HdsFilters
 from utils.chrome_pdf import PdfError
@@ -44,7 +45,8 @@ HORIZON = iv.HORIZON
 
 
 def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
-    """Tabs: Trend (lines, forecast, chart), Numbers (values and sources), Forecast working, Write-up & PDF, About this graph."""
+    """Tabs: Trend (lines, forecast, chart), Numbers (values and sources), Printed & converted (graphs with values carried over
+    from older tables), Forecast working, Write-up & PDF, About this graph."""
     indicator = ind.find(current_repo(), indicator_id)
     back = dcc.Link("← All topics", href="/topics", className="topic-back")
     if indicator is None:
@@ -83,6 +85,17 @@ def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
               subtitle="The report tables that supplied these numbers, with the pages they're printed on. Open a report at its page "
                        "to check any value against the original, or download the whole PDF."),
     ]
+    printed = [
+        html.Div(id="topic-compare-note"),
+        panel("Printed and converted", data_table("topic-compare", page_size=25),
+              subtitle="Every value drawn on the chart beside the number as the report printed it, the table it was printed in, and "
+                       "how it was carried over when the newest reports renamed or re-measured the table. Select a heading to sort."),
+        panel("Household counts used", data_table("topic-households"),
+              subtitle="The number of U.S. households (millions) that national totals were divided by to give per-household figures, "
+                       "and where each count comes from."),
+        panel("How these figures were put together", explainer(list(table_links.EXPLAINED)),
+              subtitle="Why some years were converted, and how."),
+    ] if _linked(indicator) else None
     working = [
         panel(
             "How the forecast is calculated",
@@ -135,6 +148,9 @@ def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
             subpages("topic", [
                 Subpage("trend", "Trend", trend),
                 Subpage("numbers", "Numbers & sources", numbers),
+                Subpage("printed", "Printed & converted", printed or [html.Div(id="topic-compare-note"),
+                                                                     html.Div([data_table("topic-compare"), data_table("topic-households")],
+                                                                              hidden=True)]),
                 Subpage("forecast", "Forecast working", working),
                 Subpage("write-up", "Write-up & PDF", write_up),
                 Subpage("about", "About this graph", [_how(), _about(indicator)]),
@@ -165,6 +181,11 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         Output("topic-sources", "children"),
         Output("topic-explain", "children"),
         Output("topic-source-line", "children"),
+        Output("topic-compare", "data"),
+        Output("topic-compare", "columns"),
+        Output("topic-households", "data"),
+        Output("topic-households", "columns"),
+        Output("topic-compare-note", "children"),
         Input("topic-lines", "data"),
         Input("topic-forecast", "value"),
         Input("topic-chart-type", "value"),
@@ -172,16 +193,26 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         State("topic-id", "data"),
     )
     def show_indicator(lines, forecast_on, chart_type, filter_state, _refresh, indicator_id):
-        """Lines, forecast, chart type or filters -> chart, notes, table, sources (with PDF links), working and the source line."""
+        """Lines, forecast, chart type or filters -> chart, notes (with the carried-over warning), table, sources (with PDF links),
+        working, the source line, and the Printed & converted tables."""
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None:
-            return iv.figure(iv.View(None, None, [])), None, [], [], None, None, None  # type: ignore[arg-type]
+            return iv.figure(iv.View(None, None, [])), None, [], [], None, None, None, [], [], [], [], None  # type: ignore[arg-type]
         available = source_library().available()
         if not view.chosen:
             message = "Pick at least one line above to draw the chart" if not lines else "None of the chosen lines has any published data yet"
-            return iv.figure(view, empty_message=message), None, [], [], iv.sources(view, available), None, None
+            return iv.figure(view, empty_message=message), None, [], [], iv.sources(view, available), None, None, [], [], [], [], None
         caveats, notes = view.caveats, view.notes
-        note_box = html.Div([callout(" ".join(caveats))] + ([callout(" ".join(notes), tone="warn")] if notes else []), className="stack") if caveats or notes else None
+        warn = [callout(table_links.WARNING + " The Printed & converted tab shows each number as printed and how it was carried over.",
+                        tone="warn")] if view.linked else []
+        note_box = html.Div(warn + [callout(" ".join(caveats))] + ([callout(" ".join(notes), tone="warn")] if notes else []),
+                            className="stack") if caveats or notes or warn else None
+        compare_rows, compare_cols = iv.comparison(view)
+        counts = iv.households_used(view, repo.link_build.households if repo.link_build else {})
+        count_cols = [{"name": "Year", "id": "year", "type": "numeric"}, {"name": "Households (millions)", "id": "millions", "type": "numeric"},
+                      {"name": "Where the count comes from", "id": "source"}]
+        compare_note = (callout(table_links.WARNING, tone="warn") if view.linked else
+                        callout("Every number on this graph is used exactly as printed; none was carried over from an older table."))
         rows, columns = iv.table(view)
         if view.forecast:
             explain = forecast_explain.explain(view.results, percent=view.indicator.percent)
@@ -194,7 +225,8 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                 className="guide-text",
             )
         return (iv.figure(view, chart_type), note_box, rows, columns, iv.sources(view, available), explain,
-                source_line(view.sources, available, "Numbers & sources"))
+                source_line(view.sources, available, "Numbers & sources"), compare_rows, compare_cols, counts,
+                count_cols if counts else [], compare_note)
 
     @app.callback(Output("topic-ai-status", "children"), Output("topic-ai-draft", "disabled"), Input("topic-id", "data"))
     def ai_status(_indicator_id):
@@ -322,7 +354,11 @@ def _how():
                                      "Export this page as PDF makes a report of the graph as you've set it up: the lines and chart type, "
                                      "the forecast and its working if it's on, the numbers, the sources and your summary. Leave “Keep a "
                                      "copy in My files” ticked to be able to download it again later."]]),
-        ("The About this graph section below", ["Explains what this particular graph measures, why it was chosen and how to read it."]),
+        ("The Printed & converted tab", ["For graphs that reach into the redesigned FY2024 and FY2025 reports: every value drawn beside "
+                                         "the number as printed, the table it came from, and how it was carried over (renamed, added up, "
+                                         "or divided by the number of households), with the household counts used. " + SORT_TABLE]),
+        ("The About this graph section below", ["Explains what this particular graph measures, why it was chosen and how to read it, "
+                                                "and, where older years were converted, how that was done."]),
     ], page="this page")
 
 
@@ -336,7 +372,18 @@ def _about(indicator: ind.Indicator):
         body = explainer([("What it measures", indicator.question),
                           ("Where it comes from", by + " and approved by a reviewer before it was published. Its lines are listed "
                                                   "under \"Lines shown\" on the Trend tab, and its source tables under \"Where this comes from\" on the Numbers tab.")])
-    return panel("About this graph", body, subtitle="What this graph shows, why it is on the Topics page, and what to look for when you read it.")
+    about = panel("About this graph", body, subtitle="What this graph shows, why it is on the Topics page, and what to look for when you read it.")
+    if not _linked(indicator):
+        return about
+    return html.Div([about, panel("How the 2024 and 2025 figures were put together", explainer(list(table_links.EXPLAINED)),
+                                  subtitle="This graph joins the redesigned FY2024 and FY2025 reports to the earlier ones. Read this before "
+                                           "comparing years on either side of 2024.")], className="stack")
+
+
+def _linked(indicator: ind.Indicator) -> bool:
+    """Whether the graph reads a table that older series are carried into (models/table_links.py)."""
+    keys = set(indicator.title_keys) | {k for line in indicator.lines for k in line.title_keys}
+    return bool(keys & table_links.targets())
 
 
 def status_line():

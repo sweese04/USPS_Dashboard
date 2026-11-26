@@ -10,52 +10,102 @@
 .dash-year-field .field-label { margin: 0; }
 .dash-year { width: 120px; }
 
-/* Stat tiles: label and year, a big figure, the change since the previous printed year, since the first year, sparkline. */
-.dash-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+/* The card grid: 24 columns; each card spans its size (models/dashboard_layout.SIZES). Rounded marble cards, airy but dense,
+ * after the reference layout: a row of headline tiles, a wide chart beside a narrower one, then smaller cards. */
+.dash-grid { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+.dcard { position: relative; min-width: 0; display: flex; flex-direction: column; }
+.dcard.size-tile { grid-column: span 3; }
+.dcard.size-s { grid-column: span 6; }
+.dcard.size-m { grid-column: span 8; }
+.dcard.size-l { grid-column: span 12; }
+.dcard.size-xl { grid-column: span 16; }
+.dcard.size-full { grid-column: span 24; }
+.dcard > .card { flex: 1; border-radius: 10px; }
+.dcard-body { padding: 10px 12px 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dcard-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.dcard-head-text { display: flex; flex-direction: column; min-width: 0; }
+.dcard-title { font-size: 14px; font-weight: 700; color: var(--navy); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+a.dcard-title:hover { text-decoration: underline; }
+.dcard-sub { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcard-note { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-3); line-height: 1.45; }
+.dcard-graph { min-height: 0; }
+
+/* Customising: each card carries its buttons; the edited card is outlined. */
+.dcard.is-editing > .card { outline: 1px dashed rgba(176, 138, 62, 0.6); outline-offset: -1px; }
+.dcard.is-selected > .card { outline: 2px solid var(--brass); }
+.dcard-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 2px 0; }
+.dcard-btn { padding: 2px 8px; border-radius: 3px; border: 1px solid var(--line-strong); background: #fbfaf8; color: var(--navy);
+             font: 600 11.5px var(--font); cursor: pointer; }
+.dcard-btn:hover { border-color: var(--brass); background: #fff; }
+.dcard-btn.is-on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.dcard-remove { margin-left: auto; color: var(--red); }
+.dash-editor { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--brass); }
+.dash-editor-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.dash-editor-row .dash-add { flex: 1 1 360px; }
+.dash-editor-actions { display: flex; gap: 8px; }
+.dash-editor-actions .btn { flex: none; }
+.dash-card-editor { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.dash-editing-title { font-size: 14px; font-weight: 700; color: var(--navy); }
+.dash-editing-label { color: var(--ink-3); font-weight: 600; }
+.dash-card-fields { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) minmax(0, 1fr); gap: 12px; align-items: end; }
+.dash-radio label { margin-right: 12px; font-size: 13px; white-space: nowrap; }
+.dash-radio input { margin-right: 4px; }
+.dash-customise { flex: none; }
+
+/* Stat tiles: label, a big figure (with a ring beside it for a share out of 100), the change, since the first year, sparkline. */
 .stat-tile {
-  display: flex; flex-direction: column; gap: 4px; padding: 14px 16px 10px; text-decoration: none; color: inherit;
+  display: flex; flex-direction: column; gap: 3px; padding: 10px 12px 6px; text-decoration: none; color: inherit; height: 100%;
   border-top: 3px solid var(--brass); transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
 }
-.stat-tile:hover { border-color: var(--brass); box-shadow: var(--slab-shadow), 0 0 0 1px rgba(176, 138, 62, 0.35); transform: translateY(-1px); }
+a.stat-tile:hover { border-color: var(--brass); box-shadow: var(--slab-shadow), 0 0 0 1px rgba(176, 138, 62, 0.35); transform: translateY(-1px); }
 .stat-tile:focus-visible { outline: 2px solid var(--postal-blue); outline-offset: 3px; }
-.stat-label { font-size: 13px; font-weight: 700; letter-spacing: 0.02em; color: var(--ink-2); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stat-figure { display: flex; flex-direction: column; gap: 1px; margin-top: 2px; }
-.stat-value { font-size: 30px; font-weight: 700; line-height: 1.05; color: var(--navy); font-variant-numeric: tabular-nums; }
-.stat-unit { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stat-deltas { font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.stat-label { font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; color: var(--ink-2); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-main { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.stat-figure { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.stat-value { font-size: 26px; font-weight: 700; line-height: 1.05; color: var(--navy); font-variant-numeric: tabular-nums; }
+.stat-unit { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-ring { width: 44px; height: 44px; flex: none; }
+.stat-deltas { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat-delta { font-weight: 700; color: var(--ink); }
 .stat-vs, .stat-since { color: var(--ink-3); }
-.stat-since { font-size: 12px; min-height: 1.3em; font-variant-numeric: tabular-nums; }
-.stat-spark { display: block; width: 100%; height: 40px; margin-top: auto; padding-top: 6px; }
+.stat-since { font-size: 11.5px; min-height: 1.3em; font-variant-numeric: tabular-nums; }
+.stat-spark { display: block; width: 100%; height: 34px; margin-top: auto; padding-top: 4px; }
 
-/* What changed: three numbered sentences in a row. */
-.dash-insights { padding: 14px 18px; border-left: 4px solid var(--brass); }
-.dash-insights-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+/* What changed: numbered sentences. */
 .dash-eyebrow { font-size: 11.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--bronze-ink); }
-.dash-insight-year { font-size: 12px; color: var(--ink-3); }
-.dash-insight-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 22px; margin: 0; padding: 0; list-style: none; }
-.dash-insight { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 4px; align-items: start; }
+.dash-insight-list { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
+.dash-insight { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 2px; align-items: start; }
 .dash-insight-n {
-  grid-row: span 2; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%;
-  font-size: 12.5px; font-weight: 700; color: #fff; background: var(--navy);
+  grid-row: span 2; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  font-size: 12px; font-weight: 700; color: #fff; background: var(--navy);
 }
-.dash-insight-text { font-size: 14px; line-height: 1.45; color: var(--ink); }
-.dash-explore { font-size: 12.5px; font-weight: 600; color: var(--navy-2); text-decoration: none; white-space: nowrap; }
+.dash-insight-text { font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+.dash-explore { font-size: 12px; font-weight: 600; color: var(--navy-2); text-decoration: none; white-space: nowrap; }
 .dash-explore:hover { text-decoration: underline; }
 
-/* Chart rows: the hero beside the mix, then three equal cards. */
-.dash-row { display: grid; gap: 14px; }
-.dash-row-hero { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-.dash-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.dash-row > .panel { margin: 0; min-width: 0; }
+/* Top insights: a ranked list, each row a change chip (direction, in ink) and its sentence. */
+.ins-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ins-row { display: grid; grid-template-columns: 64px 1fr; gap: 8px; align-items: baseline; padding: 4px 6px; border-radius: 3px;
+           text-decoration: none; color: inherit; }
+a.ins-row:hover, a.ins-row:focus-visible { background: rgba(176, 138, 62, 0.1); outline: none; }
+.ins-chip { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ins-chip.is-up { color: #0f7b2e; }   /* the Insights colours: green rose, red fell (with the sign and arrow) */
+.ins-chip.is-down { color: #b7262e; }
+.ins-text { font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
 
-@media (max-width: 1400px) { .dash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 1100px) {
-  .dash-row-hero, .dash-row-3 { grid-template-columns: minmax(0, 1fr); }
-  .dash-insight-list { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1500px) {
+  .dcard.size-tile { grid-column: span 6; }
+  .dcard.size-s { grid-column: span 8; }
+  .dcard.size-m, .dcard.size-l { grid-column: span 12; }
+  .dcard.size-xl, .dcard.size-full { grid-column: span 24; }
 }
-@media (max-width: 640px) { .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat-value { font-size: 24px; } }
-@media (prefers-reduced-motion: reduce) { .stat-tile { transition: none; } .stat-tile:hover { transform: none; } }
+@media (max-width: 1000px) {
+  .dcard.size-tile { grid-column: span 12; }
+  .dcard.size-s, .dcard.size-m, .dcard.size-l, .dcard.size-xl, .dcard.size-full { grid-column: span 24; }
+  .dash-card-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) { .dcard.size-tile { grid-column: span 24; } .stat-value { font-size: 22px; } }
+@media (prefers-reduced-motion: reduce) { .stat-tile { transition: none; } a.stat-tile:hover { transform: none; } }
 
 .dash-note { font-size: 12.5px; color: var(--ink-3); padding: 2px 4px 0; }
 

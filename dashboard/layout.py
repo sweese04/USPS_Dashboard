@@ -1,4 +1,5 @@
-"""App shell: sidebar navigation, top bar (with Refresh data) and page container."""
+"""App shell: sidebar navigation (an icon rail that expands to show the page names), a slim top bar (with Refresh data)
+and the page container."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -31,6 +32,8 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
             dcc.Store(id=REFRESH_STORE, data=0),
             dcc.Store(id=VERSION_STORE, data=version),
             dcc.Interval(id="version-poll", interval=30_000),
+            # Whether the rail shows page names: a display choice for this browser tab only (no personal data).
+            dcc.Store(id="nav-open", storage_type="session", data=False),
             _sidebar(settings),
             html.Main(
                 [
@@ -76,6 +79,7 @@ def build_shell(settings: Settings, repo: AnalyticsRepository) -> html.Div:
                 className="main",
             ),
         ],
+        id="shell",
         className="shell",
     )
 
@@ -86,10 +90,11 @@ def _sidebar(settings: Settings) -> html.Aside:
     for name in SECTIONS:
         links = [
             dcc.Link(
-                [html.Span(page.ICON, className="nav-icon", **{"aria-hidden": "true"}), html.Span(page.NAME)],
+                [html.Span(page.ICON, className="nav-icon", **{"aria-hidden": "true"}), html.Span(page.NAME, className="nav-text")],
                 href=page.PATH,
                 id={"type": "nav-link", "index": page.PATH},
                 className="nav-link",
+                title=page.NAME,  # the rail shows only the icon: the name appears on hover, and screen readers read the text
             )
             for page in PAGES
             if in_nav(page) and section(page) == name and auth.can(required_permission(page))
@@ -107,6 +112,9 @@ def _sidebar(settings: Settings) -> html.Aside:
             ),
             html.Nav(nav, className="nav"),
             html.Div("Mock data" if settings.use_mock_db else "United States Postal Service", className="sidebar-foot"),
+            html.Button([html.Span("»", className="nav-toggle-icon", **{"aria-hidden": "true"}), html.Span("Hide page names", className="nav-text")],
+                        id="nav-toggle", type="button", className="nav-toggle", n_clicks=0, title="Show or hide the page names",
+                        **{"aria-label": "Show or hide the page names"}),
         ],
         className="sidebar",
     )
@@ -149,6 +157,11 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
     # Tab, step Back/Next, or a server callback bumping a tab's n_clicks -> show that tab's panel (components.subpages).
     # Runs in the browser (assets/subpages.js) and only shows or hides panels the page already drew for this account, so
     # it needs no permission of its own: what's in each panel was gated when the page's layout was built.
+    # The rail's » button -> show or hide the page names (kept for the browser tab), in the browser (assets/nav.js).
+    app.clientside_callback(ClientsideFunction(namespace="shell", function_name="toggleNav"), Output("nav-open", "data"),
+                            Input("nav-toggle", "n_clicks"), State("nav-open", "data"), prevent_initial_call=True)
+    app.clientside_callback(ClientsideFunction(namespace="shell", function_name="navClass"), Output("shell", "className"),
+                            Input("nav-open", "data"))
     app.clientside_callback(
         ClientsideFunction(namespace="cx", function_name="selectSubpage"),
         Output({"type": SUBPAGE_PANEL, "group": MATCH, "tab": ALL}, "hidden"),

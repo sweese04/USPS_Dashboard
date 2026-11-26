@@ -1,19 +1,19 @@
 /* Sub-pages: the tab bar under each page's header (components.subpages, assets/subpages.js).
    A brass-ruled index strip on marble that sticks to the top of the window while the page scrolls. */
 
-.cx-subpages { display: flex; flex-direction: column; gap: 22px; }
+.cx-subpages { display: flex; flex-direction: column; gap: 10px; }
 .cx-tabs {
   position: sticky; top: 0; z-index: 15;
   display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin;
-  padding: 6px 8px 0; margin: -6px 0 0;
+  padding: 2px 6px 0; margin: -2px 0 0;
   background: linear-gradient(rgba(251, 250, 247, 0.96), rgba(251, 250, 247, 0.96)), var(--marble) 0 0 / 700px;
   border: 1px solid #c9b48a; border-radius: 3px;
   box-shadow: 0 8px 16px -14px rgba(30, 22, 12, 0.55);
 }
 .cx-tab {
   position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px;
-  padding: 11px 16px 12px; border: 0; background: none; cursor: pointer;
-  font: 600 14.5px/1.2 var(--font); color: var(--ink-2); white-space: nowrap;
+  padding: 7px 13px 8px; border: 0; background: none; cursor: pointer;
+  font: 600 14px/1.2 var(--font); color: var(--ink-2); white-space: nowrap;
   border-bottom: 3px solid transparent; transition: color 0.15s var(--ease), border-color 0.15s var(--ease);
 }
 .cx-tab:hover { color: var(--navy); border-bottom-color: rgba(176, 138, 62, 0.35); }

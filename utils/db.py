@@ -124,6 +124,7 @@ class DuckDBManager:
         self._lock = threading.Lock()
         self._generation = 0  # bumped by switch(); thread cursors from an older root are replaced
         self._retired: list[duckdb.DuckDBPyConnection] = []
+        self._relations: dict[str, Any] = {}  # name -> DataFrame registered on every cursor (see set_relations)
         self._root = self._open(bootstrap)
 
     @property
@@ -158,8 +159,25 @@ class DuckDBManager:
             with self._lock:
                 cur = self._root.cursor()
                 self._local.generation = self._generation
+                relations = dict(self._relations)
+            for name, frame in relations.items():
+                cur.register(name, frame)
             self._local.cursor = cur
         return cur
+
+    def set_relations(self, relations: dict[str, Any]) -> None:
+        """Make in-memory DataFrames queryable by name on every cursor from now on (registered views, never written to the
+        database file), replacing any registered before, and forget cached results. Used for the linked-table rows
+        (models/table_links.py), which are worked out from the data being served."""
+        with self._lock:
+            self._relations = dict(relations)
+            self._generation += 1  # every thread opens a fresh cursor, with these registered
+        self.cache.clear()
+
+    @property
+    def relations(self) -> dict[str, Any]:
+        """The DataFrames registered by `set_relations` (name -> frame)."""
+        return dict(self._relations)
 
     def switch(self, database_path: PathLike) -> None:
         """Serve another database file from now on, and forget cached results.

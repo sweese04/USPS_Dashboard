@@ -4,8 +4,11 @@ The raw tables keep every number as printed (the analyst pages read those). An
 indicator picks one meaning out of them, say "share of bills paid by mail", and
 lists every place that meaning was printed: the table titles it ran under, the
 column names and the row names, which drift between editions ("Standard Mail"
-became "Marketing Mail" in 2017; FY2025 retitled E.1 "...in FY2025"). Each year
-takes the newest report's value, the same rule as Trends.
+became "Marketing Mail" in 2017). Each year takes the newest report's value, the
+same rule as Trends. Graphs that run into the redesigned FY2024/FY2025 reports name
+those reports' tables, and the older years reach them through the linked tables of
+`models/table_links.py` (renamed, or converted to per household per year), so a line
+here lists only the newest names; `load` passes each value's `link_how` through.
 
 The definitions below are the seed: version 1 of the published data stores them
 in `hds_indicators`, and from then on the Topics pages read that table
@@ -24,6 +27,7 @@ from typing import Any, Optional
 
 import polars as pl
 
+from models import table_links as TL
 from models.repository import VALUE_MEASURE, AnalyticsRepository, HdsFilters
 
 SEP = " › "
@@ -106,68 +110,63 @@ TOPICS = {
                                "These are not mail measures themselves, but they are the main forces behind the changes in every other topic, so they help explain the rest of the page.",
 }
 
-_BILL_PREFIXES = ("Method › ", "", "Account › ", "Years 2000 - 2016 (Recruitment Data) › ")
 _NET_PREFIXES = ("", "Type of Access › ")
 _NET_SUFFIXES = ("", " N/A N/A N/A N/A")
-_E1 = ("mail received and sent by households", "mail received and sent by households in fy2025", "mail sent and received by households")
-_FLOW_MEASURES = ("Received / Sent", "Received (Billions) / Sent (Billions)")
-# The all-mail total is printed on a row named after its year ("FY 2019 RPW Total", "PFY 2002 RPW Total*"). Within a report the
-# plain label is listed first, so it wins over the footnoted ones (FY2012 printed 159.9 and, footnoted, 159.6).
-_RPW_TOTALS = tuple(f"{p}FY {y} RPW Total{s}" for y in range(2026, 1999, -1) for p in ("", "P") for s in ("", "*", " *", "**", "***"))
-_SECTOR_MEASURES = ("Volume (Millions of Pieces)",)
 _CORR_NET = ("correspondence mail received and sent by type of internet access",)
-_ADVERT_MEASURES = ("Pieces per HH per Week", "Pieces | per HH per Week", "Pieces | per Household | per Week")
-# E.1 and Table 1.5 print the same national totals in billions, but E.1 tables from FY2013 on are headed "Millions of Pieces".
-_E1_UNITS_NOTE = ("These are national totals for all households together, not an average for one household. Some reports head this table "
-                  "\"Millions of Pieces\", but the same figures appear under \"Billions of Pieces\" in Table 1.5 and add up to the total in billions.")
+
+# Graphs whose older years are converted to the newest reports' layout (models/table_links.py).
+CONVERTED_NOTE = ("The FY2024 and FY2025 reports print these figures per household per year. Earlier reports printed national "
+                  "totals in billions of pieces, so those years are converted: each total is divided by the number of U.S. households "
+                  "that year (the count the reports print, or the Census Bureau's where no report printed one). Where a newer report "
+                  "printed a year again, its value is used. The Printed and converted tab shows every number as printed beside the "
+                  "value drawn, and how it was worked out.")
 
 INDICATORS: tuple[Indicator, ...] = (
     # -- Mail volume -------------------------------------------------------------------
     Indicator(
         "mail-by-market", "Mail volume", "Household mail by purpose",
-        "The total number of mail pieces that American households send and receive in a year, divided into five groups by what the mail is for.",
-        "Billions of pieces",
-        # Not the FY2024+ retitling ("...by mail market served"): it prints pieces per household and % changes instead.
-        ("household mail volume received and sent by market served", "household mail volume sent and received by market served"),
+        "The number of mail pieces an average American household sends and receives in a year, divided into five groups by what the mail is for.",
+        "Pieces per household per year", (TL.MARKET,),
         (
-            Line("Advertising", ("Advertising", "Advertising*")),
+            Line("Advertising", ("Advertising",)),
             Line("Transactions", ("Transactions",)),
             Line("Correspondence", ("Correspondence",)),
             Line("Packages", ("Packages",)),
             Line("Periodicals", ("Periodicals",)),
         ),
         note="\"Transactions\" means bills, statements, payments and other financial mail. \"Correspondence\" means personal, social "
-             "and business letters and cards. Starting with the FY2024 report, this table is printed per household instead of in "
-             "billions of pieces, which can't be joined to the earlier totals, so every line on this graph ends at 2023.",
+             "and business letters and cards. " + CONVERTED_NOTE + " The FY2025 report restated 2015 and 2020 several percent higher "
+             "than the reports of those years, and its value is the one used.",
     ),
     Indicator(
         "mail-received", "Mail volume", "Mail households receive",
-        "The number of mail pieces all American households together receive in a year, in billions, broken down by the class of mail the Postal Service used to deliver it.",
-        "Billions of pieces", _E1,
+        "The number of mail pieces an average American household receives in a year, broken down by the class of mail the Postal Service used to deliver it.",
+        "Pieces per household per year", (TL.FCM_RECEIVED, TL.MM_COMMERCIAL, TL.MM_NONPROFIT, TL.PERIODICALS_RECEIVED, TL.PACKAGES_RECEIVED),
         (
-            Line("First-Class Mail", ("First-Class Mail", "First-Class:"), ("Received",)),
-            Line("Marketing Mail (commercial)", ("Marketing Mail-Regular", "Standard Regular Mail"), ("Received",)),
-            Line("Marketing Mail (nonprofit)", ("Marketing Mail Nonprofit", "Standard Nonprofit Mail"), ("Received",)),
-            Line("Periodicals", ("Periodicals",), ("Received",)),
-            Line("Packages", ("Package & Shipping Services", "Package & Shipping Services *", "Packages & Shipping Services*",
-                              "Package Services**", "Packages"), ("Received",)),
+            Line("First-Class Mail", (TL.ALL,), title_keys=(TL.FCM_RECEIVED,)),
+            Line("Marketing Mail (commercial)", (TL.ALL,), title_keys=(TL.MM_COMMERCIAL,)),
+            Line("Marketing Mail (nonprofit)", (TL.ALL,), title_keys=(TL.MM_NONPROFIT,)),
+            Line("Periodicals", (TL.ALL,), title_keys=(TL.PERIODICALS_RECEIVED,)),
+            Line("Packages", (TL.ALL,), title_keys=(TL.PACKAGES_RECEIVED,)),
         ),
-        note="The Postal Service renamed Standard Mail to Marketing Mail in 2017. The rows printed under each name are joined "
-             "into a single line, so the series runs unbroken across the change. " + _E1_UNITS_NOTE,
+        note="The Postal Service renamed Standard Mail to Marketing Mail in 2017; both names are joined into one line. " + CONVERTED_NOTE
+             + " The FY2025 report prints only periodicals and packages by class, so the First-Class and Marketing Mail lines end in 2024.",
     ),
     Indicator(
         "household-share-of-mail", "Mail volume", "How much mail involves households",
         "All the mail the Postal Service handles in a year, next to the part of it that households send or receive, in billions of pieces.",
-        "Billions of pieces", _E1,
+        "Billions of pieces", (TL.FLOWS_25,),
         (
-            Line("All mail (Postal Service total)", _RPW_TOTALS, _FLOW_MEASURES),
-            Line("Mail received or sent by households", ("Total Mail Received and Sent by Households",
-                                                         "Total Mail Received and Sent by Households *"), _FLOW_MEASURES),
-            Line("Household to household", ("Household to Household", "Household-to-Household"), _FLOW_MEASURES),
+            Line("All mail (Postal Service total)", ("Total USPS Mail",), (TL.FLOWS_25_MEASURE,)),
+            Line("Mail received or sent by households", ("Total Household Mail",), (TL.FLOWS_25_MEASURE,)),
+            Line("Household to household", ("Household to Household",), (TL.FLOWS_25_MEASURE,)),
         ),
         note="The all-mail total is the Postal Service's own count of every piece it handled (its Revenue, Pieces and Weight "
              "report), printed in the Household Diary Study for comparison. The household total starts in 2007, the first year "
-             "the reports printed it in this form. The reports loaded here don't print this table for 2011 or 2021, so those years are missing from every line.",
+             "the reports printed it in this form. The FY2024 and FY2025 reports print these totals in a new table; the years before "
+             "come from the old one (\"Mail Received and Sent by Households\"), unchanged. The household-to-household figure jumps from "
+             "1.8 billion in 2023 to 2.5 billion in 2024, when the redesigned survey began, so compare the years on either side with care. "
+             "No report printed this table for 2011 or 2021.",
     ),
     # -- Correspondence ----------------------------------------------------------------
     Indicator(
@@ -187,18 +186,18 @@ INDICATORS: tuple[Indicator, ...] = (
     ),
     Indicator(
         "correspondence-by-sector", "Correspondence", "Who writes to whom",
-        "First-Class correspondence by who sends it and who receives it: households writing to each other, households writing "
-        "to organizations, and organizations writing to households, in millions of pieces a year.",
-        "Millions of pieces", ("first class correspondence mail sent and received by sector",),
+        "Correspondence by who sends it and who receives it: households writing to each other, households writing to "
+        "organizations, and organizations writing to households, in pieces per household per year.",
+        "Pieces per household per year", (TL.CORRESPONDENCE_FLOW,),
         (
-            Line("Organizations to households", ("Sector › Non-household to household", "Sector › NHH to HH"), _SECTOR_MEASURES),
-            Line("Household to household", ("Sector › Household to household", "Sector › HH to HH"), _SECTOR_MEASURES),
-            Line("Households to organizations", ("Sector › Household to non-household", "Sector › HH to NHH"), _SECTOR_MEASURES),
+            Line("Organizations to households", ("Non-household to household",)),
+            Line("Household to household", ("Household to household",)),
+            Line("Households to organizations", ("Household to non-household",)),
         ),
         note="\"Organizations\" covers businesses, government and other groups (the reports call them non-households). The "
-             "organizations-to-households line jumps in 2013 and again in 2015. The reports don't explain the jumps, which look more "
-             "like a change in how this mail was counted than a real surge, so compare the years on either side of them with care. "
-             "The table was last printed in the FY2020 report.",
+             "organizations-to-households line jumps in 2013 and again in 2015, which looks more like a change in how this mail was "
+             "counted than a real surge. " + CONVERTED_NOTE + " The old table (First-Class correspondence by sector, in millions of "
+             "pieces) was last printed in FY2020, so 2021 to 2023 are missing; the FY2025 report restated 2015 and 2020.",
     ),
     Indicator(
         "correspondence-by-internet", "Correspondence", "Correspondence in online and offline homes",
@@ -218,61 +217,100 @@ INDICATORS: tuple[Indicator, ...] = (
     # -- Bills & payments --------------------------------------------------------------
     Indicator(
         "bills-paid-by-method", "Bills & payments", "How bills get paid",
-        "Out of every bill payment households make, the percentage made by each method, such as by mail, online or by automatic bank deduction.",
-        "Percent of bill payments", ("shares of bills paid by method",),
+        "Out of every bill payment households make, the percentage made by mail, electronically, or in person or by telephone.",
+        "Percent of bill payments", (TL.BILL_SHARES,),
+        (
+            Line("Mail", ("Mail",), (TL.BILL_SHARES_MEASURE,)),
+            Line("Electronic", ("Electronic",), (TL.BILL_SHARES_MEASURE,)),
+            Line("In person or by phone", ("In-Person or Telephone",), (TL.BILL_SHARES_MEASURE,)),
+        ),
+        percent=True,
+        note="These are the groups the FY2025 report uses. \"Electronic\" is online payment (computer, phone or other device) plus "
+             "automatic bank deductions and automatic credit card charges; for the years before the reports printed it, it is the "
+             "sum of those methods. The FY2025 report counts electronic payments a few points lower than the FY2024 report did "
+             "(73% against 76% for 2020), so part of the fall from 2024 to 2025 comes from the new survey. "
+             "\"How bills get paid, method by method\" shows the separate methods up to 2024.",
+    ),
+    Indicator(
+        "bills-paid-by-method-detail", "Bills & payments", "How bills get paid, method by method",
+        "Out of every bill payment households make, the percentage made each way: by mail, by automatic deduction from a bank "
+        "account, online from a computer or a mobile phone, in person, by telephone, or by automatic credit card charge.",
+        "Percent of bill payments", (TL.BILLS_PAID,),
         tuple(
-            Line(name, aliases(label, _BILL_PREFIXES), (VALUE_MEASURE, "Years 2000 - 2016 (Recruitment Data)"))
-            for name, label in (
-                ("Mail", "Mail"), ("Automatic bank deduction", "Auto Deduction from Bank"),
-                ("Online (computer)", "Internet using a Computer"), ("Online (mobile phone)", "Internet using Mobile Phone"),
-                ("In person", "In Person"), ("Telephone", "Telephone"), ("Credit card", "Credit Card"),
+            Line(name, (row,))
+            for name, row in (
+                ("Mail", "Mail"), ("Automatic bank deduction", "Automatic Deduction or Debit Charge"),
+                ("Online (computer)", "Computer"), ("Online (mobile phone)", "Mobile"),
+                ("In person", "In Person"), ("Telephone", "Phone"), ("Credit card", "Automatic Credit Charge"),
             )
         ),
         percent=True,
+        note="The separate methods as the reports printed them up to FY2024 (Appendix Table A-6 there; the same table under its "
+             "old name, \"Shares of Bills Paid by Method\", before). The FY2025 report prints only the three groups on \"How bills "
+             "get paid\", so every line here ends in 2024.",
     ),
     Indicator(
         "households-paying-by-mail", "Bills & payments", "Households using each payment method",
+        "The percentage of households that pay at least some of their bills by mail, electronically, or in person or by phone. A household that uses several methods is counted under each one, so the lines can add up to more than 100%.",
+        "Percent of households", (TL.HOUSEHOLD_METHODS_25,),
+        (
+            Line("Mail", ("All Households › Mail",), ("All Households",)),
+            Line("Electronic", ("All Households › Electronic1",), ("All Households",)),
+            Line("In person or by phone", ("All Households › Telephone call or in-person",), ("All Households",)),
+        ),
+        percent=True,
+        note="These are the groups the FY2025 report uses (its Appendix Table A-10). A household that pays one bill online and "
+             "another automatically is one electronic household, so the electronic line can't be added up from the separate "
+             "methods: it starts in 2014, the first year a report printed it. The in-person-or-phone group was printed only by "
+             "FY2025, for 2015, 2020 and 2025. \"Households using each payment method, method by method\" shows the separate methods up to 2024.",
+    ),
+    Indicator(
+        "households-paying-by-method-detail", "Bills & payments", "Households using each payment method, method by method",
         "The percentage of households that pay at least some of their bills with each method. A household that uses several methods is counted under each one, so the lines can add up to more than 100%.",
-        "Percent of households", ("shares of households using method of paying bills",),
+        "Percent of households", (TL.HOUSEHOLD_METHODS,),
         tuple(
-            Line(name, aliases(label, _BILL_PREFIXES), (VALUE_MEASURE, "Years 2000 - 2016 (Recruitment Data)"))
-            for name, label in (
-                ("Mail", "Mail"), ("Automatic bank deduction", "Auto Deduction from Bank Account"),
-                ("Online (computer)", "Internet using a Computer"), ("In person", "In Person"), ("Telephone", "Telephone"),
+            Line(name, (row,))
+            for name, row in (
+                ("Mail", "Mail"), ("Automatic bank deduction", "Automatic Deduction or Debit Charge"),
+                ("Online (computer)", "Computer"), ("In person", "In Person"), ("Telephone", "Phone"),
             )
         ),
         percent=True,
+        note="The separate methods as the reports printed them up to FY2024 (Appendix Table A-7 there; \"Shares of Households Using "
+             "Method of Paying Bills\" before). The FY2025 report prints only three groups, so every line here ends in 2024.",
     ),
     Indicator(
         "bills-by-industry", "Bills & payments", "Bills received by industry",
-        "The number of bills and statements households receive by mail in a year, in millions, grouped by the kind of company or organization that sends them.",
-        "Millions of bills", ("bill and statement volumes by industry",),
+        "The number of bills an average household receives by mail in a year, grouped by the kind of company or organization that sends them.",
+        "Bills per household per year", (TL.INDUSTRY_25,),
         tuple(
-            Line(name, rows, ("Volumes | Bills (Millions)", "Bills (Millions)"))
-            for name, rows in (
-                ("Credit cards", ("Financial › Credit Card",)),
-                ("Medical & professional", ("Service › Medical and Other Professional",)),
-                ("Banks & credit unions", ("Financial › Bank, S&L, Credit Union",)),
-                ("Insurance", ("Financial › Insurance Company",)),
-                ("Government", ("Service › Government",)),
-                ("Mortgage & real estate", ("Financial › Real Estate/Mortgage", "Financial › Real estate/Mortgage")),
+            Line(name, (row,))
+            for name, row in (
+                ("Credit cards", "Financial › Credit card"), ("Medical & professional", "Service › Medical"),
+                ("Banks & credit unions", "Financial › Bank, S&L, Credit Union"), ("Insurance", "Financial › Insurance Company"),
+                ("Government", "Service › Government"), ("Mortgage & real estate", "Financial › Real Estate/Mortgage"),
             )
         ),
+        note=CONVERTED_NOTE.replace("billions", "millions") + " The FY2025 report no longer prints banks, government or mortgage "
+             "companies separately (it folds them into wider groups), so those lines end in 2024, or 2023 for mortgages.",
     ),
     # -- Advertising -------------------------------------------------------------------
     Indicator(
         "advertising-received", "Advertising", "Advertising mail per household",
-        "The number of advertising pieces a typical household receives in an average week, broken down by the class of mail that carries them.",
-        "Pieces per household per week",
-        ("advertising mail by mail classification", "advertising mail by mail classification pieces per household per week"),
+        "The number of advertising pieces a typical household receives in a year, broken down by the class of mail that carries them.",
+        "Pieces per household per year", (TL._ADVERT_KEY,),
         (
-            Line("All advertising", ("Total Advertising",), _ADVERT_MEASURES),
-            Line("Marketing Mail", ("Marketing Mail", "Standard Mail"), _ADVERT_MEASURES),
-            Line("First-Class advertising", ("First-Class Advertising",), _ADVERT_MEASURES),
-            Line("Unaddressed", ("Unaddressed Mail",), _ADVERT_MEASURES),
+            Line("All advertising", ("Total Advertising",)),
+            Line("Marketing Mail", ("Marketing Mail Advertising",)),
+            Line("First-Class advertising", ("First-Class Mail Advertising",)),
+            Line("Unaddressed", ("Other › Unaddressed Mail",)),
         ),
-        note="The Postal Service renamed Standard Mail to Marketing Mail in 2017. The rows printed under each name are joined "
-             "into a single line. \"Unaddressed\" mail is advertising delivered to every address on a route without a name on it.",
+        note="The Postal Service renamed Standard Mail to Marketing Mail in 2017; both names are joined into one line. "
+             "\"Unaddressed\" mail is advertising delivered to every address on a route without a name on it. From FY2024 the reports "
+             "print advertising per household per year (FY2024's Appendix Table A-10 goes back to 2014). For earlier years the "
+             "national totals in billions are divided by the number of households, and where only the weekly figure was printed it "
+             "is multiplied by 52. The reports' own yearly figures run about 5% above 52 times their weekly ones, so treat the step "
+             "between converted and printed years with care; the Printed and converted tab shows both.",
     ),
     Indicator(
         "advertising-treatment", "Advertising", "What households do with advertising mail",
@@ -306,23 +344,22 @@ INDICATORS: tuple[Indicator, ...] = (
     # -- Periodicals -------------------------------------------------------------------
     Indicator(
         "periodicals-received", "Periodicals", "Periodicals households receive",
-        "The number of magazines, newspapers and newsletters all American households together receive by mail in a year, in billions of pieces.",
-        "Billions of pieces", _E1,
-        (Line("Periodicals", ("Periodicals",), ("Received",)),),
-        note=_E1_UNITS_NOTE,
+        "The number of magazines, newspapers and newsletters an average American household receives by mail in a year.",
+        "Pieces per household per year", (TL.PERIODICALS_RECEIVED,),
+        (Line("Periodicals", (TL.ALL,)),),
+        note=CONVERTED_NOTE,
     ),
     Indicator(
         "periodicals-by-type", "Periodicals", "Magazines and newspapers by mail",
-        "The number of periodicals households receive by mail in a year, in billions of pieces, in total and for magazines and "
-        "newspapers separately.",
-        "Billions of pieces", ("periodical type received",),
+        "The number of periodicals an average household receives by mail in a year, in total and for magazines and newspapers separately.",
+        "Pieces per household per year", (TL.PERIODICAL_TYPE,),
         (
-            Line("All periodicals", ("Unclassified › Total Periodicals",), ("Volume (Billions)", "Volume (Billions) Volume")),
-            Line("Magazines", ("Magazines",), ("Volume (Billions)", "Volume (Billions) Volume")),
-            Line("Newspapers", ("Newspapers", "Newspaper"), ("Volume (Billions)", "Volume (Billions) Volume")),
+            Line("All periodicals", ("Total Periodicals",)),
+            Line("Magazines", ("Magazines",)),
+            Line("Newspapers", ("Newspapers",)),
         ),
         note="Newsletters and unclassified periodicals make up the rest of the total. The table was first printed in the FY2007 "
-             "report, and the reports loaded here don't print it for 2011, 2016 or 2021.",
+             "report, and no report printed it for 2011, 2016 or 2021. " + CONVERTED_NOTE,
     ),
     Indicator(
         "periodicals-by-internet", "Periodicals", "Periodicals in online and offline homes",
@@ -340,11 +377,11 @@ INDICATORS: tuple[Indicator, ...] = (
     # -- Packages ----------------------------------------------------------------------
     Indicator(
         "packages-received", "Packages", "Packages households receive",
-        "The number of packages all American households together receive through the Postal Service in a year, in billions.",
-        "Billions of pieces", _E1,
-        (Line("Packages", ("Package & Shipping Services", "Package & Shipping Services *", "Packages & Shipping Services*",
-                           "Package Services**", "Packages"), ("Received",)),),
-        note=_E1_UNITS_NOTE,
+        "The number of packages an average American household receives through the Postal Service in a year.",
+        "Packages per household per year", (TL.PACKAGES_RECEIVED,),
+        (Line("Packages", (TL.ALL,)),),
+        note=CONVERTED_NOTE + " For 2014 to 2019 the converted totals run about 6% above the figures FY2024 printed for the "
+             "same years; the printed figures are the ones used.",
     ),
     Indicator(
         "packages-by-service", "Packages", "Packages received by service",
@@ -405,13 +442,14 @@ INDICATORS: tuple[Indicator, ...] = (
     Indicator(
         "online-shopping", "Households & technology", "Households shopping online",
         "The percentage of households that bought at least one thing online during the month before they were surveyed.",
-        "Percent of households",
-        ("number of purchases made over the internet over the past month percent of households",),
-        (Line("Made an online purchase", ("All Households › None",), complement=True),),
+        "Percent of households", (TL.PURCHASES,),
+        (Line("Made an online purchase", ("All Households › None",), ("All Households",), complement=True),),
         percent=True,
         note="The reports print the share of households that made no online purchases, so this line is worked out as 100% "
-             "minus that figure. Reports after FY2018 changed the layout of this table (the year moved into each column name), and "
-             "the later values can't be read back consistently, so the line stops at 2018 rather than risk showing wrong numbers.",
+             "minus that figure. The FY2024 report (Appendix Table A-9) prints every year from 2014 to 2024, and its values are the "
+             "ones used. For 2014 to 2018 it gives 5 to 8 points more online shoppers than the reports of those years did, so the "
+             "line steps up between 2013, the last year taken from the older table, and 2014. The FY2025 report has no table on "
+             "online shopping, so the line ends in 2024.",
     ),
 )
 
@@ -426,18 +464,18 @@ ABOUT: dict[str, dict[str, str]] = {
         "why": "This is the widest view of household mail in the reports, so it is the best place to start. It shows how large each "
                "kind of mail is compared with the others, and which kinds have grown or shrunk over time. The other topics on this "
                "page each zoom in on one of these markets.",
-        "read": "Each line is one market, measured in billions of pieces per year. Compare the heights of the lines to see which "
-                "markets are largest, and follow their slopes to see which way each is heading. A falling line means households are "
-                "handling less of that kind of mail; it does not by itself say why.",
+        "read": "Each line is one market, measured in pieces per household per year (what an average household sends and receives). "
+                "Compare the heights of the lines to see which markets are largest, and follow their slopes to see which way each is "
+                "heading. A falling line means households are handling less of that kind of mail; it does not by itself say why.",
     },
     "mail-received": {
-        "what": "The total number of pieces all American households receive over a year, in billions, split by the class of mail the "
-                "Postal Service used to deliver them: First-Class Mail, commercial and nonprofit Marketing Mail, Periodicals, and packages.",
+        "what": "The number of pieces an average American household receives over a year, split by the class of mail the Postal "
+                "Service used to deliver them: First-Class Mail, commercial and nonprofit Marketing Mail, Periodicals, and packages.",
         "why": "This shows what is arriving in the nation's mailboxes, class by class. Mail classes matter because each one has its "
                "own prices and rules, so this view connects what households receive to how the Postal Service itself counts mail.",
-        "read": "Each line is one class of mail, in billions of pieces a year across all households. These are national totals, so "
-                "they rise and fall partly because the number of households changes. A line near the top is the class households "
-                "receive most. Where lines cross, one class has overtaken another as a larger part of household mail.",
+        "read": "Each line is one class of mail, in pieces a year for an average household. Because these are per household, they "
+                "don't rise just because there are more households. A line near the top is the class households receive most. Where "
+                "lines cross, one class has overtaken another as a larger part of household mail.",
     },
     "household-share-of-mail": {
         "what": "Three totals for each year, in billions of pieces: every piece of mail the Postal Service handled, the part of that "
@@ -462,7 +500,7 @@ ABOUT: dict[str, dict[str, str]] = {
     "correspondence-by-sector": {
         "what": "First-Class correspondence, meaning letters, cards and notes rather than bills or advertising, split by direction: "
                 "mail organizations send to households, mail households send to each other, and mail households send to "
-                "organizations. The numbers are national totals in millions of pieces.",
+                "organizations. The numbers are pieces per household per year.",
         "why": "Correspondence is not only personal. Much of it is businesses, governments and charities writing to people, such as "
                "account notices, letters from a doctor or thank-you letters. Splitting it by direction shows which kinds of "
                "letter-writing are holding up and which are disappearing.",
@@ -480,14 +518,24 @@ ABOUT: dict[str, dict[str, str]] = {
                 "the household, so it usually differs less between the two groups.",
     },
     "bills-paid-by-method": {
-        "what": "Of all the bill payments households make, the percentage made each way: by mail, by automatic deduction from a bank "
-                "account, online from a computer or a mobile phone, in person, by telephone, or by credit card.",
+        "what": "Of all the bill payments households make, the percentage made by mail, electronically (online, or by automatic bank "
+                "deduction or credit card charge), and in person or by telephone: the three groups the newest report uses.",
         "why": "Paying bills by mail has long been one of the most important everyday uses of First-Class Mail, because each payment "
                "usually means an envelope and a stamp. Watching how the share of payments made by mail changes is one of the clearest "
                "ways to see electronic payment replacing the mail.",
         "read": "The lines are shares of the same total, so at any year they add up to roughly 100%. When one line rises, others must "
-                "fall. Look for the year where the mail line is crossed by the online or automatic lines: that is when electronic "
-                "payment became more common than paying by mail.",
+                "fall. Look for the year where the electronic line crosses the mail line: that is when electronic payment became "
+                "more common than paying by mail.",
+    },
+    "bills-paid-by-method-detail": {
+        "what": "Of all the bill payments households make, the percentage made each way: by mail, by automatic deduction from a bank "
+                "account, online from a computer or a mobile phone, in person, by telephone, or by automatic credit card charge.",
+        "why": "The newest report groups payment methods into three, which hides how quickly mobile payment grew and how automatic "
+               "payments took over from paying online by computer. This graph keeps the separate methods, as the reports printed "
+               "them up to 2024, beside the grouped graph.",
+        "read": "The lines are shares of the same total, so at any year they add up to roughly 100%. When one line rises, others must "
+                "fall. Look for the year where the mail line is crossed by the online or automatic lines: that is when each of those "
+                "methods became more common than paying by mail.",
     },
     "households-paying-by-mail": {
         "what": "The percentage of households that pay at least some of their bills with each method. Unlike the graph of payment "
@@ -500,23 +548,31 @@ ABOUT: dict[str, dict[str, str]] = {
                 "stays high while the share of payments made by mail falls means households still pay some bills by mail, just fewer "
                 "of them.",
     },
+    "households-paying-by-method-detail": {
+        "what": "The percentage of households that pay at least some of their bills with each method, method by method: mail, "
+                "automatic bank deduction, online from a computer, in person, and by telephone.",
+        "why": "The newest report groups methods into three. This graph keeps the separate methods, as the reports printed them up to "
+               "2024, so you can see which ones households took up and which they dropped.",
+        "read": "Each line is the share of households using one method, so the lines can add up to more than 100%. Compare the mail "
+                "line with the automatic and online lines to see when other methods became more widespread than paying by mail.",
+    },
     "bills-by-industry": {
-        "what": "The number of bills and statements households receive by mail each year, in millions, grouped by the kind of "
+        "what": "The number of bills an average household receives by mail each year, grouped by the kind of "
                 "organization that sends them: credit card companies, medical and other professionals, banks and credit unions, "
                 "insurance companies, government, and mortgage and real-estate companies.",
         "why": "Some industries moved their customers to paperless statements much faster than others. Splitting bills by sender "
                "shows where mailed bills are holding up and where they are disappearing, which helps explain the overall decline in "
                "transaction mail.",
-        "read": "Each line is one industry, in millions of mailed bills per year. A steep fall usually marks an industry that pushed "
+        "read": "Each line is one industry, in mailed bills per household per year. A steep fall usually marks an industry that pushed "
                 "customers toward online statements. A flatter line marks senders whose customers, or rules, still favor paper.",
     },
     "advertising-received": {
-        "what": "The average number of advertising pieces a household receives in a week, in total and by the class of mail that "
+        "what": "The average number of advertising pieces a household receives in a year, in total and by the class of mail that "
                 "carries it: Marketing Mail, advertising sent by First-Class Mail, and unaddressed mail delivered to every address on "
                 "a route.",
         "why": "Advertising is the largest part of household mail by volume, so changes in advertising drive changes in the mail stream "
-               "as a whole. Measuring it per household per week matches how people actually experience it: as the pile of catalogs, "
-               "flyers and offers that arrives in an ordinary week.",
+               "as a whole. Measuring it per household matches how people actually experience it: as the pile of catalogs, flyers and "
+               "offers that arrives at one home.",
         "read": "The \"All advertising\" line is the total, and the other lines are parts of it. Compare each part with the total to "
                 "see which kind of mail carries most advertising, and watch whether the total moves with Marketing Mail, which is "
                 "usually the largest part.",
@@ -542,14 +598,14 @@ ABOUT: dict[str, dict[str, str]] = {
                 "a response. Small year-to-year movements are normal for survey answers, so look for changes that last several years.",
     },
     "periodicals-received": {
-        "what": "The total number of magazines, newspapers and newsletters all American households receive by mail in a year, in billions of pieces.",
+        "what": "The number of magazines, newspapers and newsletters an average American household receives by mail in a year.",
         "why": "Periodicals were once a staple of household mail. Their decline shows how reading has moved from print to websites, "
                "apps and digital subscriptions, and it affects the publishers and printers who depend on mailed copies.",
-        "read": "A single line in billions of pieces a year across all households. Follow its slope to see how fast mailed reading "
+        "read": "A single line in pieces a year for an average household. Follow its slope to see how fast mailed reading "
                 "material is declining, and compare it with the other classes on the \"Mail households receive\" graph.",
     },
     "periodicals-by-type": {
-        "what": "The total number of periodicals households receive by mail each year, in billions of pieces, along with the two "
+        "what": "The number of periodicals an average household receives by mail each year, along with the two "
                 "largest kinds, magazines and newspapers.",
         "why": "Magazines and newspapers have followed different paths as reading moved online. Most newspapers reach homes "
                "through their own carriers rather than the mail, while magazines have long been a mainstay of mail delivery. This "
@@ -566,11 +622,11 @@ ABOUT: dict[str, dict[str, str]] = {
                 "fewer periodicals by mail. Bear in mind that internet access also tracks age and income, which affect reading habits too.",
     },
     "packages-received": {
-        "what": "The total number of packages all American households receive through the Postal Service in a year, in billions.",
+        "what": "The number of packages an average American household receives through the Postal Service in a year.",
         "why": "Packages are the part of household mail that has grown rather than shrunk, mainly because of online shopping. This "
-               "graph shows that growth across all households, so it can be compared directly with the decline of letters, bills "
+               "graph shows that growth for an average household, so it can be compared directly with the decline of letters, bills "
                "and periodicals.",
-        "read": "A single line in billions of packages a year across all households. A rising line means more Postal Service "
+        "read": "A single line in packages a year for an average household. A rising line means more Postal Service "
                 "deliveries reaching homes. It counts only packages the Postal Service delivered, not those carried by private couriers.",
     },
     "packages-by-service": {
@@ -619,7 +675,10 @@ ABOUT: dict[str, dict[str, str]] = {
 BY_ID = {ind.id: ind for ind in INDICATORS}
 REMOVED = "removed"  # key marking a tombstone row in hds_indicators (see `tombstone`)
 SEED_CHANGE = "v1"  # the change id version 1 stores the built-in graphs under (models/publishing.start_history)
-EMPTY_SCHEMA = {"data_year": pl.Int32, "line": pl.Utf8, "value": pl.Float64, "report_id": pl.Utf8, "table_number": pl.Utf8}
+EMPTY_SCHEMA = {"data_year": pl.Int32, "line": pl.Utf8, "value": pl.Float64, "report_id": pl.Utf8, "table_number": pl.Utf8,
+                "printed": pl.Float64, "link_how": pl.Utf8, "link_units": pl.Utf8, "link_hh_report": pl.Utf8, "link_hh_table": pl.Utf8}
+COLUMNS = list(EMPTY_SCHEMA)
+_LINK_TEXT = ("link_how", "link_units", "link_hh_report", "link_hh_table")
 
 
 def about(indicator: Indicator) -> dict[str, str]:
@@ -671,7 +730,9 @@ def find(repo: AnalyticsRepository, indicator_id: Optional[str]) -> Optional[Ind
 
 
 def load(repo: AnalyticsRepository, ind: Indicator, filters: HdsFilters = HdsFilters()) -> pl.DataFrame:
-    """Long frame: data_year, line, value, report_id, table_number (one row per shown line and year)."""
+    """Long frame, one row per shown line and year: data_year, line, value (as drawn), report_id and table_number (where it
+    was printed), printed (the number as printed, before any conversion or complement), and for values carried over from
+    an older table (models/table_links.py) link_how, link_units and the household count's report and table."""
     frames: dict[str, pl.DataFrame] = {}
     for line in ind.lines:
         if line.op:
@@ -679,11 +740,18 @@ def load(repo: AnalyticsRepository, ind: Indicator, filters: HdsFilters = HdsFil
         else:
             df = repo.get_stitched_series(list(line.title_keys or ind.title_keys), list(line.measures), list(line.rows), filters)
             if not df.is_empty():
+                df = df.with_columns(pl.lit(None, pl.Utf8).alias(c) for c in _LINK_TEXT if c not in df.columns)
+                if "link_value" not in df.columns:
+                    df = df.with_columns(pl.lit(None, pl.Float64).alias("link_value"))
+                df = df.with_columns(pl.coalesce("link_value", "value").alias("printed"))
                 if line.complement:
-                    df = df.with_columns((100 - pl.col("value")).alias("value"))
-                df = df.select("data_year", pl.lit(line.name).alias("line"), "value", "report_id", "table_number")
+                    df = df.with_columns((100 - pl.col("value")).alias("value"),
+                                         (pl.coalesce("link_how", pl.lit("")) + pl.lit(" Drawn as 100 minus the printed share.")).str.strip_chars()
+                                         .alias("link_how"))
+                df = df.select("data_year", pl.lit(line.name).alias("line"), "value", "report_id", "table_number", "printed", "link_how",
+                               "link_units", "link_hh_report", "link_hh_table")
         if df is not None and not df.is_empty():
-            frames[line.name] = df
+            frames[line.name] = df.cast({k: v for k, v in EMPTY_SCHEMA.items() if k in df.columns})
     parts = [frames[line.name] for line in ind.lines if not line.hidden and line.name in frames]
     if not parts:
         return pl.DataFrame(schema=EMPTY_SCHEMA)
@@ -691,11 +759,12 @@ def load(repo: AnalyticsRepository, ind: Indicator, filters: HdsFilters = HdsFil
 
 
 def _combine(line: Line, frames: dict[str, pl.DataFrame]) -> Optional[pl.DataFrame]:
-    """`line.op` over the years every input line has; sources are the first input's."""
+    """`line.op` over the years every input line has; sources (and link details) are the first input's."""
     inputs = [frames[name] for name in line.of if name in frames]
     if len(inputs) < (1 if line.op == "sum" else 2) or len(inputs) < len(line.of):
         return None
-    joined = inputs[0].select("data_year", "report_id", "table_number", pl.col("value").alias("v0"))
+    joined = inputs[0].select("data_year", "report_id", "table_number", "link_how", "link_units", "link_hh_report", "link_hh_table",
+                              pl.col("value").alias("v0"))
     for i, df in enumerate(inputs[1:], start=1):
         joined = joined.join(df.select("data_year", pl.col("value").alias(f"v{i}")), on="data_year", how="inner")
     cols = [pl.col(f"v{i}") for i in range(len(inputs))]
@@ -709,8 +778,9 @@ def _combine(line: Line, frames: dict[str, pl.DataFrame]) -> Optional[pl.DataFra
         value = pl.when(cols[1] != 0).then(100 * cols[0] / cols[1])
     else:
         return None
-    return (joined.with_columns(value.alias("value")).drop_nulls("value")
-            .select("data_year", pl.lit(line.name).alias("line"), "value", "report_id", "table_number").sort("data_year"))
+    return (joined.with_columns(value.alias("value")).drop_nulls("value").with_columns(pl.lit(None, pl.Float64).alias("printed"))
+            .select("data_year", pl.lit(line.name).alias("line"), "value", "report_id", "table_number", "printed", "link_how", "link_units",
+                    "link_hh_report", "link_hh_table").sort("data_year"))
 
 
 def with_id(ind: Indicator, taken: set[str]) -> Indicator:

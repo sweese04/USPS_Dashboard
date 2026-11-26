@@ -37,6 +37,8 @@ from models.publishing import DataService, start_history
 from models.repository import AnalyticsRepository, HdsFilters
 from models.documents import DocumentStore
 from models.library import LibraryStore
+from models.dashboard_layout import LayoutStore
+from models.insights import InsightService
 from models.retention import prune_uploads
 from models.sources import SourceLibrary
 from models.requests import RequestStore
@@ -149,6 +151,8 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     data = DataService(db, versions, RequestStore(paths.workspace, audit=activity), repo, audit=activity, imports_dir=paths.uploads / "imports")
     documents = DocumentStore(paths.workspace, paths.uploads / "published", audit=activity)  # the Report Library
     library = LibraryStore(paths.workspace, paths.uploads / "library", quota_bytes=cfg.library_quota_mb * 1024 * 1024, audit=activity)
+    layouts = LayoutStore(paths.workspace, audit=activity)  # each person's own Dashboard
+    insights = InsightService(paths.versions.parent / "insights", repo, version=lambda: data.version)  # Trends → Insights
     pruned = prune_uploads(paths.uploads, cfg.uploads_retention_days)  # old upload copies and AI chat attachments (not My files)
     if pruned:
         activity.record("uploads pruned", category="security", username="system",
@@ -173,7 +177,8 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     sources_view.init_app(app, SourceLibrary(paths.pdfs, repo, documents=documents))  # /source-pdf, /library/<id>/pdf, downloads
     viewer_route.init_app(app)  # /pdfjs/: the PDF.js viewer the /viewer page embeds (sign-in needed)
     app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads, cx_library=library, cx_documents=documents,
-                                 cx_imports=paths.uploads / "imports", cx_proposals=ProposalStore())  # the assistant's prepared changes
+                                 cx_imports=paths.uploads / "imports", cx_proposals=ProposalStore(),  # the assistant's prepared changes
+                                 cx_layouts=layouts, cx_insights=insights)
     app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
         permission = required_permission(page)  # checked on the server for the page and each of its callbacks
@@ -190,6 +195,8 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     )
 
     warm_cache(repo)
+    if cfg.insights_on_start:
+        insights.ensure()  # scans every series in the background, once per data version
     app.layout = partial(build_shell, cfg, repo)  # callable: filter options refresh on reload
     register_shell_callbacks(app, data, repo)
 
@@ -206,6 +213,8 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     app.audit = activity
     app.data = data
     app.library = library
+    app.layouts = layouts
+    app.insights = insights
     app.documents = documents
     app.sources = app.server.extensions["cx_sources"]
     activity.record("server started", category="security", username="system", detail={"data": cfg.data_mode, "version": data.version})

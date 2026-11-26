@@ -58,8 +58,11 @@ class DefinitionTest(unittest.TestCase):
         self.assertEqual(topics, sorted(topics, key=list(ind.TOPICS).index), "each added graph sits with its own topic")
 
     def test_every_topic_has_three_graphs(self):
+        """Three per topic, plus the two method-by-method companions of the bill-payment graphs (the FY2025 report merged the
+        methods into three groups; the separate methods are kept beside them)."""
+        extra = {"Bills & payments": 2}
         for topic in ind.TOPICS:
-            self.assertEqual(sum(i.topic == topic for i in ind.INDICATORS), 3, topic)
+            self.assertEqual(sum(i.topic == topic for i in ind.INDICATORS), 3 + extra.get(topic, 0), topic)
 
     def test_aliases(self):
         self.assertEqual(ind.aliases("Mail", ("Method › ", "")), ("Method › Mail", "Mail"))
@@ -106,18 +109,34 @@ class LiveDataTest(unittest.TestCase):
                 if indicator.percent:
                     self.assertTrue(first["value"].is_between(0, 100).all(), "shares stay within 0-100")
 
-    def test_national_totals_are_labelled_as_billions(self):
-        """E.1's household figures are national totals: packages in billions must agree with "All packages" in millions."""
-        def latest(graph_id: str, line: str) -> tuple[int, float]:
-            df = ind.load(self.repo, ind.BY_ID[graph_id]).filter(pl.col("line") == line).sort("data_year")
-            return df["data_year"][-1], df["value"][-1]
+    def test_converted_totals_agree_with_the_per_household_tables(self):
+        """Volumes are per household per year (the FY2024/FY2025 layout). Packages per household in 2023 (printed by FY2024)
+        must agree with "All packages" in millions (FY2023's table) divided by that year's households."""
+        from models.table_links import households
 
-        year, billions = latest("packages-received", "Packages")
-        same_year, millions = latest("packages-by-service", "All packages")
-        self.assertEqual(year, same_year)
-        self.assertAlmostEqual(billions, millions / 1000, delta=0.5)
-        for graph_id in ("mail-received", "periodicals-received", "packages-received"):
-            self.assertEqual(ind.BY_ID[graph_id].unit, "Billions of pieces")
+        def at(graph_id: str, line: str, year: int) -> float:
+            df = ind.load(self.repo, ind.BY_ID[graph_id]).filter((pl.col("line") == line) & (pl.col("data_year") == year))
+            return df["value"][0]
+
+        per_household = at("packages-received", "Packages", 2023)
+        millions = at("packages-by-service", "All packages", 2023)
+        self.assertAlmostEqual(per_household, millions / households(self.repo)[2023].millions, delta=per_household * 0.08)
+        for graph_id in ("mail-received", "periodicals-received", "mail-by-market"):
+            self.assertEqual(ind.BY_ID[graph_id].unit, "Pieces per household per year")
+        self.assertEqual(ind.BY_ID["packages-received"].unit, "Packages per household per year")
+
+    def test_graphs_reach_the_newest_reports(self):
+        """The graphs the FY2024/FY2025 reports continue reach 2024 or 2025, with older years carried over (models/table_links.py)."""
+        reach = {"mail-received": 2025, "household-share-of-mail": 2025, "mail-by-market": 2025, "correspondence-by-sector": 2025,
+                 "bills-paid-by-method": 2025, "bills-paid-by-method-detail": 2024, "households-paying-by-mail": 2025,
+                 "bills-by-industry": 2025, "advertising-received": 2025, "periodicals-received": 2025, "periodicals-by-type": 2025,
+                 "packages-received": 2025, "online-shopping": 2024}
+        for graph_id, year in reach.items():
+            with self.subTest(graph=graph_id):
+                df = ind.load(self.repo, ind.BY_ID[graph_id])
+                self.assertEqual(df["data_year"].max(), year)
+                self.assertLess(df["data_year"].min(), 2010)
+                self.assertTrue(df["link_how"].is_not_null().any(), "older years come through the links")
 
     def test_no_line_jumps_tenfold(self):
         """A year-to-year jump of 10x usually means two editions printed different units under one name."""

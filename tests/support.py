@@ -9,7 +9,7 @@ from dashboard.config import Settings
 
 USERS_DIR = Path(tempfile.mkdtemp(prefix="cx-users-"))
 MOCK = replace(Settings(), use_mock_db=True, users_db_path=str(USERS_DIR / "users.db"), audit_db_path=str(USERS_DIR / "audit.db"),
-               audit_text_log=str(USERS_DIR / "audit.log"), secret_key="test-secret")
+               audit_text_log=str(USERS_DIR / "audit.log"), secret_key="test-secret", insights_on_start=False)
 PASSWORD = "correct-horse"
 
 

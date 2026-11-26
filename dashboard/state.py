@@ -47,6 +47,16 @@ def library():
     return current_app.extensions["cx_library"]
 
 
+def layouts():
+    """The app's `models.dashboard_layout.LayoutStore` (each person's own Dashboard)."""
+    return current_app.extensions["cx_layouts"]
+
+
+def insights():
+    """The app's `models.insights.InsightService` (the Insights tab's scans)."""
+    return current_app.extensions["cx_insights"]
+
+
 def documents():
     """The app's `models.documents.DocumentStore` (the Report Library)."""
     return current_app.extensions["cx_documents"]

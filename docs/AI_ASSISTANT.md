@@ -3,7 +3,8 @@
 How the dashboard uses language models, how each piece works, how to change or extend it, and what to improve next.
 Written from the code on 2026-11-23; the assistant upgrade (native tool calling, number check, pop-up chat, explain mode) on 2026-11-24;
 the second round (numbers linked to their printed page, the wrong-year/row check, streaming, Stop, follow-ups, ratings,
-changes saved only by the user's button, negation-aware intent, explain on more pages, Report Library tools) on 2026-11-25. Update it when an AI feature, tool, provider, safeguard or limit changes (and add
+changes saved only by the user's button, negation-aware intent, explain on more pages, Report Library tools) on 2026-11-25;
+linked tables (FY2024/FY2025 values joined to their history, converted values cited at their printed page) on 2026-11-26. Update it when an AI feature, tool, provider, safeguard or limit changes (and add
 the security side to `docs/SECURITY_MODEL.md`).
 
 ---
@@ -127,7 +128,8 @@ From the page (`pages/assistant.py:send`) or the pop-up (`ai_chat.register:overl
      graph, only these numbers, no causes, no forecasts), logged as `ai / explain a graph`;
    - the **Topics page**: its graphs' topics, titles and questions, no numbers (`explain_topics_prompt`: which graph answers
      a question), logged as `ai / explain a page`;
-   - the **Dashboard** (the home page): its tiles, "What changed" sentences and risers and fallers as text
+   - the **Dashboard** (the home page): the person's own layout's tiles, "What changed" sentences and risers and fallers as text
+     (`pages/dashboard.summary`: each person customises their Dashboard, so the facts are theirs)
      (`pages/dashboard.summary`, latest year; `explain_dashboard_prompt`: only these numbers, arrows are direction not good or
      bad), logged as `ai / explain a page`. In full mode the same text is the page description;
    - a **report page in the viewer**: that page's text (`models/report_text.py`, up to 6,000 characters; `explain_page_prompt`).
@@ -194,7 +196,9 @@ Either way:
    also match something uncited (a calculation, a forecast range, the user's words) pass. If any number fails either
    check, the model is told which and gets **one** retry (it can look them up or use `calculate`); after that the reply is
    shown with those numbers listed in a warning under it (`Event.unverified`). Numbers that pass and have a printed page
-   come back as `Event.sources` (`verify.cited`; a sentence's years pick between printings of the same value).
+   come back as `Event.sources` (`verify.cited`; a sentence's years pick between printings of the same value). Values carried
+   over from an older table (`models/table_links.py`) are checked like any other: the tool reports the value as drawn
+   (converted where needed), and its cite links the page of the older table it was printed in.
 7. **StopRun:** raised by the screening wrapper on a locking injection; the run ends at once with that message.
 8. **Cancelled:** `Run.cancel()` (the Stop button) is checked before every model call and tool call; the run ends with
    "Stopped." A run stopped while it waited for a worker never starts.
@@ -243,7 +247,7 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 | `read_file` | An attached file's tables: title, units, columns, rows | `models/tabular.py` reader and detector |
 | `search_tables` | Published tables by table number and report ("A2-8 FY2015", "Table 4.1"), or by words in their titles | A number finds those printings (`find_tables_by_number`, with table_id and title_key); words are ranked by the share of the query's words a title holds (common words dropped) plus similarity, best first |
 | `table_details` | A table's rows, measures (with their real year spans, and as printed), years, categories, newest printing and where it's printed (report, PDF pages) | The chat shows a link that opens the report at that page |
-| `get_values` | Values by year for rows of a table (newest edition per year) | Reads the table as the Graphs tabs do (`models/table_shape.py`: years pulled out of column headers, rows matched across reports) when the measure and rows match; otherwise as the Trends chart (newest edition per year) |
+| `get_values` | Values by year for rows of a table (newest edition per year) | Reads the table as the Graphs tabs do (`models/table_shape.py`: years pulled out of column headers, rows matched across reports) when the measure and rows match; otherwise as the Trends chart (newest edition per year). Both include the linked-table rows (`models/table_links.py`: older years carried into the FY2024/FY2025 tables, some converted to per household per year); the Trends path adds a note naming the carried-over years, so the model says so when quoting them |
 | `table_cells` | A printing's cells exactly as printed, and the report pages they're on | Needed before `correct_cells`; links to the PDF page |
 | `list_graphs`, `graph_values` | Topics graphs, and the numbers behind one, with each source's report, table and PDF pages | Links to the newest source's page |
 | `data_quality` | Extraction issues, by kind, with examples | |

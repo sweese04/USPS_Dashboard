@@ -1,4 +1,5 @@
-"""Small trend pictures for the Topics cards and the Dashboard's tiles: SVG drawn on the server, served as data URIs.
+"""Small trend pictures for the Topics cards, the Dashboard's tiles (and their share rings) and the insight cards: SVG drawn
+on the server, served as data URIs.
 
 Lighter than a Plotly figure per card (a page can hold a dozen of them), and
 static, since a card is a doorway to the indicator's interactive page.
@@ -70,6 +71,49 @@ def stat(xs: Sequence[int], ys: Sequence[float], *, line: str = "#9aa1ad", accen
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {height:g}" preserveAspectRatio="none">'
         f'<polyline points="{coords}" fill="none" stroke="{line}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" '
         f'vector-effect="non-scaling-stroke"/>'
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4" fill="{accent}" stroke="#fff" stroke-width="2"/></svg>')
+
+
+def ring(value: float, *, accent: str = "#2a5db0", track: str = "#dbe3f1", size: float = 56.0) -> str:
+    """A meter ring for one share out of 100 (a tile's "of households", "of bill payments"): the share as an arc over a
+    track of the same hue, lighter (the dataviz meter, drawn round to sit beside a figure). Values are clamped to 0..100."""
+    share = min(max(float(value), 0.0), 100.0) / 100.0
+    r, c = size / 2 - 5, size / 2
+    length = 2 * 3.14159265 * r
+    return _uri(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size:g} {size:g}">'
+        f'<circle cx="{c:g}" cy="{c:g}" r="{r:g}" fill="none" stroke="{track}" stroke-width="6"/>'
+        f'<circle cx="{c:g}" cy="{c:g}" r="{r:g}" fill="none" stroke="{accent}" stroke-width="6" stroke-linecap="round" '
+        f'stroke-dasharray="{share * length:.2f} {length:.2f}" transform="rotate(-90 {c:g} {c:g})"/></svg>')
+
+
+def outlook(xs: Sequence[int], ys: Sequence[float], *, ahead: tuple | None = None, line: str = "#9aa1ad", accent: str = "#2a5db0",
+            forecast: str = "#2a5db0", height: float = 52.0) -> str:
+    """An insight's sparkline: the history in grey, the newest point in the accent (its direction's colour), and, when
+    `ahead` is (year, value, low, high), a dashed step to next year's forecast with its likely range as a whisker, in the
+    `forecast` colour."""
+    if len(xs) < 2:
+        return _uri(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {height:g}"></svg>')
+    pad = 6.0
+    allx = list(xs) + ([ahead[0]] if ahead else [])
+    ally = list(ys) + ([ahead[2], ahead[3]] if ahead else [])
+    x0, x1, y0, y1 = min(allx), max(allx), min(ally), max(ally)
+    sx = lambda x: pad + (x - x0) / ((x1 - x0) or 1) * (W - 2 * pad)  # noqa: E731
+    sy = lambda y: pad + (1 - (y - y0) / ((y1 - y0) or 1)) * (height - 2 * pad)  # noqa: E731
+    coords = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(xs, ys))
+    cx, cy = sx(xs[-1]), sy(ys[-1])
+    extra = ""
+    if ahead:
+        fx, fy, lo, hi = sx(ahead[0]), sy(ahead[1]), sy(ahead[2]), sy(ahead[3])
+        extra = (f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{fx:.1f}" y2="{fy:.1f}" stroke="{forecast}" stroke-width="2" stroke-dasharray="4 3" '
+                 f'vector-effect="non-scaling-stroke"/>'
+                 f'<line x1="{fx:.1f}" y1="{lo:.1f}" x2="{fx:.1f}" y2="{hi:.1f}" stroke="{forecast}" stroke-opacity="0.45" stroke-width="5" '
+                 f'stroke-linecap="round" vector-effect="non-scaling-stroke"/>'
+                 f'<circle cx="{fx:.1f}" cy="{fy:.1f}" r="3.5" fill="#fff" stroke="{forecast}" stroke-width="2"/>')
+    return _uri(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {height:g}" preserveAspectRatio="none">'
+        f'<polyline points="{coords}" fill="none" stroke="{line}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" '
+        f'vector-effect="non-scaling-stroke"/>{extra}'
         f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4" fill="{accent}" stroke="#fff" stroke-width="2"/></svg>')
 
 

@@ -1,47 +1,41 @@
-"""Dashboard: household mail at a glance, the home page. Headline tiles, what changed, and the main trends on one screen.
+"""Dashboard: household mail at a glance, the home page, made of cards each person arranges for themselves.
 
-Built only from Topics graphs (models/indicators.py), so every number is a stitched, sourced series the Topics pages also
-show; the arithmetic lives in models/dashboard_metrics.py (no Dash there). Everything follows the "As of year" picker
-(default: the latest year printed); reports skip some years, so each tile names the year its number is from and compares
-it with the previous year that was printed.
+Every account starts on the same layout (models/dashboard_layout.DEFAULT): eight headline numbers, the mail each household
+receives (stacked bars, and its mix in the chosen year), how bills get paid, letters against packages, the biggest risers
+and fallers, what changed, and the top insights from Trends. "Customise" lets the person add cards (the command hub, the
+same pop-up picker the other pages use: headline numbers, charts of any Topics graph, lists), move, resize, restyle, edit or
+remove them, and reset to the default. Their layout is kept on the server for their account only
+(models/dashboard_layout.LayoutStore) and checked against the published graphs every time it's drawn.
 
-- Tiles (6): mail households received (the five classes summed), First-Class Mail, Marketing Mail (commercial and
-  nonprofit), packages, bills paid online (computer and mobile), households online. Each: the value, the change since
-  the previous printed year and since the first year, and a sparkline; each opens its Topics graph.
-- What changed: three sentences picked in code from the real numbers (a record, a run of years, the biggest move, the
-  year paying bills online overtook paying by mail).
-- How much mail households get (stacked bars by class) beside the mix in the chosen year (ranked bars; clicking a class
-  picks it out in the stacked bars).
-- How bills get paid (shares by year), letters against packages (indexed to the first year both were printed), and the
-  biggest risers and fallers over five years across every Topics line counted in pieces.
-- A source line naming the printed tables behind the page.
+Everything is built from Topics graphs (models/indicators.py), so every number is a stitched, sourced series the Topics pages
+also show; the cards are drawn by dashboard/dashboard_cards.py and the arithmetic lives in models/dashboard_metrics.py. The
+"As of year" picker offers every year any card has (the FY2025 report prints only some series, so each tile names the year
+its number is from). Volumes are pieces per household per year, the newest reports' layout: older years were converted
+(models/table_links.py), which the warning at the bottom and the About tab explain.
 
-Chart forms and colours follow the dataviz rules: identity colours from theme.color_map (stable by name), deltas in ink
-with an arrow (these trends aren't "good" or "bad", so the status colours aren't used), a diverging blue/amber pair for
-rises and falls, one axis per chart, legends plus direct labels.
-
-Callbacks (Input -> what changes): data refresh -> the years in the picker; year (or refresh) -> the tiles, what changed,
-the mix, bills, letters vs packages, risers and fallers, sources; year or a picked class -> the stacked bars; a click on
-a class in the mix -> which class is picked (clicking it again shows them all).
+Callbacks (Input -> what changes): data refresh or a layout change -> the years in the picker; year, a picked class, a layout
+change, customising or the card being edited (or refresh) -> the cards, the as-of line, the sources and the warning;
+Customise / Done -> customising on or off; a card's buttons -> the card moved, resized, picked for editing or removed; the
+Add a card picker -> a new card; Reset -> the default layout; the card being edited -> its editor (lines, style, size); its
+lines, style or size changed -> that card; a click on a class in a mix -> it's picked out in the other charts.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Optional
 
-import plotly.graph_objects as go
-from dash import Dash, Input, Output, State, dcc, html, no_update
+from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 
+from dashboard import command_hub as hub
+from dashboard import dashboard_cards as cards_view
 from dashboard import indicator_view as iv
-from dashboard import sparkline
-from dashboard.components import Subpage, about_card, graph, how_it_works, page_header, panel, subpages
+from dashboard.auth import audit, can, current_user
+from dashboard.components import Subpage, about_card, callout, explainer, how_it_works, page_header, panel, subpages
 from dashboard.sources_view import source_library, source_line
-from dashboard.state import STATE_INPUTS
-from dashboard.theme import (
-    BASELINE, GRID, INK, SERIES, SURFACE, color_map, empty_figure, end_labels, fit_axes, label_axes,
-)
+from dashboard.state import STATE_INPUTS, insights, layouts
+from models import dashboard_layout as dl
 from models import dashboard_metrics as dm
 from models import indicators as ind
+from models import table_links
 from models.repository import AnalyticsRepository, HdsFilters
 
 PATH = "/dashboard"
@@ -50,349 +44,232 @@ ICON = "▦"
 SECTION = "Explore"
 PERMISSION = "explore"
 
-MAIL, PACKAGES, BILLS, INTERNET = "mail-received", "packages-received", "bills-paid-by-method", "internet-access"
-ONLINE_LINES = ("Online (computer)", "Online (mobile phone)")
-MARKETING_LINES = ("Marketing Mail (commercial)", "Marketing Mail (nonprofit)")
-FOLD_BILLS = {"In person": "In person or by phone", "Telephone": "In person or by phone"}  # 7 methods -> 6 parts
-BILL_NAMES = {"Online (computer)": "Online, computer", "Online (mobile phone)": "Online, phone", "Automatic bank deduction": "Auto bank deduction",
-              "In person or by phone": "In person or phone"}  # short enough for a two-column legend in a third of the width
-RISE, FALL = SERIES[0], SERIES[3]   # the diverging pair for risers and fallers (blue / amber), never the status colours
-MOVERS_EACH = 4                     # risers and fallers shown
-WINDOW = 5                          # years the risers and fallers are measured over
+ADD = "dash-add"        # the Add a card picker (command hub)
+LINES = "dash-lines"    # the edited card's lines (command hub)
 
 
-@dataclass
-class Data:
-    """The Topics series the dashboard reads, computed once per callback."""
-    views: dict                     # graph id -> indicator_view.View
-    lines: dict                     # graph id -> {line name: (years, values)}
-
-    def series(self, graph_id: str, line: str) -> dm.Series:
-        """One line of one graph ((), () when it isn't there)."""
-        return self.lines.get(graph_id, {}).get(line, ([], []))
+# --- the person's layout ---------------------------------------------------------------------------------------------------
 
 
-def _data(repo: AnalyticsRepository, every: bool = False) -> Data:
-    """The dashboard's graphs (or, with `every`, every published Topics graph) as computed views."""
-    graphs = ind.catalog(repo) if every else [g for g in (ind.find(repo, i) for i in (MAIL, PACKAGES, BILLS, INTERNET)) if g]
-    views = {g.id: iv.compute(repo, g, None, False, HdsFilters()) for g in graphs}
-    return Data(views, {gid: v.lines() for gid, v in views.items()})
+def _catalog(repo: AnalyticsRepository) -> tuple[dict, dict, dict]:
+    """The published graphs: {id: line names}, {id: is a percentage}, {id: Indicator}."""
+    graphs = ind.catalog(repo)
+    return ({g.id: [line.name for line in g.shown_lines] for g in graphs}, {g.id: g.percent for g in graphs}, {g.id: g for g in graphs})
 
 
-def _total(d: Data) -> dm.Series:
-    return dm.combine(*d.lines.get(MAIL, {}).values()) if d.lines.get(MAIL) else ([], [])
+def default_cards(repo: AnalyticsRepository) -> list[dict]:
+    """The layout every account starts with, checked against today's graphs."""
+    graphs, percent, _ = _catalog(repo)
+    return dl.validate(dl.DEFAULT, graphs, percent)
 
 
-def _years(d: Data) -> list[int]:
-    return list(_total(d)[0])
+def cards_for(repo: AnalyticsRepository, user=None) -> list[dict]:
+    """The signed-in person's Dashboard (their saved layout, else the default), checked against today's graphs."""
+    graphs, percent, _ = _catalog(repo)
+    user = user if user is not None else current_user()
+    saved = layouts().get(user) if user is not None else None
+    return dl.validate(saved if saved is not None else dl.DEFAULT, graphs, percent)
+
+
+def _save(repo: AnalyticsRepository, cards: list[dict], action: str) -> list[dict]:
+    """Check and keep the person's new layout; logs which control was used (never the cards' contents)."""
+    user = current_user()
+    graphs, percent, _ = _catalog(repo)
+    clean = dl.validate(cards, graphs, percent)
+    if user is not None:
+        layouts().save(user, clean)
+        audit("customise dashboard", category="ui", target=action, detail={"cards": len(clean)})
+    return clean
+
+
+def board_for(repo: AnalyticsRepository, cards: list[dict], year: Optional[int] = None, *, focus=None, editing=False, selected=None,
+              scan=None) -> cards_view.Board:
+    """What the cards need: the views of the graphs they use (and every graph's, for a risers-and-fallers card), the chosen
+    year (one the cards have, else the latest), and the insights scan (`scan`, else the app's latest when a card shows it)."""
+    graph_ids = {c["graph"] for c in cards if c.get("graph")}
+    every = any(c["kind"] == "movers" for c in cards)
+    found = {g.id: g for g in ind.catalog(repo)} if every or graph_ids else {}
+    wanted = found if every else {gid: found[gid] for gid in graph_ids if gid in found}
+    views = {gid: iv.compute(repo, g, None, False, HdsFilters()) for gid, g in wanted.items()}
+    board = cards_view.Board({gid: v for gid, v in views.items() if gid in graph_ids}, 0, focus=focus, editing=editing,
+                             selected=selected, every=views if every else {}, cards=cards)
+    if scan is None and any(c["kind"] == "insights" for c in cards):
+        try:
+            scan = insights().latest()
+        except RuntimeError:  # outside a request (a script): no insights service
+            scan = None
+    board.scan = scan or None
+    try:
+        board.trends = can("workspace")  # Trends' own permission (its insights open there)
+    except RuntimeError:
+        board.trends = False
+    span = years_of(cards, board)
+    board.year = year if year in span else (span[-1] if span else 0)
+    return board
+
+
+def years_of(cards: list[dict], board: cards_view.Board) -> list[int]:
+    """Every year any tile or chart on the layout has a value for."""
+    years: set[int] = set()
+    for c in cards:
+        if c["kind"] == "tile":
+            years |= {int(y) for y in cards_view.tile_series(board, c)[0]}
+        elif c["kind"] == "chart":
+            lines = board.lines(c["graph"])
+            years |= {int(y) for n in c["lines"] if n in lines for y in lines[n][0]}
+    return sorted(years)
 
 
 # --- layout ------------------------------------------------------------------------------------------------------------------
 
 
 def layout(tab: str = "", **_kwargs) -> html.Div:
-    """Tabs: Dashboard (the tiles, what changed and the charts), About."""
+    """Tabs: Dashboard (the cards, with the Customise editor), About."""
+    editor = html.Div([
+        html.Div([
+            hub.command_hub(ADD, "Add a card", title="Add a card to your Dashboard", placeholder="Search the headline numbers, charts and lists",
+                            nav_label="Kinds", persist=False, class_name="dash-add"),
+            html.Div([html.Button("Reset to the default", id="dash-reset", n_clicks=0, className="btn btn-ghost btn-small"),
+                      html.Button("Done", id="dash-done", n_clicks=0, className="btn btn-primary btn-small")], className="dash-editor-actions"),
+        ], className="dash-editor-row"),
+        html.P("Use the buttons on each card to move it, change its size, edit what it shows, or take it off. Your layout is kept for "
+               "your account only; other people keep their own.", className="dash-note"),
+        html.Div([
+            html.Div(id="dash-editing-title", className="dash-editing-title"),
+            html.Div([
+                hub.command_hub(LINES, "Lines shown", title="Lines to show", placeholder="Search this graph's lines", persist=False,
+                                class_name="dash-lines"),
+                html.Div([html.Label("Style", className="field-label"), dcc.RadioItems(id="dash-style", className="dash-radio", inline=True)],
+                         id="dash-style-field"),
+                html.Div([html.Label("Size", className="field-label"), dcc.RadioItems(id="dash-size", className="dash-radio", inline=True)]),
+            ], className="dash-card-fields"),
+        ], id="dash-card-editor", className="dash-card-editor", hidden=True),
+    ], id="dash-editor", className="card dash-editor", hidden=True)
     board = [
         html.Div([html.Div(id="dash-asof", className="dash-asof"),
                   html.Div([html.Label("As of year", className="field-label", htmlFor="dash-year"),
-                            dcc.Dropdown(id="dash-year", clearable=False, searchable=False, className="dash-year")], className="dash-year-field")],
+                            dcc.Dropdown(id="dash-year", clearable=False, searchable=False, className="dash-year"),
+                            html.Button("✎ Customise", id="dash-customise", n_clicks=0, className="btn btn-ghost btn-small dash-customise",
+                                        title="Add, move, resize or remove cards")], className="dash-year-field")],
                  className="dash-toolbar"),
-        html.Div(id="dash-tiles", className="dash-tiles"),
-        html.Section(id="dash-insights", className="card dash-insights", **{"aria-label": "What changed"}),
-        html.Div([
-            panel("How much mail do households get?", graph("dash-mail", 360),
-                  subtitle="The mail households received each year, by class, in billions of pieces. The chosen year is solid.",
-                  actions=_explore(MAIL), class_name="dash-hero"),
-            panel("What the mail is made of", html.Div([graph("dash-mix", 330), html.Div(id="dash-mix-total", className="dash-note")]),
-                  subtitle="Each class's share of the mail in the chosen year. Click a class to pick it out in the chart beside it; "
-                           "click it again to show them all.", class_name="dash-mix"),
-        ], className="dash-row dash-row-hero"),
-        html.Div([
-            panel("How do people pay their bills?", graph("dash-bills", 400),
-                  subtitle="Share of bill payments by method, each year.", actions=_explore(BILLS)),
-            panel("Letters or packages?", graph("dash-index", 400),
-                  subtitle="First-Class Mail and packages received, both set to 100 in the first year printed for both."),
-            panel("Biggest risers and fallers", html.Div(id="dash-movers", className="dash-movers"),
-                  subtitle=f"Change over the last {WINDOW} years, across every Topics line counted in pieces. Click one to open its graph."),
-        ], className="dash-row dash-row-3"),
+        editor,
+        html.Div(id="dash-grid", className="dash-grid"),
         html.Div(id="dash-sources"),
+        html.Div(id="dash-linked"),
         dcc.Store(id="dash-focus"),
+        dcc.Store(id="dash-editing", data=False),
+        dcc.Store(id="dash-selected"),
+        dcc.Store(id="dash-rev", data=0),
     ]
     return html.Div(
         [
-            page_header(NAME, "Household mail at a glance: the headline numbers, what changed, and the main trends, on one screen."),
+            page_header(NAME, "Household mail at a glance: your headline numbers, what changed and the main trends, on one screen."),
             subpages("dashboard", [Subpage("overview", "Dashboard", board), Subpage("about", "About", _about())], tab),
         ],
         className="stack dash-page",
     )
 
 
-def _explore(graph_id: str) -> dcc.Link:
-    return dcc.Link("Explore this graph →", href=f"/topics/{graph_id}", className="dash-explore")
-
-
 def _about() -> list:
     return [
         how_it_works([
-            ("Pick a year", ["Use “As of year” at the top right. Every tile and chart redraws as of that year; it starts on the latest "
-                             "year the reports cover. Reports skip some years, so each tile says which year its number is from."]),
-            ("Read the tiles", ["Each tile is one headline number: its value, the change since the previous year that was printed "
-                                "(▲ up, ▼ down; percentage points for shares), the change since the first year, and a small line of "
-                                "its history with the chosen year marked. Click a tile to open its Topics graph."]),
-            ("What changed", ["Three sentences about the chosen year, picked from the numbers themselves: a record high or low, "
-                              "a run of years in one direction, the biggest move, or when one thing overtook another. Click "
-                              "“See the graph” to check it."]),
-            ("The charts", ["How much mail households get: every class stacked, one bar per year. What the mail is made of: the "
-                            "chosen year's classes, largest first; click one to pick it out in the stacked bars, and again to show "
-                            "them all.", "How do people pay their bills: each method's share, each year. Letters or packages: both "
-                            "set to 100 in the same year, so you can compare how they changed. Biggest risers and fallers: every "
-                            f"Topics line counted in pieces, ranked by its change over {WINDOW} years.", "Hover over any chart for the "
-                            "exact numbers. “Explore this graph” opens the Topics graph behind it."]),
-            ("Check the sources", ["The line at the bottom names the printed tables the numbers come from, with a link to open the "
-                                   "report at the page."]),
+            ("Pick a year", ["Use “As of year” at the top right. Every card redraws as of that year; it starts on the latest year any card "
+                             "has. Reports skip some years, and the newest report prints fewer series, so each tile says which year its "
+                             "number is from."]),
+            ("Read the tiles", ["Each tile is one headline number: its value, the change since the previous year that was printed (▲ up, "
+                                "▼ down; percentage points for shares), the change since the first year, and a small line of its history "
+                                "with the chosen year marked. A ring shows a share out of 100. Click a tile to open its Topics graph."]),
+            ("Read the charts and lists", ["Charts draw a Topics graph's lines in the style chosen for them; click a class in a mix to "
+                                           "pick it out in the other charts, and again to show them all. What changed: three sentences "
+                                           "about your headline numbers, picked from the numbers themselves (not by AI). Top insights: "
+                                           "the biggest moves Trends found across every table when the newest data arrived. Click any "
+                                           "card's title to open it in depth."]),
+            ("Make it yours", ["Select “✎ Customise”. Add a card picks from every headline number, every Topics graph as a chart, and "
+                               "the lists, in the same pop-up picker the other pages use. On each card, ◀ ▶ move it, the size button "
+                               "cycles its width, “Edit” opens its lines, style and size above the cards, and ✕ takes it off. "
+                               "Reset to the default puts back the layout everyone starts with. Select Done when you're finished.",
+                               "Your layout is kept for your account only, so everyone can follow what matters to them."]),
+            ("Check the sources", ["The line at the bottom names the printed tables the numbers come from, with a link to open the report "
+                                   "at the page. Each Topics graph's Printed & converted tab shows every number as printed beside the "
+                                   "value used."]),
         ], page="the Dashboard"),
         about_card("About the Dashboard", [
             "The home page: the Household Diary Study's main numbers on one screen, so you can see where household mail stands and "
-            "how it has changed without opening each graph.",
-            "Everything here comes from the Topics graphs, which join each measure's printed tables across the reports. Totals are "
-            "sums of their printed parts (all mail is the five classes; Marketing Mail is commercial plus nonprofit; online bill "
-            "payments are by computer plus by mobile phone), counted only in years when every part was printed.",
-            "Arrows show direction, not whether a change is good or bad. The sentences under “What changed” are written by the "
-            "dashboard from the numbers (not by AI), so they are always exactly what the data says.",
+            "how it has changed without opening each graph. Every account starts with the same cards, and each person can change "
+            "theirs.",
+            "Everything here comes from the Topics graphs, which join each measure's printed tables across the reports. A tile that "
+            "adds several lines (all mail is the five classes; Marketing Mail is commercial plus nonprofit) counts only the years "
+            "every part was printed. Electronic bill payments are the FY2025 report's group: online payments plus automatic bank "
+            "deductions and credit card charges.",
+            "Mail volumes are shown per household per year, the way the FY2024 and FY2025 reports print them. The FY2025 report "
+            "prints only periodicals and packages by class, so the mail totals stop at 2024 while bills and packages reach 2025.",
+            "Arrows show direction, not whether a change is good or bad.",
         ]),
+        panel("How the 2024 and 2025 figures were put together", html.Div([
+            callout(table_links.WARNING, tone="warn"), explainer(list(table_links.EXPLAINED))], className="stack"),
+            subtitle="The FY2024 and FY2025 reports redesigned the study. Read this before comparing years on either side of 2024."),
     ]
 
 
-# --- tiles and insights --------------------------------------------------------------------------------------------------------
+# --- the Add a card picker ------------------------------------------------------------------------------------------------------
 
 
-def _tile_specs(d: Data) -> list[tuple[str, dm.Series, str, bool, str]]:
-    """The six headline tiles: (label, series, unit, percent?, Topics graph id)."""
-    mail = d.lines.get(MAIL, {})
-    bills = d.lines.get(BILLS, {})
-    return [
-        ("All mail received", _total(d), "billion pieces", False, MAIL),
-        ("First-Class Mail", d.series(MAIL, "First-Class Mail"), "billion pieces", False, MAIL),
-        ("Marketing Mail", dm.combine(*(mail[n] for n in MARKETING_LINES if n in mail)) if mail else ([], []),
-         "billion pieces", False, MAIL),
-        ("Packages", d.series(PACKAGES, "Packages"), "billion pieces", False, PACKAGES),
-        ("Bills paid online", dm.combine(*(bills[n] for n in ONLINE_LINES if n in bills)) if bills else ([], []), "of bill payments", True, BILLS),
-        ("Households online", d.series(INTERNET, "With internet access"), "of households", True, INTERNET),
-    ]
+def add_catalog(repo: AnalyticsRepository) -> dict:
+    """What can be added: a headline number for every Topics line, a chart of every Topics graph, and the lists."""
+    _, _, found = _catalog(repo)
+    items = []
+    for g in found.values():
+        for line in g.shown_lines:
+            items.append(hub.item(f"tile|{g.id}|{line.name}", line.name, category="tiles", description=g.title, badges=[g.topic]))
+    for g in found.values():
+        items.append(hub.item(f"chart|{g.id}", g.title, category="charts", description=g.question, badges=[g.topic]))
+    items += [hub.item("movers", dl.KINDS["movers"], category="lists", description="The Topics lines that rose or fell most over five years."),
+              hub.item("changes", dl.KINDS["changes"], category="lists", description="Three sentences about your headline numbers."),
+              hub.item("insights", dl.KINDS["insights"], category="lists", description="The biggest moves across every table, from Trends.")]
+    counts = {k: sum(i["category"] == k for i in items) for k in ("tiles", "charts", "lists")}
+    return hub.catalog([hub.category("tiles", "Headline numbers", counts["tiles"]), hub.category("charts", "Charts", counts["charts"]),
+                        hub.category("lists", "Lists", counts["lists"])], items)
 
 
-def _tiles(d: Data, year: int) -> list:
-    return [stat_tile(label, dm.tile(series, year, percent), unit, graph_id) for label, series, unit, percent, graph_id in _tile_specs(d)]
+def card_from_pick(value) -> Optional[dict]:
+    """A new card for a picker value ("tile|<graph>|<line>", "chart|<graph>", or a list's kind), or None if it's not one.
+    The value comes from the browser: `validate` decides whether the graph and line exist."""
+    if not isinstance(value, str) or not value or len(value) > 300:
+        return None
+    kind, _, rest = value.partition("|")
+    if kind == "tile":
+        graph, _, line = rest.partition("|")
+        return dl.card("tile", graph, [line])
+    if kind == "chart":
+        return dl.card("chart", rest, size="m")
+    if kind in ("movers", "changes", "insights") and not rest:
+        return dl.card(kind)
+    return None
 
 
-def stat_tile(label: str, t: dm.Tile, unit: str, graph_id: str) -> dcc.Link:
-    """One headline tile (dataviz stat-tile contract): label, value, change since the previous printed year (an arrow in ink:
-    direction, not good or bad), change since the first year, and a sparkline with the tile's year in the accent."""
-    if t.value is None:
-        body = [html.Div(label, className="stat-label"), html.Div("No values printed yet", className="stat-since")]
-        return dcc.Link(body, href=f"/topics/{graph_id}", className="card stat-tile")
-    arrow = "" if t.delta is None else ("▲ " if t.delta > 0 else "▼ " if t.delta < 0 else "■ ")
-    delta = [html.Span(arrow + dm.signed(t.delta, t.percent).lstrip("+−"), className="stat-delta"),
-             html.Span(f" vs {t.previous_year}", className="stat-vs")] if t.delta is not None else [html.Span("First year printed", className="stat-vs")]
-    since = f"{dm.signed(t.since, t.percent)} since {t.first_year}" if t.since is not None and t.first_year != t.year else ""
-    return dcc.Link(
-        [
-            html.Div(label, className="stat-label"),
-            html.Div([html.Span(dm.compact(t.value, t.percent), className="stat-value"), html.Span(f"{unit} in {t.year}", className="stat-unit")],
-                     className="stat-figure"),
-            html.Div(delta, className="stat-deltas"),
-            html.Div(since, className="stat-since"),
-            html.Img(src=sparkline.stat(list(t.spark[0]), list(t.spark[1]), accent=SERIES[0]), className="stat-spark", alt=""),
-        ],
-        href=f"/topics/{graph_id}", className="card stat-tile",
-        title=f"{label}: {dm.compact(t.value, t.percent)} {unit} in {t.year}. Open its Topics graph.",
-    )
+def editing_title(card: dict, graph) -> str:
+    """What the editor calls the card being edited."""
+    if card.get("label"):
+        return card["label"]
+    if card["kind"] == "tile" and len(card["lines"]) == 1:
+        return card["lines"][0]
+    return graph.title if graph else dl.KINDS[card["kind"]]
 
 
-def _insight_items(d: Data, year: int) -> list[dm.Insight]:
-    """What changed as of `year`: up to three sentences picked from the dashboard's series."""
-    mail, bills = d.lines.get(MAIL, {}), d.lines.get(BILLS, {})
-    online = dm.combine(*(bills[n] for n in ONLINE_LINES if n in bills)) if bills else ([], [])
-    candidates = [
-        dm.Candidate("Mail households received", _total(d), "billion pieces", graph_id=MAIL),
-        dm.Candidate("First-Class Mail", d.series(MAIL, "First-Class Mail"), "billion pieces", graph_id=MAIL),
-        dm.Candidate("Marketing Mail", dm.combine(*(mail[n] for n in MARKETING_LINES if n in mail)) if mail else ([], []), "billion pieces",
-                     graph_id=MAIL),
-        dm.Candidate("Packages", d.series(PACKAGES, "Packages"), "billion pieces", graph_id=PACKAGES),
-        dm.Candidate("Paying bills online", online, percent=True, graph_id=BILLS),
-        dm.Candidate("Paying bills by mail", d.series(BILLS, "Mail"), percent=True, graph_id=BILLS),
-        dm.Candidate("Households online", d.series(INTERNET, "With internet access"), percent=True, graph_id=INTERNET),
-    ]
-    crossed = dm.crossover(online, d.series(BILLS, "Mail"), year)
-    extra = [dm.crossover_insight(f"Paying bills online overtook paying by mail in {crossed}.", crossed, BILLS)] if crossed else []
-    return dm.insights(candidates, year, extra)
+# --- the bottom of the page ----------------------------------------------------------------------------------------------------
 
 
-def _movers(every: Data, year: int) -> list[dm.Mover]:
-    """Every Topics line counted in pieces, ranked by its change over WINDOW years."""
-    lines = [(name, gid, view.indicator.title, series) for gid, view in every.views.items() if not view.indicator.percent
-             for name, series in every.lines[gid].items()]
-    return dm.movers(lines, year, WINDOW)
+def linked_note(board: cards_view.Board):
+    """The warning at the bottom when any number shown was carried over from an older table (models/table_links.py)."""
+    if not any(getattr(view, "linked", False) for view in board.views.values()):
+        return None
+    return callout(html.Span([table_links.WARNING + " ", dcc.Link("How the figures were put together", href=f"{PATH}?tab=about"),
+                              ". Each graph's Printed & converted tab shows the numbers as printed."]), tone="warn")
 
 
-def _insights(d: Data, year: int) -> list:
-    found = _insight_items(d, year)
-    if not found:
-        return [html.Div("What changed", className="dash-eyebrow"), html.P("Not enough years printed to compare yet.", className="guide-text")]
-    items = [html.Li([html.Span(str(i + 1), className="dash-insight-n"), html.Span(item.text, className="dash-insight-text"),
-                      dcc.Link("See the graph →", href=f"/topics/{item.graph_id}", className="dash-explore") if item.graph_id else None],
-                     className="dash-insight") for i, item in enumerate(found)]
-    return [html.Div([html.Span("What changed", className="dash-eyebrow"), html.Span(f"as of {year}", className="dash-insight-year")],
-                     className="dash-insights-head"), html.Ol(items, className="dash-insight-list")]
-
-
-# --- charts --------------------------------------------------------------------------------------------------------------------
-
-
-def _style(fig: go.Figure, *, height: int, legend: bool = True) -> go.Figure:
-    fig.update_layout(height=height, margin=dict(l=48, r=16, t=34 if legend else 10, b=36), hovermode="closest", bargap=0.18,
-                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0, font=dict(size=11.5)) if legend else None,
-                      showlegend=legend, plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-                      xaxis=dict(showgrid=False, linecolor=BASELINE), yaxis=dict(gridcolor=GRID, zeroline=False))
-    return fig
-
-
-def mail_figure(d: Data, year: int, focus: Optional[str]) -> go.Figure:
-    """Mail received by class, stacked, one bar per year in which every class was printed; the chosen year solid, a picked
-    class (from the mix) kept bright while the others fade."""
-    mail = d.lines.get(MAIL, {})
-    years = [y for y in _years(d) if y <= year]
-    if not years:
-        return empty_figure("No mail figures have been printed for these years yet.")
-    colors = color_map(list(mail))
-    order = sorted(mail, key=lambda n: -dict(zip(*mail[n])).get(years[-1], 0))  # largest at the bottom
-    fig = go.Figure()
-    for name in order:
-        values = dict(zip(*mail[name]))
-        faded = focus is not None and focus != name
-        fig.add_trace(go.Bar(
-            x=years, y=[values.get(y) for y in years], name=name, marker=dict(
-                color=colors[name], line=dict(color=SURFACE, width=2),  # the 2px surface gap between stacked fills
-                opacity=[(0.18 if faded else 1.0) if y == years[-1] else (0.12 if faded else 0.55) for y in years]),
-            hovertemplate=f"<b>{name}</b><br>%{{x}}: %{{y:.1f}} billion pieces<extra></extra>"))
-    fig.update_layout(barmode="stack")
-    _style(fig, height=360)
-    return label_axes(fig, x_title="", y_title="Billions of pieces")
-
-
-SHORT = {"Marketing Mail (commercial)": "Marketing (commercial)", "Marketing Mail (nonprofit)": "Marketing (nonprofit)"}
-
-
-def mix_total(d: Data, year: int) -> str:
-    """The line under the mix: the total it's a share of."""
-    point = dm.value_at(_total(d), year)
-    return f"Total: {point[1]:.1f} billion pieces received in {point[0]}." if point else ""
-
-
-def mix_figure(d: Data, year: int, focus: Optional[str]) -> go.Figure:
-    """The chosen year's classes as ranked horizontal bars (largest first), each labelled with its amount and share."""
-    mail = d.lines.get(MAIL, {})
-    point = dm.value_at(_total(d), year)
-    if point is None:
-        return empty_figure("No mail figures for this year.")
-    at = point[0]
-    parts = sorted(((n, dict(zip(*s)).get(at)) for n, s in mail.items()), key=lambda p: (p[1] or 0))
-    parts = [p for p in parts if p[1] is not None]
-    total = sum(v for _, v in parts) or 1
-    colors = color_map(list(mail))
-    fig = go.Figure(go.Bar(
-        x=[v for _, v in parts], y=[SHORT.get(n, n) for n, _ in parts], orientation="h", customdata=[n for n, _ in parts],
-        marker=dict(color=[colors[n] for n, _ in parts], cornerradius=4,
-                    opacity=[1.0 if focus in (None, n) else 0.25 for n, _ in parts]),
-        text=[f"{v:.1f} bn · {100 * v / total:.0f}%" for _, v in parts], textposition="outside", cliponaxis=False,
-        textfont=dict(color=INK, size=12),
-        hovertemplate=f"<b>%{{customdata}}</b><br>{at}: %{{x:.1f}} billion pieces<extra></extra>"))
-    _style(fig, height=330, legend=False)
-    fig.update_layout(margin=dict(l=8, r=8, t=8, b=8), xaxis=dict(showgrid=False, showticklabels=False, title=None, zeroline=False),
-                      yaxis=dict(showgrid=False, automargin=True, ticks=""), bargap=0.35)
-    fig.update_xaxes(range=[0, max(v for _, v in parts) * 1.75])  # room for "41.1 bn · 44%" outside the longest bar
-    return fig
-
-
-def bills_figure(d: Data, year: int) -> go.Figure:
-    """Each bill-payment method's share by year, stacked to 100 (in person and phone folded together: six parts)."""
-    bills = d.lines.get(BILLS, {})
-    if not bills:
-        return empty_figure("How bills get paid hasn't been published yet.")
-    parts: dict[str, dict[int, float]] = {}
-    for name, (ys, vs) in bills.items():
-        folded = FOLD_BILLS.get(name, name)
-        for y, v in zip(ys, vs):
-            if y <= year:
-                parts.setdefault(folded, {})[y] = parts.get(folded, {}).get(y, 0) + v
-    years = sorted({y for p in parts.values() for y in p})
-    colors = color_map(list(parts))
-    order = sorted(parts, key=lambda n: -parts[n].get(years[-1], 0))
-    fig = go.Figure([go.Bar(x=years, y=[parts[n].get(y) for y in years], name=BILL_NAMES.get(n, n), marker=dict(color=colors[n], line=dict(color=SURFACE, width=1.5)),
-                            hovertemplate=f"<b>{n}</b><br>%{{x}}: %{{y:.0f}}% of payments<extra></extra>") for n in order])
-    fig.update_layout(barmode="stack")
-    _style(fig, height=400)
-    label_axes(fig, x_title="", y_title="% of payments", suffix="%")
-    fig.update_layout(legend=dict(font=dict(size=10.5), title=None), margin=dict(t=64))
-    return fig
-
-
-def index_figure(d: Data, year: int) -> go.Figure:
-    """First-Class Mail and packages, both 100 in the first year printed for both, labelled at their ends."""
-    letters, packages = d.series(MAIL, "First-Class Mail"), d.series(PACKAGES, "Packages")
-    shared = sorted(set(letters[0]) & set(packages[0]))
-    if not shared or shared[0] > year:
-        return empty_figure("Not enough years printed for both yet.")
-    base = shared[0]
-    fig = go.Figure()
-    ends = []
-    for name, series, color in (("First-Class Mail", letters, SERIES[0]), ("Packages", packages, SERIES[1])):
-        xs, ys = dm.years_upto(dm.indexed(series, base), year)
-        fig.add_trace(go.Scatter(x=xs, y=ys, name=name, mode="lines+markers", line=dict(color=color, width=2.5),
-                                 marker=dict(size=8, line=dict(color=SURFACE, width=2)),
-                                 hovertemplate=f"<b>{name}</b><br>%{{x}}: %{{y:.0f}} (100 = {base})<extra></extra>"))
-        if xs:
-            ends.append((name, xs[-1], ys[-1], color))
-    fig.add_hline(y=100, line=dict(color=BASELINE, width=1, dash="dot"))
-    _style(fig, height=300)
-    end_labels(fig, ends)
-    fit_axes(fig, "y", pad=0.08)
-    label_axes(fig, x_title="", y_title=f"Index (100 = {base})")
-    fig.update_layout(height=400, margin=dict(r=112), xaxis=dict(nticks=4, tickangle=0), legend=dict(title=None))
-    return fig
-
-
-def movers_list(every: Data, year: int) -> html.Div:
-    """The biggest rises and falls over WINDOW years across every Topics line counted in pieces (not shares): a ranked list
-    (the dataviz "meter list") with each line's name and graph, a bar growing right (blue) or left (amber) from a centre line,
-    and its signed change; each row opens its Topics graph."""
-    ranked = _movers(every, year)
-    risers = [m for m in ranked[:MOVERS_EACH] if m.pct > 0]
-    fallers = [m for m in reversed(ranked[-MOVERS_EACH:]) if m.pct < 0 and m not in risers]
-    if not (risers or fallers):
-        return html.P(f"Not enough years printed to compare over {WINDOW} years yet.", className="guide-text")
-    widest = max(abs(m.pct) for m in risers + fallers) or 1
-
-    def row(m: dm.Mover) -> html.Li:
-        """One line: its name and graph, a bar from the centre (right for a rise, left for a fall) and its change; a link."""
-        half = 50 * abs(m.pct) / widest
-        bar = {"width": f"{half:.1f}%", "background": RISE if m.pct > 0 else FALL, **({"left": "50%"} if m.pct > 0 else {"right": "50%"})}
-        return html.Li(dcc.Link([
-            html.Div([html.Span(m.name, className="mv-name"), html.Span(m.graph_title, className="mv-graph")], className="mv-label"),
-            html.Div(html.Span(className="mv-bar", style=bar), className="mv-track"),
-            html.Span(f"{m.pct:+.0f}%", className="mv-value"),
-        ], href=f"/topics/{m.graph_id}", className="mv-row",
-           title=f"{m.name} ({m.graph_title}): {m.start:,.1f} in {m.start_year} to {m.end:,.1f} in {m.end_year}"))
-
-    return html.Div([
-        html.Div("▲ Rising", className="mv-head mv-head-up") if risers else None, html.Ol([row(m) for m in risers], className="mv-list"),
-        html.Div("▼ Falling", className="mv-head mv-head-down") if fallers else None, html.Ol([row(m) for m in fallers], className="mv-list"),
-    ])
-
-
-def _sources(d: Data) -> html.Div:
+def _sources(board: cards_view.Board) -> html.Div:
     seen, srcs = set(), []
-    for view in d.views.values():
+    for view in board.views.values():
         for s in view.sources:
             if s.table_id not in seen:
                 seen.add(s.table_id)
@@ -401,32 +278,40 @@ def _sources(d: Data) -> html.Div:
 
 
 def summary(repo: AnalyticsRepository, year: Optional[int] = None) -> str:
-    """The dashboard as plain text (the tiles, what changed, the biggest risers and fallers), for the AI pop-up: explain mode
-    answers from it and checks its numbers against it. `year` defaults to the latest."""
-    d = _data(repo)
-    picked = _year(year, _years(d))
-    if picked is None:
+    """The Dashboard as plain text (the person's tiles, what changed, the biggest risers and fallers), for the AI pop-up:
+    explain mode answers from it and checks its numbers against it. `year` defaults to the latest."""
+    try:
+        cards = cards_for(repo)
+    except RuntimeError:  # outside a request: the default layout
+        cards = default_cards(repo)
+    board = board_for(repo, cards, year, scan=False)
+    if not years_of(cards, board):
         return "The Dashboard has no household mail figures yet."
-    out = [f"Dashboard as of {picked} (each figure names its own year: reports skip some years)."]
-    for label, series, unit, percent, _graph in _tile_specs(d):
-        t = dm.tile(series, picked, percent)
+    out = [f"Dashboard as of {board.year} (each figure names its own year: reports skip some years)."]
+    for c in cards:
+        if c["kind"] != "tile":
+            continue
+        graph = board.graph(c["graph"])
+        percent = bool(graph and graph.percent)
+        t = dm.tile(cards_view.tile_series(board, c), board.year, percent)
         if t.value is None:
             continue
-        parts = [f"{dm.compact(t.value, percent)} {unit} in {t.year}"]
+        parts = [f"{dm.compact(t.value, percent)} {cards_view.tile_unit(graph)} in {t.year}"]
         if t.delta is not None:
             parts.append(f"{dm.signed(t.delta, percent)} vs {t.previous_year}")
         if t.since is not None and t.first_year != t.year:
             parts.append(f"{dm.signed(t.since, percent)} since {t.first_year}")
-        out.append(f"- {label}: " + "; ".join(parts))
-    found = _insight_items(d, picked)
+        out.append(f"- {cards_view.card_title(c, board)}: " + "; ".join(parts))
+    found = cards_view.change_items(cards, board)
     if found:
         out.append("What changed: " + " ".join(i.text for i in found))
-    ranked = _movers(_data(repo, every=True), picked)
+    every = board_for(repo, [dl.card("movers", size="m")], board.year, scan=False).every
+    ranked = cards_view.movers(every, board.year)
     describe = lambda m: f"{m.name} ({m.graph_title}) {m.pct:+.0f}% from {m.start_year} to {m.end_year}"  # noqa: E731
-    rise = [describe(m) for m in ranked[:MOVERS_EACH] if m.pct > 0]
-    fall = [describe(m) for m in reversed(ranked[-MOVERS_EACH:]) if m.pct < 0]
+    rise = [describe(m) for m in ranked[:cards_view.MOVERS_EACH] if m.pct > 0]
+    fall = [describe(m) for m in reversed(ranked[-cards_view.MOVERS_EACH:]) if m.pct < 0]
     if rise or fall:
-        out.append(f"Biggest risers over {WINDOW} years: {'; '.join(rise) or 'none'}. Biggest fallers: {'; '.join(fall) or 'none'}.")
+        out.append(f"Biggest risers over {cards_view.WINDOW} years: {'; '.join(rise) or 'none'}. Biggest fallers: {'; '.join(fall) or 'none'}.")
     return "\n".join(out)
 
 
@@ -434,65 +319,206 @@ def summary(repo: AnalyticsRepository, year: Optional[int] = None) -> str:
 
 
 def warm(repo: AnalyticsRepository, filters: HdsFilters) -> None:
-    """Fill the cache with the dashboard's graphs (and every graph, for the risers and fallers)."""
-    _data(repo, every=True)
+    """Fill the cache with the default Dashboard's graphs (and every graph, for the risers and fallers)."""
+    board_for(repo, default_cards(repo), scan=False)
 
 
-def _year(value, years: list[int]) -> Optional[int]:
-    """The picked year (from the browser): one of `years`, else the latest."""
-    return value if isinstance(value, int) and value in years else (years[-1] if years else None)
+def _selected_card(cards: list[dict], selected) -> Optional[dict]:
+    return next((c for c in cards if isinstance(selected, str) and c["id"] == selected), None)
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
-    """Callbacks for the year picker, the tiles and insights, the charts and the class picked in the mix."""
+    """Callbacks for the year picker, the cards, customising (the editor, each card's buttons, adding, resetting) and the mix."""
+    hub.register(app, ADD)
+    hub.register(app, LINES)
 
-    @app.callback(Output("dash-year", "options"), Output("dash-year", "value"), *STATE_INPUTS, State("dash-year", "value"))
-    def years(_filters, _refresh, current):
-        """Data refreshed -> the years that can be picked (the years every mail class was printed), keeping the current one."""
-        found = _years(_data(repo))
-        return [{"label": str(y), "value": y} for y in reversed(found)], _year(current, found)
+    @app.callback(Output("dash-year", "options"), Output("dash-year", "value"), Input("dash-rev", "data"), *STATE_INPUTS, State("dash-year", "value"))
+    def years(_rev, _filters, _refresh, current):
+        """Data refreshed or the layout changed -> the years that can be picked (every year any card has), keeping the current one."""
+        cards = cards_for(repo)
+        found = years_of(cards, board_for(repo, cards, scan=False))
+        picked = current if isinstance(current, int) and current in found else (found[-1] if found else None)
+        return [{"label": str(y), "value": y} for y in reversed(found)], picked
 
     @app.callback(
         Output("dash-asof", "children"),
-        Output("dash-tiles", "children"),
-        Output("dash-insights", "children"),
-        Output("dash-mix", "figure"),
-        Output("dash-mix-total", "children"),
-        Output("dash-bills", "figure"),
-        Output("dash-index", "figure"),
-        Output("dash-movers", "children"),
+        Output("dash-grid", "children"),
         Output("dash-sources", "children"),
+        Output("dash-linked", "children"),
         Input("dash-year", "value"),
         Input("dash-focus", "data"),
+        Input("dash-rev", "data"),
+        Input("dash-editing", "data"),
+        Input("dash-selected", "data"),
         *STATE_INPUTS,
     )
-    def board(year, focus, _filters, _refresh):
-        """Year picked (or data refreshed) -> the tiles, what changed and the charts; a picked class -> the mix's highlight."""
-        d = _data(repo)
-        picked = _year(year, _years(d))
-        if picked is None:
-            empty = empty_figure("No household mail figures have been published yet.")
-            return "No data yet", [], None, empty, "", empty, empty, None, None
-        focus = focus if isinstance(focus, str) and focus in d.lines.get(MAIL, {}) else None
-        span = _years(d)
-        asof = [html.Strong(f"As of {picked}"), f" · {len(span)} years printed, {span[0]}–{span[-1]} · the Household Diary Study"]
-        return (asof, _tiles(d, picked), _insights(d, picked), mix_figure(d, picked, focus), mix_total(d, picked), bills_figure(d, picked),
-                index_figure(d, picked), movers_list(_data(repo, every=True), picked), _sources(d))
+    def board(year, focus, _rev, editing, selected, _filters, _refresh):
+        """Year, a picked class, a layout change, customising or the edited card (or refresh) -> the cards and the page's foot."""
+        cards = cards_for(repo)
+        if not cards:
+            return "No cards yet", [callout("Your Dashboard has no cards. Select “✎ Customise” and add some, or reset to the default.")], None, None
+        b = board_for(repo, cards, year if isinstance(year, int) else None, focus=focus if isinstance(focus, str) else None,
+                      editing=bool(editing), selected=selected if isinstance(selected, str) else None)
+        span = years_of(cards, b)
+        if not span:
+            return "No data yet", [callout("No household mail figures have been published yet.")], None, None
+        asof = [html.Strong(f"As of {b.year}"), f" · {len(span)} years printed, {span[0]}–{span[-1]} · the Household Diary Study"]
+        return asof, cards_view.draw(cards, b), _sources(b), linked_note(b)
 
-    @app.callback(Output("dash-mail", "figure"), Input("dash-year", "value"), Input("dash-focus", "data"), *STATE_INPUTS)
-    def mail(year, focus, _filters, _refresh):
-        """Year picked, or a class picked in the mix -> the stacked bars."""
-        d = _data(repo)
-        picked = _year(year, _years(d))
-        if picked is None:
-            return empty_figure("No household mail figures have been published yet.")
-        return mail_figure(d, picked, focus if isinstance(focus, str) and focus in d.lines.get(MAIL, {}) else None)
+    @app.callback(
+        Output("dash-editing", "data"),
+        Output("dash-editor", "hidden"),
+        Output("dash-customise", "children"),
+        Output("dash-selected", "data", allow_duplicate=True),
+        Input("dash-customise", "n_clicks"),
+        Input("dash-done", "n_clicks"),
+        State("dash-editing", "data"),
+        prevent_initial_call=True,
+    )
+    def customise(_open, _done, editing):
+        """Customise or Done -> customising on or off (the editor and the cards' buttons appear or go)."""
+        on = not editing if ctx.triggered_id == "dash-customise" else False
+        return on, not on, "✓ Customising" if on else "✎ Customise", None
 
-    @app.callback(Output("dash-focus", "data"), Input("dash-mix", "clickData"), State("dash-focus", "data"), prevent_initial_call=True)
-    def pick(click, focus):
-        """A class clicked in the mix -> it's picked out in the stacked bars; clicking it again shows them all."""
+    @app.callback(
+        Output("dash-rev", "data", allow_duplicate=True),
+        Output("dash-selected", "data", allow_duplicate=True),
+        Input({"type": cards_view.ACT, "card": ALL, "act": ALL}, "n_clicks"),
+        State("dash-rev", "data"),
+        State("dash-selected", "data"),
+        prevent_initial_call=True,
+    )
+    def act(_clicks, rev, selected):
+        """A card's button -> it's moved, resized, picked for editing (again: unpicked) or removed."""
+        hit = ctx.triggered_id
+        if not isinstance(hit, dict) or not (ctx.triggered and ctx.triggered[0].get("value")):
+            return no_update, no_update  # a card was redrawn, not clicked
+        cards, card_id, action = cards_for(repo), str(hit.get("card")), hit.get("act")
+        found = _selected_card(cards, card_id)
+        if found is None:
+            return (rev or 0) + 1, None
+        if action == "edit":
+            return no_update, None if selected == card_id else card_id
         try:
-            name = click["points"][0]["customdata"]
+            if action in ("left", "right"):
+                cards = dl.move(cards, card_id, -1 if action == "left" else 1)
+            elif action == "size":
+                cards = dl.update(cards, card_id, size=dl.next_size(found))
+            elif action == "remove":
+                cards = dl.update(cards, card_id, remove=True)
+            else:
+                return no_update, no_update
+        except dl.LayoutError:
+            return (rev or 0) + 1, None
+        # Ids are positions once saved: the card being edited keeps the selection under its new id (none if it was removed).
+        selected = {old: f"c{k + 1}" for k, old in enumerate(c["id"] for c in cards)}.get(selected)
+        _save(repo, cards, action)
+        return (rev or 0) + 1, selected
+
+    @app.callback(Output(f"{ADD}-catalog", "data"), Input("dash-editing", "data"))
+    def add_options(editing):
+        """Customising -> what the Add a card picker offers."""
+        return add_catalog(repo) if editing else no_update
+
+    @app.callback(
+        Output("dash-rev", "data", allow_duplicate=True),
+        Output("dash-selected", "data", allow_duplicate=True),
+        Input(ADD, "data"),
+        State("dash-rev", "data"),
+        prevent_initial_call=True,
+    )
+    def add(value, rev):
+        """A pick in Add a card -> that card at the end of the layout, picked for editing."""
+        new = card_from_pick(value)
+        if new is None:
+            return no_update, no_update
+        cards = _save(repo, cards_for(repo) + [new], "add")
+        return (rev or 0) + 1, cards[-1]["id"] if cards else None
+
+    @app.callback(Output(ADD, "data"), Input("dash-rev", "data"), prevent_initial_call=True)
+    def clear_pick(_rev):
+        """After a change, clear the picker so the same card can be added again."""
+        return None
+
+    @app.callback(
+        Output("dash-rev", "data", allow_duplicate=True),
+        Output("dash-selected", "data", allow_duplicate=True),
+        Input("dash-reset", "n_clicks"),
+        State("dash-rev", "data"),
+        prevent_initial_call=True,
+    )
+    def reset(n, rev):
+        """Reset to the default -> the person's own layout forgotten; they're back on the layout everyone starts with."""
+        user = current_user()
+        if not n or user is None:
+            return no_update, no_update
+        layouts().reset(user)
+        audit("customise dashboard", category="ui", target="reset")
+        return (rev or 0) + 1, None
+
+    @app.callback(
+        Output("dash-card-editor", "hidden"),
+        Output("dash-editing-title", "children"),
+        Output(f"{LINES}-catalog", "data"),
+        Output(LINES, "data"),
+        Output("dash-style", "options"),
+        Output("dash-style", "value"),
+        Output("dash-style-field", "hidden"),
+        Output("dash-size", "options"),
+        Output("dash-size", "value"),
+        Input("dash-selected", "data"),
+        Input("dash-rev", "data"),
+        State("dash-editing", "data"),
+    )
+    def editor(selected, _rev, editing):
+        """The card being edited (or a layout change) -> its editor: its lines, style and size."""
+        found = _selected_card(cards_for(repo), selected) if editing else None
+        if found is None:
+            return True, None, no_update, no_update, [], None, True, [], None
+        _, _, graphs = _catalog(repo)
+        graph = graphs.get(found.get("graph") or "")
+        title = [html.Span("Editing: ", className="dash-editing-label"), editing_title(found, graph)]
+        lines = hub.catalog([], [hub.item(line.name, line.name) for line in graph.shown_lines], multi=True) if graph else hub.catalog([], [])
+        styles = [{"label": label, "value": key} for key, label in dl.STYLES.items()] if found["kind"] == "chart" else []
+        sizes = [{"label": dl.SIZE_LABELS[s], "value": s} for s in dl.KIND_SIZES[found["kind"]]]
+        return (False, title, lines, list(found["lines"]) if graph else None, styles, found.get("style"), found["kind"] != "chart",
+                sizes, found["size"])
+
+    @app.callback(
+        Output("dash-rev", "data", allow_duplicate=True),
+        Input(LINES, "data"),
+        Input("dash-style", "value"),
+        Input("dash-size", "value"),
+        State("dash-selected", "data"),
+        State("dash-editing", "data"),
+        State("dash-rev", "data"),
+        prevent_initial_call=True,
+    )
+    def change(lines, style, size, selected, editing, rev):
+        """The edited card's lines, style or size changed -> that card (nothing happens when nothing really changed)."""
+        cards = cards_for(repo)
+        found = _selected_card(cards, selected) if editing else None
+        if found is None:
+            return no_update
+        changes = {}
+        if ctx.triggered_id == LINES and isinstance(lines, list) and lines and lines != found["lines"]:
+            changes["lines"] = [x for x in lines if isinstance(x, str)][:dl.MAX_LINES]
+        elif ctx.triggered_id == "dash-style" and style != found.get("style") and dl.known(style, dl.STYLES):
+            changes["style"] = style
+        elif ctx.triggered_id == "dash-size" and size != found["size"] and dl.known(size, dl.KIND_SIZES[found["kind"]]):
+            changes["size"] = size
+        if not changes:
+            return no_update
+        _save(repo, dl.update(cards, found["id"], **changes), next(iter(changes)))
+        return (rev or 0) + 1
+
+    @app.callback(Output("dash-focus", "data"), Input({"type": cards_view.GRAPH, "card": ALL, "style": "mix"}, "clickData"),
+                  State("dash-focus", "data"), prevent_initial_call=True)
+    def pick(_clicks, focus):
+        """A class clicked in a mix -> it's picked out in the other charts; clicking it again shows them all."""
+        hit = ctx.triggered[0].get("value") if ctx.triggered else None
+        try:
+            name = hit["points"][0]["customdata"]
         except (TypeError, KeyError, IndexError):
             return no_update
         if not isinstance(name, str):

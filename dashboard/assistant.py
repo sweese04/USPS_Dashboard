@@ -731,6 +731,10 @@ class _Tools:
         for row in rows:
             part = df.filter(df["series"] == row).sort("data_year")
             lines.append(f"{row}: " + ", ".join(f"{y}={v:g}" for y, v in zip(part["data_year"], part["value"])) if part.height else f"{row}: no values")
+        carried = sorted(set(df.filter(df["link_how"].is_not_null())["data_year"].to_list())) if "link_how" in df.columns else []
+        if carried:  # older tables joined to the redesigned FY2024/FY2025 ones (models/table_links.py)
+            lines.append(f"Note: the values for {', '.join(map(str, carried))} were carried over from older tables that the FY2024/FY2025 "
+                         "reports renamed or re-measured (some converted to per household per year); say so when quoting them.")
         return ToolResult(f"{key}, measure {measure} (newest edition per year):\n" + "\n".join(lines), f"Values for {len(rows)} row(s) of {key}",
                           cites=self._series_cites(key, df, measure))
 

@@ -120,14 +120,16 @@ a { color: var(--navy-2); }
 
 /* ---- Shell ----------------------------------------------------------------- */
 
-.shell { display: grid; grid-template-columns: 296px minmax(0, 1fr); min-height: 100vh; }
+/* The sidebar is an icon rail (names on hover); its » button widens it to show the names (.nav-open, assets/nav.js). */
+.shell { display: grid; grid-template-columns: 72px minmax(0, 1fr); min-height: 100vh; transition: grid-template-columns 0.18s var(--ease); }
+.shell.nav-open { grid-template-columns: 236px minmax(0, 1fr); }
 
 /* The directory: a cast-bronze plaque screwed to the wall, lettering engraved in gold. */
 .sidebar {
-  position: sticky; top: 24px; align-self: start;
-  max-height: calc(100vh - 48px); overflow-y: auto;
-  display: flex; flex-direction: column; gap: 20px;
-  margin: 24px 0 24px 22px; padding: 26px 18px 22px;
+  position: sticky; top: 10px; align-self: start;
+  max-height: calc(100vh - 20px); overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 10px;
+  margin: 10px 0 10px 10px; padding: 16px 8px 12px;
   border-radius: 6px;
   color: var(--engraved);
   background:
@@ -155,8 +157,8 @@ a { color: var(--navy-2); }
   background-position: 11px 11px, calc(100% - 11px) 11px, 11px calc(100% - 11px), calc(100% - 11px) calc(100% - 11px);
 }
 
-.brand { display: flex; align-items: center; gap: 12px; padding: 4px 4px 18px; border-bottom: 3px double rgba(226, 196, 126, 0.5); }
-.brand-mark { width: 54px; height: 54px; flex: none; border-radius: 50%; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5)); }
+.brand { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 2px 0 10px; border-bottom: 3px double rgba(226, 196, 126, 0.5); }
+.brand-mark { width: 38px; height: 38px; flex: none; border-radius: 50%; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.5)); }
 .brand-name {
   font-family: var(--font-display); font-weight: 700; font-size: 16.5px; letter-spacing: 0.04em; line-height: 1.2;
   color: var(--engraved); text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 226, 170, 0.16);
@@ -168,13 +170,13 @@ a { color: var(--navy-2); }
 
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav-section {
-  margin: 12px 6px 4px; font-family: var(--font-display); font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em;
-  color: #b89b62; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.55);
+  margin: 10px 6px 4px; font-family: var(--font-display); font-size: 11px; font-weight: 600; letter-spacing: 0.14em;
+  color: #b89b62; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.55); white-space: nowrap;
 }
 .nav-section:first-child { margin-top: 0; }
 .nav-link {
   display: flex; align-items: center; gap: 10px;
-  padding: 8px 12px; border-radius: 3px;
+  padding: 8px 10px; border-radius: 3px; white-space: nowrap;
   color: #ecd8a8; text-decoration: none; font-weight: 600; font-size: 14.5px;
   text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.55);
   transition: background 0.15s, color 0.15s;
@@ -186,7 +188,19 @@ a { color: var(--navy-2); }
   background: var(--brass-plate);
   box-shadow: inset 0 1px 0 rgba(255, 250, 225, 0.75), inset 0 -1px 0 rgba(90, 60, 20, 0.5), 0 1px 2px rgba(0, 0, 0, 0.5);
 }
-.nav-icon { display: grid; place-items: center; width: 20px; flex: none; font-size: 14px; color: #c9a95f; }
+.nav-icon { display: grid; place-items: center; width: 20px; flex: none; font-size: 15px; color: #c9a95f; }
+/* The rail (names hidden): icons centred, section names become a fine rule, the brand shows only its mark. */
+.shell:not(.nav-open) .nav-text, .shell:not(.nav-open) .brand-name, .shell:not(.nav-open) .sidebar-foot { display: none; }
+.shell:not(.nav-open) .nav-link { justify-content: center; padding: 9px 0; }
+.shell:not(.nav-open) .nav-section { height: 1px; margin: 8px 8px; font-size: 0; background: rgba(226, 196, 126, 0.3); }
+.shell:not(.nav-open) .nav-section:first-child { display: none; }
+.nav-toggle {
+  display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; padding: 6px; border-radius: 3px;
+  border: 1px solid rgba(226, 196, 126, 0.3); background: transparent; color: #d9c08a; font: 600 12.5px var(--font); cursor: pointer;
+}
+.nav-toggle:hover { background: rgba(226, 196, 126, 0.12); color: #fff2cf; }
+.nav-toggle-icon { display: inline-block; font-size: 15px; transition: transform 0.18s var(--ease); }
+.nav-open .nav-toggle-icon { transform: scaleX(-1); }
 .nav-link.active .nav-icon { color: #4a3416; }
 
 .field-label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-top: 10px; }
@@ -227,8 +241,8 @@ a { color: var(--navy-2); }
 .main { min-width: 0; display: flex; flex-direction: column; }
 .topbar {
   position: relative; z-index: 20;
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  margin: 24px 32px 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  margin: 8px 16px 0;
 }
 .topbar-title {
   font-family: var(--font-display); font-weight: 700; font-size: 13px; letter-spacing: 0.12em; color: var(--bronze-ink);
@@ -236,17 +250,17 @@ a { color: var(--navy-2); }
   box-shadow: inset 0 0 0 2px #fbfaf8, inset 0 0 0 3px rgba(176, 138, 62, 0.35);
 }
 .topbar-title { display: none; } /* every page names itself in its placard; the bar keeps only status */
-.topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; }
+.topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
 .topbar-meta {
-  font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; padding: 6px 12px; border-radius: 3px;
+  font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; padding: 3px 9px; border-radius: 3px;
   background: rgba(251, 250, 248, 0.92); border: 1px solid var(--line-strong);
 }
 .topbar-meta:empty { display: none; }
 
 /* The data badge is a postage stamp: perforated edge, ink-coloured frame. */
 .badge {
-  position: relative; display: inline-block; padding: 7px 13px;
-  font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+  position: relative; display: inline-block; padding: 5px 11px;
+  font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em;
   background: #fffdf8;
   box-shadow: inset 0 0 0 4px #fffdf8, inset 0 0 0 5.5px currentColor;
   -webkit-mask: radial-gradient(circle 2.3px at center, transparent 96%, #000) -3px -3px / 6px 6px round, linear-gradient(#000 0 0) 4px 4px / calc(100% - 8px) calc(100% - 8px) no-repeat;
@@ -258,23 +272,25 @@ a { color: var(--navy-2); }
 
 /* ---- Content --------------------------------------------------------------------- */
 
-.content { position: relative; padding: 26px 32px 64px; max-width: 1720px; width: 100%; margin: 0 auto; }
+.content { position: relative; padding: 8px 16px 40px; width: 100%; margin: 0 auto; }
 
 /* The page title: a framed placard on the wall, like the room signs in a federal building. */
+/* One slim line: the title with its one-sentence description beside it (pages are about their content, not their name). */
 .page-header {
-  align-self: flex-start; max-width: 100%;
-  padding: 18px 28px 20px; border-radius: 3px;
+  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; row-gap: 2px;
+  align-self: stretch; max-width: 100%;
+  padding: 7px 16px 8px; border-radius: 3px;
   background: linear-gradient(rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.86)), var(--marble) 0 0 / 700px;
   border: 1px solid #a98a52;
   box-shadow: inset 0 0 0 5px rgba(255, 255, 255, 0.9), inset 0 0 0 6px rgba(169, 138, 82, 0.55), var(--slab-shadow);
 }
-.page-eyebrow { font-size: 13px; font-weight: 600; letter-spacing: 0.02em; color: var(--bronze-ink); }
+.page-eyebrow { display: none; }
 .page-title {
-  margin: 4px 0 0; font-family: var(--font-display); font-weight: 600; font-size: clamp(28px, 2.9vw, 42px);
-  letter-spacing: 0.03em; line-height: 1.12; color: var(--navy);
+  margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 21px;
+  letter-spacing: 0.03em; line-height: 1.2; color: var(--navy); white-space: nowrap;
 }
-.page-subtitle { margin: 8px 0 0; color: var(--ink-2); font-size: 16px; line-height: 1.5; max-width: 84ch; }
-.page-intro { margin: 10px 0 0; color: var(--ink-2); font-size: 14.5px; line-height: 1.6; max-width: 96ch; }
+.page-subtitle { flex: 1 1 360px; margin: 0; color: var(--ink-2); font-size: 13.5px; line-height: 1.45; }
+.page-intro { flex-basis: 100%; margin: 4px 0 0; color: var(--ink-2); font-size: 13.5px; line-height: 1.55; max-width: 110ch; }
 
 .section-title { display: flex; align-items: center; gap: 12px; margin: 18px 0 -2px; font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: 0.03em; color: var(--navy); }
 .section-title::before { content: ""; width: 26px; height: 2px; background: var(--brass); }
@@ -331,11 +347,11 @@ a { color: var(--navy-2); }
   box-shadow: inset 0 1px 0 rgba(255, 250, 225, 0.8), 0 1px 1px rgba(60, 40, 10, 0.3);
 }
 
-.panel { padding: 22px 24px; min-width: 0; }
-.panel-head { margin-bottom: 14px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap; }
+.panel { padding: 14px 16px; min-width: 0; }
+.panel-head { margin-bottom: 8px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap; }
 .panel-head-text { min-width: 0; flex: 1 1 260px; }
-.panel-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.005em; color: var(--navy); }
-.panel-subtitle { margin: 5px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink-3); max-width: 110ch; }
+.panel-title { margin: 0; font-size: 15.5px; font-weight: 700; letter-spacing: -0.005em; color: var(--navy); }
+.panel-subtitle { margin: 3px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-3); max-width: 110ch; }
 .panel-head > .panel-subtitle { flex: 1 1 100%; }  /* without actions, the subtitle sits under the title, not beside it */
 
 /* Chart-type switch (components.chart_type_picker): a row of small marble tabs. */
@@ -357,7 +373,7 @@ a { color: var(--navy-2); }
 .chart-types input:focus-visible + span { outline: 2px solid var(--postal-blue); outline-offset: 1px; }
 .chart-type-icon { font-size: 13px; color: var(--brass); }
 
-.stack { display: flex; flex-direction: column; gap: 24px; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .span-2 { grid-column: span 2; }
@@ -544,17 +560,18 @@ a { color: var(--navy-2); }
 }
 
 @media (max-width: 900px) {
-  .shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: static; max-height: none; gap: 14px; margin: 12px 12px 0; padding: 18px 16px; }
+  .shell, .shell.nav-open { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { position: static; max-height: none; gap: 10px; margin: 8px 8px 0; padding: 10px 12px; }
+  .nav-toggle { display: none; }
   .nav { flex-direction: row; overflow-x: auto; gap: 4px; }
   .nav-section { display: none; }
   .nav-link { white-space: nowrap; }
   .sidebar-foot { display: none; }
   .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
   .span-2 { grid-column: auto; }
-  .topbar { margin: 16px 16px 0; }
-  .content { padding: 18px 16px 40px; }
-  .page-header { padding: 14px 18px 16px; }
+  .topbar { margin: 8px 12px 0; }
+  .content { padding: 8px 12px 32px; }
+  .page-header { padding: 7px 12px 8px; }
 }
 
 /* Activity log (pages/audit.py) */

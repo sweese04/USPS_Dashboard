@@ -668,6 +668,7 @@ def _retire_account_data(settings, store: UserStore, user_id: int, username: str
     from auth.google import DriveTokens
     from dashboard.auth import app_secret
     from dashboard.factory import data_paths
+    from models.dashboard_layout import LayoutStore
     from models.library import LibraryStore
     from models.retention import retire_account
 
@@ -676,7 +677,7 @@ def _retire_account_data(settings, store: UserStore, user_id: int, username: str
     paths = data_paths(settings)
     drive = DriveTokens(store.path, app_secret(settings)) if settings.google_configured else None
     moved = retire_account(user_id, username, graveyard=store.graveyard(), library=LibraryStore(paths.workspace, paths.uploads / "library"),
-                           uploads_dir=paths.uploads, drive_tokens=drive)
+                           uploads_dir=paths.uploads, drive_tokens=drive, layouts=LayoutStore(paths.workspace))
     print(f"The account's files are in the GraveYard: {moved}")
 
 

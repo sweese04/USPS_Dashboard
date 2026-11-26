@@ -117,6 +117,8 @@ class Settings:
     # Days to keep copies of uploaded spreadsheets and AI assistant attachments (pruned at start-up). 0 (the default) keeps
     # everything until an administrator or root deletes it. My files are never pruned: people manage those themselves.
     uploads_retention_days: int = field(default_factory=lambda: _env_int("UPLOADS_RETENTION_DAYS", 0))
+    # Scan every series for the Insights tab (models/insights.py) at start-up when the live version hasn't been scanned yet.
+    insights_on_start: bool = field(default_factory=lambda: _env_bool("INSIGHTS_ON_START", "true"))
 
     # Hardening (dashboard/security.py)
     # Largest request the server accepts, in MB (uploads arrive base64-encoded, a third bigger than the file).

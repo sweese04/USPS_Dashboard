@@ -18,7 +18,7 @@ from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserE
 from dashboard import google_auth
 from dashboard.auth import audit, current_user, user_store
 from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
-from dashboard.state import library, uploads_dir
+from dashboard.state import layouts, library, uploads_dir
 from models import retention
 from models.library import LibraryError
 
@@ -337,7 +337,7 @@ def register_callbacks(app: Dash, repo) -> None:
                     store.delete(target.id)
                     # Their files move to the GraveYard for administrators to review; the Google Drive connection is revoked.
                     moved = retention.retire_account(target.id, target.username, graveyard=store.graveyard(), library=library(),
-                                                     uploads_dir=uploads_dir(), drive_tokens=google_auth.drive_tokens())
+                                                     uploads_dir=uploads_dir(), drive_tokens=google_auth.drive_tokens(), layouts=layouts())
                     audit("delete account", category="admin", target=target.username, detail={"role": target.role, "files": moved})
                     edit_msg = callout(f"The account {target.username} has been deleted. Any files it had are in the GraveYard tab, "
                                        "where they can be reviewed and deleted for good.", tone="good")

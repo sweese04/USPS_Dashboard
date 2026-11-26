@@ -165,7 +165,8 @@ def _move(c: Candidate, year: int) -> Optional[Insight]:
 
 def _run(c: Candidate, year: int) -> Optional[Insight]:
     direction, length = run(c.series, year)
-    if length < 3:
+    years, _values = years_upto(c.series, year)
+    if length < 3 or not years or years[-1] != year:  # like the other sentences: only about a series printed in the chosen year
         return None
     verb = "risen" if direction > 0 else "fallen"
     return Insight(f"{c.name} has {verb} in each of the last {length} printed years, through {year}.", length * 4.0, c.graph_id, "run")

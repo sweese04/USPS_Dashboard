@@ -547,8 +547,14 @@ def register_callbacks(app: Dash, repo) -> None:
             return callout(f"Reading the tables of “{job.get('title')}” ({state.get('seconds', 0)} s so far)…", tone="info"), False, no_update
         if state["state"] == "done":
             r = state["result"]
+            flags = ([callout(f"⚑ This report prints a different number for {r['revisions']:,} year(s) that earlier reports also printed. "
+                              "Once approved, its numbers replace the older ones everywhere. The request lists examples; check them "
+                              "against both PDFs.", tone="warn")] if r.get("revisions") else []) + \
+                    ([callout(f"⚑ {r['renamed']} table(s) look like an older table under a new title. The request names them; their "
+                              "history won't join up with the older table until a link is added.", tone="warn")] if r.get("renamed") else [])
             return (html.Div([callout(f"Found {r['tables']} tables ({r['values']:,} values, {r['issues']} issues to check). They're saved as draft "
                                       f"change request #{r['request_id']}: open it, check it against the PDF, and submit it for review.", tone="good"),
+                              *flags,
                               dcc.Link(f"Open request #{r['request_id']} →", href=f"/requests?id={r['request_id']}", className="text-link")],
                              className="stack-sm"), True, (changed or 0) + 1)
         if state["state"] == "failed":

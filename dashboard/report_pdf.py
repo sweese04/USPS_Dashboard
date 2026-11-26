@@ -25,6 +25,7 @@ from dashboard import indicator_view as iv
 from dashboard.theme import SURFACE
 from models import forecast as fc
 from models import indicators as ind
+from models import table_links
 from models.repository import HdsFilters
 from utils.chrome_pdf import html_to_pdf
 
@@ -153,7 +154,7 @@ def _section(i: int, s: Section, charts: list, ai_label) -> str:
                      "</figcaption></figure>")
     else:
         parts.append("<p class='empty'>There is no data for this graph within the years and report editions chosen for this report.</p>")
-    notes = view.caveats + view.notes
+    notes = ([table_links.WARNING] if view.linked else []) + view.caveats + view.notes  # carried-over numbers say so in print too
     if notes:
         parts.append("<div class='note'>" + "".join(f"<p>{h.escape(n)}</p>" for n in notes) + "</div>")
     if s.include_table and view.chosen:

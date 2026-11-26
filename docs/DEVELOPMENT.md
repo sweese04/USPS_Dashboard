@@ -153,6 +153,9 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **A page the assistant can open for the user** | Low | An entry in `dashboard/assistant.py:OPEN_VIEW_PAGES`; if it takes a table, read `pick` in its layout and apply it on the first call only (see `pages/tables.py:table_catalog`) | `open_view` buttons |
 | **An assistant test case** | None | A `Case` in `scripts/assistant_eval.py:CASES` (question, expected numbers/words/tools); `scripts/ai_feedback.py` lists thumbs-down answers worth turning into cases | The test set run before and after AI changes |
 | **A follow-up suggestion** | None | A rule in `dashboard/assistant.py:followups` (which tools ran → which question) | The buttons under the last reply |
+| **A link from a renamed or re-measured table to its history** | Low | A `Link` in `models/table_links.py:LINKS` (the newer table's title_key, row and column, and a `From` per place older reports printed it, with its conversion); `scripts/link_finder.py` suggests them by matching values, `scripts/check_links.py` checks them (section 5.12) | Trends, the Category tracker, Topics, title-wide table graphs, sources, Data Quality → Revisions, the report importer's checks |
+| **A kind of Dashboard card** | Low | A kind in `models/dashboard_layout.KINDS` (+ `KIND_SIZES`; a chart style in `STYLES`), a renderer in `dashboard/dashboard_cards.render`'s table, and its picker item in `pages/dashboard.add_catalog` / `card_from_pick` (section 5.13) | Every person's Customise picker; `validate` keeps it safe |
+| **An insight rule or guard** | Low | `models/insights.py`: a field in `score`, a ranking in `RANKINGS` (+ `_measure`), or a flag in `FLAGS` / `flags` (section 5.13) | Trends → Insights, the Dashboard's Top insights card, the next scan |
 | **A kind of table graph** | Low–Medium | A rule in `models/table_charts.recommend` that adds a `Chart(kind=...)`, a builder in `dashboard/table_graphs.figure`, and a `KIND_LABELS` entry (section 5.11) | Every Graphs tab whose tables suit it |
 
 **Not plug-and-play** (touch several files and need care): a new change-request operation, a new My files kind, a new
@@ -262,6 +265,62 @@ unique and stable for the same table), a builder in `figure`'s table returning `
 entry; `_mini` turns any figure into a card preview, and `key(fig)` reads the card's key from the preview's traces (the Topics
 cards' swatch-and-name style: give each trace a `name`, a colour and, for parts of one row, a shared `legendgroup`; mark grey
 remainder traces `legendgroup="other"` or name them "Other rows (n)"). `tests/test_table_graphs.py` draws every kind big and small.
+
+### 5.12 Linked tables: joining the redesigned FY2024/FY2025 reports to their history
+
+The FY2024 report redesigned the study and FY2025 changed it again: tables were renamed, rows relabelled, national totals in
+billions became pieces per household per year, weekly figures became yearly, and some categories were merged. Without help
+every series stops at 2023 under its old title. `models/table_links.py` joins them **in the newest reports' layout**:
+
+1. **`LINKS`**: one `Link(title_key, row, measure, sources)` per series a newer table prints. Each source is a `From(title_keys,
+   rows, measures, convert, before)` (aliases, earlier wins within a report; only reports before `before`) or a `Sum` of
+   several (categories the new report merged). `convert` is `SAME` (renamed), `HH_BILLIONS` / `HH_MILLIONS` (national totals
+   ÷ households), or `WEEK` (× 52). For each year the newest report wins; between sources from one report, the earlier.
+2. **`households(repo)`**: the household count per year: the reports' own ("Total Households" of the internet-access table,
+   FY2024 Table 1.4, FY2025 Table 1.3, via `get_household_counts`), else `CENSUS_HOUSEHOLDS` (Census Bureau HH-1 via FRED
+   TTLHH; the reports' counts are these same figures). Converted values cite the household table as a source.
+3. **`repair_year`**: FY2024+ cells whose year sits in the column heading ("2019 All Households") get a real year.
+4. **`build(repo)`** turns all that into rows shaped like `v_hds_values` (pointing at the table each number was *printed* in,
+   so sources and PDF links stay true) plus `link_kind`, `link_how` (one sentence), `link_value`, `link_units`,
+   `link_hh_report`/`link_hh_table`; and the cells the year repair replaces. `AnalyticsRepository._links()` builds them once per
+   data version and registers them on every cursor (`DuckDBManager.set_relations`: in memory, never written).
+5. **Reading**: cross-report queries read `repository.LINKED` (printed values + linked rows − replaced cells); one printed table
+   (Table Explorer, `get_table_grid`, `get_chart_cells(table_id=...)`) reads `v_hds_values` and stays as printed. Ties between a
+   printed and a linked value of the same report go to the printed one (`link_how NULLS FIRST`).
+6. **Showing it**: Topics graphs reading a link target get a warning, a **Printed & converted** tab (`iv.comparison`,
+   `iv.households_used`) and the `EXPLAINED` text in About; the Dashboard and Trends show `WARNING`; `revisions(repo)` feeds Data
+   Quality → **Revisions**; `import_checks` flags a new report's changed numbers and renamed-looking tables in its draft request.
+
+To add a link: run `scripts/link_finder.py` (candidates whose values agree in the years both printed, under each conversion),
+add the `Link`, run `scripts/check_links.py` (every link's years, and its gap to the newer table's own printing; drop links
+that disagree beyond rounding), and point any Topics graph at the newer title. Keep `tests/test_table_links.py` green.
+
+### 5.13 The customisable Dashboard and Trends → Insights
+
+**Dashboard.** A person's Dashboard is a list of cards (`models/dashboard_layout.py`): `tile` (a Topics line, or the sum of
+several), `chart` (lines of one Topics graph in a `STYLES` style), `movers`, `changes`, `insights`. Everyone starts on
+`DEFAULT`; `LayoutStore` (in `workspace.db`) keeps a layout once its owner changes it, keyed by the session user's id.
+`validate` rebuilds every layout from known values before it's drawn or saved, so the browser can't smuggle anything in.
+`pages/dashboard.py` draws it through `dashboard/dashboard_cards.py` (`Board` = the graphs' views, the year, the insights scan)
+and handles Customise: the Add a card command hub (`add_catalog`, values `tile|<graph>|<line>`, `chart|<graph>`, or a list's
+kind), each card's pattern-id buttons (`dash-act`: left, right, size, edit, remove), the edited card's lines hub / style /
+size, Reset. Every change bumps `dash-rev`, which redraws. Card ids are positions (`c1`…), renumbered on save.
+
+**Insights.** `models/insights.py` scores every series (`AnalyticsRepository.get_series_points`: every table, row and column,
+linked rows included, one value per year; plus every Topics line): move, surprise against the forecast fitted to the earlier
+years, next year's outlook, and its revision since the previous scan. `InsightService` runs `scan` in a daemon thread once per
+data version (at start-up when `INSIGHTS_ON_START`, and whenever the tab is opened after a publish), writes
+`<data>/insights/insights-vNNNN.json.gz` (KEEP newest) and serves `latest()`. `rank` orders rows (by move, surprise or
+revision; rises/falls; every table or Topics only; flags and stale series left out unless asked) and folds duplicates
+(the same numbers printed twice). `dashboard/insights_view.py` holds two Trends tabs, registered by `trends.py` through its
+gated app: **Insights** (one line of controls, the colour key, ticker, mover cards and five graphs: biggest rises and falls,
+how everything moved, which sections moved, forecast against outcome, Topics small multiples) and **All series** (the ranked
+table, following the same controls). Colours live in `insights_view.COLOURS` (green rose, red fell, blue forecast, amber
+check first, purple carried over, grey no change; text uses each hue's darker ink) and are explained by `colour_key()` on
+Trends' About tab. Red and green aren't separable by colour alone for many readers, so every use also carries direction by
+sign, arrow, position (left/right of zero) or marker shape. Each row links to `insights.series_href`
+(`/trends?tab=chart&pick=&measure=&row=`, checked by Trends).
+A full scan of the real data (~47,000 series) takes about 25 seconds.
 
 ### 5.9 Show where a view's numbers come from
 
@@ -373,6 +432,9 @@ Update `utils/mock_data.py` so mock mode has it too.
 | `dashboard/indicator_view.py` | Topic pages, PDFs, write-up facts, the assistant's report tool | They're meant to match: change once here |
 | `ai/agent.py` (loop, reply tidying, number check) | The assistant page, the pop-up, explain mode | `tests/test_ai_upgrade.py`, `test_assistant.py`; then `scripts/assistant_eval.py` against the real model, before and after |
 | `dashboard/ai_chat.py` (shell callbacks) | Every page for every account with `ai` or `explain` | Each callback checks the permission itself; keep store ids in step with `pages/assistant.py` |
+| `models/dashboard_layout.py` (`DEFAULT`, `validate`, kinds, sizes) | Every account's Dashboard (saved layouts are re-validated, so a removed kind or graph quietly drops that card) | Keep `DEFAULT` valid against the built-in graphs (`tests/test_dashboard_page.py:LayoutTest`); changing a size's columns changes everyone's layout |
+| `models/insights.py` (scores, flags, `rank`) | Trends → Insights, the Dashboard's Top insights card | Old scans on disk keep their fields: a new field must tolerate being missing (`row.get`); bump nothing else |
+| `models/table_links.py` (`LINKS`, conversions, household counts) | Every cross-report view (Trends, Category tracker, Topics, Dashboard, title-wide graphs), sources, Revisions, report import checks | Run `scripts/check_links.py` against the real data; a link that disagrees with the newer table's own printing joins two different things. Never write link rows to the database |
 | `models/table_shape.py` / `table_charts.py` | Every table gallery (Table Explorer's Graphs tab, Trends' Over time tab) | `tests/test_table_graphs.py`; check a change against real tables (the extraction's quirks are many), not only mock data |
 | `ai/guard.py` lock patterns | Accounts get locked on a match | Check against every distinct text in the real data and every tool message (no match allowed); else use "warn" |
 | `ai/guard.py:ACTIONS` | Which assistant actions the user's words unlock | Tests in `test_guard.py`, `test_assistant.py` |
@@ -397,7 +459,10 @@ Update `utils/mock_data.py` so mock mode has it too.
   `hds_indicators` (Topics graphs as JSON) and `change_id`/`source` columns.
 - **Identity:** a table is `<report_id>:<table_number>` (e.g. `FY2024:1.1`); its **title_key** links printings across
   editions; a row's display key is `Group › Row`.
-- **Newest edition wins:** when several reports printed the same year, the highest fiscal year's value is used.
+- **Newest edition wins:** when several reports printed the same year, the highest fiscal year's value is used (and every
+  value it replaces is listed on Data Quality → Revisions).
+- **Linked tables** (`models/table_links.py`, §5.12): older series carried into the FY2024/FY2025 tables in their layout,
+  worked out in memory per data version and read through `repository.LINKED`; the stored data is never changed.
 - **Versions** (`utils/versions.py`): `data/analytics.duckdb` is version 0 (never modified); `data/versions/vNNNN.duckdb`
   are published versions; `CURRENT` names the live one; `log.jsonl` records publishes and rollbacks. Publish = copy live
   → migrate → apply → checkpoint → atomic rename → move `CURRENT`. A file lock serialises publishers across processes.

@@ -39,7 +39,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `dashboard/config.py` | `Settings`: every env var. `.env.example` documents them |
 | `dashboard/security.py` | Headers, CSP (inline scripts by hash), cross-site refusal, size limit |
 | `dashboard/auth.py` | Sign-in routes, session check per request, `can()`, `PermissionGatedApp`, `audit()` |
-| `dashboard/layout.py` | Shell: sidebar (navigation only), top bar with Refresh data, version banner |
+| `dashboard/layout.py` | Shell: sidebar (an icon rail; » shows the names, `assets/nav.js`), slim top bar with Refresh data, version banner |
 | `dashboard/privacy.py` | The public privacy notice at `/privacy`, built from the running settings |
 | `dashboard/pages/*.py` | One module per page; registered in `dashboard/pages/__init__.py:PAGES` |
 | `dashboard/state.py` | Store ids shared by pages, and accessors for server-side objects |
@@ -51,7 +51,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/repository.py` | **All SQL** against the HDS data (`AnalyticsRepository`) |
 | `models/changes.py`, `requests.py`, `publishing.py` | Change-request operations, their store, approve/publish |
 | `models/indicators.py` | Topics graph definitions and the loader that stitches series |
-| `dashboard/pages/dashboard.py`, `models/dashboard_metrics.py` | The **Dashboard**, the home page (`auth.HOME`): tiles, "What changed" sentences (worked out in code, not AI) and trend charts, all from Topics graphs; the pure arithmetic is in `dashboard_metrics` |
+| `dashboard/pages/dashboard.py`, `dashboard/dashboard_cards.py`, `models/dashboard_layout.py`, `models/dashboard_metrics.py` | The **Dashboard**, the home page (`auth.HOME`): cards (tiles, charts of any Topics graph, risers and fallers, "What changed" worked out in code, top insights) that **each person customises** (Customise: the command-hub picker, move/size/edit/remove, reset); layouts per account in `LayoutStore`, always rebuilt by `validate`; the pure arithmetic is in `dashboard_metrics` |
+| `models/insights.py`, `dashboard/insights_view.py` | **Trends → Insights**: every series of every table scored (move, surprise vs forecast, outlook and its revision) in a background scan once per data version, ranked like market movers (`docs/DEVELOPMENT.md` §5.13) |
 | `models/forecast.py` | Pure-numpy forecasting formulas and back-testing |
 | `models/tabular.py`, `matching.py` | Reading uploads/pastes into a grid; matching to published tables |
 | `models/library.py` | **My files**: each user's private Drive-style storage (folders, reports, charts, graph drafts, sheets) |
@@ -60,6 +61,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/report_template.py`, `dashboard/static/templates/` | The report template's rules, `check_pdf`/`check_bytes` (a dry run of the extraction with plain-language fixes), and the Word/Excel/example files (`scripts/build_report_template.py`) |
 | `models/report_import.py` | The extraction pipeline: a library PDF's tables (with pages) → a stored, fingerprinted extraction → a **draft** `import_report` change request |
 | `dashboard/pages/viewer.py`, `dashboard/viewer_route.py`, `dashboard/static/pdfjs/` | The in-dashboard viewer: PDF.js (self-hosted, scripting off; `scripts/fetch_pdfjs.py`) for any PDF, previews for spreadsheets |
+| `models/table_links.py` | **Linked tables**: older series carried into the redesigned FY2024/FY2025 tables in their layout (renamed, ÷ households, × 52, merged categories), household counts (the reports', else Census), year-in-heading repair, revisions, the report importer's checks; read via `repository.LINKED` (`docs/DEVELOPMENT.md` §5.12; `scripts/link_finder.py`, `scripts/check_links.py`) |
 | `models/sources.py`, `dashboard/sources_view.py` | Which printed tables (report, PDF pages) a view's numbers came from; the report-PDF library and `/source-pdf/<report>`; source lists and links |
 | `dashboard/library_view.py` | The "Save to My files" button for charts; `dashboard/pages/files.py` is the page |
 | `models/table_shape.py`, `models/table_charts.py`, `dashboard/table_graphs.py` | The **Graphs** tab (Table Explorer, Trends): a table read as rows × measures × years (repairing years and headings left in column headers), the graphs that suit it, and the big-graph-plus-cards gallery (`docs/DEVELOPMENT.md` §5.11) |
@@ -108,6 +110,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 - **Google**: all Google HTTP goes through `auth.google.transport` (tests swap in a fake). Never trust an ID token
   without `verify_id_token`; match accounts by `google_sub` first, then verified email (see `dashboard/google_auth.py`).
   `AUTH_MODE=google` turns password sign-in off: keep `Settings.password_login` the single switch for that.
+- **A person's Dashboard layout is theirs alone**: `LayoutStore` is keyed by the session user's id, never a browser value, and
+  every layout or change from the browser goes through `dashboard_layout.validate` (known kinds, styles, sizes, graphs, lines).
 - **My files are owner-only.** Every `LibraryStore` method takes the acting `User` and refuses other people's
   ids; never read `library_items` without `owner_id`. File bytes are stored under random names, never the user's.
   The one exception is the **GraveYard**: a deleted account's files move to the GraveYard system account
@@ -120,6 +124,9 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   external service) updates the notice's template and `docs/SECURITY_MODEL.md` section 12 in the same change. Nothing may
   load from another site (fonts are self-hosted; the CSP names only `'self'`). Personal data a page keeps in the browser
   goes in session storage (cleared at sign-out), never local storage.
+- **Linked tables:** cross-report queries read `repository.LINKED` (printed values plus `models/table_links.py` rows, built in
+  memory per data version); never write link rows to the database, and keep one printed table (Table Explorer, PDF links) as
+  printed. A carried-over value always points at the table it was printed in, and any view showing one says so (`WARNING`).
 - **Sources:** every view of table data shows where its numbers were printed (`models.sources` + `sources_view.sources_list` /
   `source_line`; `docs/DEVELOPMENT.md` §5.9). Link PDFs only with `sources_view.pdf_href` (report id + page); report PDFs are found
   by the file name recorded at extraction, never from browser input.

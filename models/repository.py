@@ -15,9 +15,16 @@ Conventions for editing this file:
   builds with `CASE WHEN row_group IS NULL ...`; keep the two in step.
 - "Newest edition wins": when a year was printed by several reports, take the
   value from the highest fiscal_year (`QUALIFY row_number() ... = 1`).
+- Queries that join years across reports (Trends, the Category tracker, Topics,
+  title-wide table graphs) read `LINKED` instead of `v_hds_values`: the printed
+  values plus the linked-table rows of `models/table_links.py` (older series
+  carried into the newest reports' tables, converted to their layout), minus the
+  cells whose year those rows repair. Call `self._links()` first. One printed
+  table (the Table Explorer, its PDF links) always reads the values as printed.
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
@@ -31,6 +38,11 @@ VALUE_MEASURE = "Value"
 MEASURE_SQL = f"COALESCE(column_group, '{VALUE_MEASURE}')"
 # Category-tracker choice for rows that have no row group.
 ALL_ROWS = "All rows"
+# The printed values plus the linked-table rows (models/table_links.py), without the cells those rows replace. The two
+# relations are registered on every cursor by `AnalyticsRepository._links` (utils/db.py: DuckDBManager.set_relations).
+LINKED_ROWS, LINKED_HIDDEN = "hds_linked", "hds_link_hidden"
+LINKED = (f"(SELECT * FROM v_hds_values v WHERE NOT EXISTS (SELECT 1 FROM {LINKED_HIDDEN} h WHERE h.table_id = v.table_id "
+          f"AND h.row_idx = v.row_idx AND h.col_idx = v.col_idx) UNION ALL BY NAME SELECT * FROM {LINKED_ROWS})")
 
 
 @dataclass(frozen=True)
@@ -75,6 +87,22 @@ class AnalyticsRepository:
 
     def __init__(self, db: DuckDBManager):
         self.db = db
+        self._linked_for: Optional[str] = None  # the database file the registered linked rows were worked out from
+        self._link_lock = threading.Lock()
+        self.link_build: Any = None             # the last models.table_links.Build (what was linked, and what couldn't be)
+
+    def _links(self) -> None:
+        """Work out the linked-table rows for the database being served, once per data version, and register them."""
+        if self._linked_for == self.db.database_path and LINKED_ROWS in self.db.relations:
+            return
+        with self._link_lock:
+            path = self.db.database_path
+            if self._linked_for == path and LINKED_ROWS in self.db.relations:
+                return
+            from models import table_links  # imports this module
+            build = table_links.build(self)
+            self.db.set_relations({LINKED_ROWS: build.rows, LINKED_HIDDEN: build.hidden})
+            self.link_build, self._linked_for = build, path
 
     # -- reference data -------------------------------------------------------
 
@@ -266,6 +294,7 @@ class AnalyticsRepository:
         printed it, the most years any row has (`max_years`) and how many rows have enough years to forecast
         (`forecast_rows`). Most widely repeated first, then longest history.
         """
+        self._links()
         printed, printed_params = filters.where(years=False)
         valued, valued_params = filters.where()
         return self.db.query(
@@ -284,7 +313,7 @@ class AnalyticsRepository:
             ),
             per_row AS (
                 SELECT title_key, row_group, row_label, {MEASURE_SQL} AS measure, COUNT(DISTINCT data_year) AS years
-                FROM v_hds_values
+                FROM {LINKED}
                 WHERE {valued} AND value IS NOT NULL AND title_key IS NOT NULL AND row_label IS NOT NULL
                 GROUP BY ALL
             ),
@@ -305,11 +334,12 @@ class AnalyticsRepository:
 
     def get_compare_options(self, title_key: str, filters: HdsFilters = NO_FILTERS) -> Dict[str, list]:
         """A title's rows and measures under `filters` (rows with the most years first), with counts."""
+        self._links()
         where, params = filters.where()
         rows = self.db.query(
             f"""
             SELECT row_group, row_label, COUNT(DISTINCT data_year) AS years
-            FROM v_hds_values
+            FROM {LINKED}
             WHERE title_key = ? AND {where} AND value IS NOT NULL AND row_label IS NOT NULL
             GROUP BY ALL
             ORDER BY years DESC, row_group NULLS FIRST, row_label
@@ -319,7 +349,7 @@ class AnalyticsRepository:
         measures = self.db.query(
             f"""
             SELECT {MEASURE_SQL} AS measure, COUNT(*) AS n
-            FROM v_hds_values
+            FROM {LINKED}
             WHERE title_key = ? AND {where} AND value IS NOT NULL
             GROUP BY ALL
             ORDER BY n DESC, measure
@@ -346,20 +376,23 @@ class AnalyticsRepository:
 
         Reports restate earlier years, so a year can be printed in several
         editions. By default each year takes the value from the newest report
-        that printed it; `all_editions` keeps every report's value.
+        that printed it; `all_editions` keeps every report's value. `link_how` is
+        set for values carried over from an older table (models/table_links.py).
         """
         if not row_keys:
-            return pl.DataFrame(schema={"data_year": pl.Int32, "series": pl.Utf8, "report_id": pl.Utf8, "value": pl.Float64, "unit": pl.Utf8})
+            return pl.DataFrame(schema={"data_year": pl.Int32, "series": pl.Utf8, "report_id": pl.Utf8, "value": pl.Float64, "unit": pl.Utf8,
+                                        "link_how": pl.Utf8})
+        self._links()
         where, params = filters.where()
-        latest = "" if all_editions else "QUALIFY row_number() OVER (PARTITION BY series, data_year ORDER BY fiscal_year DESC, table_id) = 1"
+        latest = "" if all_editions else "QUALIFY row_number() OVER (PARTITION BY series, data_year ORDER BY fiscal_year DESC, link_how NULLS FIRST, table_id) = 1"
         return self.db.query(
             f"""
-            SELECT data_year, series, report_id, value, unit
+            SELECT data_year, series, report_id, value, unit, link_how
             FROM (
                 SELECT
-                    data_year, fiscal_year, report_id, table_id, value, unit,
+                    data_year, fiscal_year, report_id, table_id, value, unit, link_how,
                     CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series
-                FROM v_hds_values
+                FROM {LINKED}
                 WHERE title_key = ? AND {MEASURE_SQL} = ? AND {where} AND value IS NOT NULL
             )
             WHERE list_contains(?::VARCHAR[], series)
@@ -391,11 +424,12 @@ class AnalyticsRepository:
 
         Rows without a group are offered as ALL_ROWS.
         """
+        self._links()
         where, params = filters.where()
         df = self.db.query(
             f"""
             SELECT COALESCE(row_group, ?) AS grp, COUNT(DISTINCT row_label) AS rows, MIN(row_idx) AS first_row
-            FROM v_hds_values
+            FROM {LINKED}
             WHERE title_key = ? AND {MEASURE_SQL} = ? AND {where} AND value IS NOT NULL AND row_label IS NOT NULL
             GROUP BY ALL
             HAVING COUNT(DISTINCT row_label) >= 2
@@ -407,14 +441,15 @@ class AnalyticsRepository:
 
     def get_group_series(self, title_key: str, measure: str, group: str, filters: HdsFilters = NO_FILTERS) -> pl.DataFrame:
         """Every row of one group over time, newest edition per year (for the category tracker)."""
+        self._links()
         where, params = filters.where()
         return self.db.query(
             f"""
             SELECT row_label AS series, data_year, value, unit, report_id
-            FROM v_hds_values
+            FROM {LINKED}
             WHERE title_key = ? AND {MEASURE_SQL} = ? AND COALESCE(row_group, ?) = ?
               AND {where} AND value IS NOT NULL AND row_label IS NOT NULL
-            QUALIFY row_number() OVER (PARTITION BY row_label, data_year ORDER BY fiscal_year DESC, table_id) = 1
+            QUALIFY row_number() OVER (PARTITION BY row_label, data_year ORDER BY fiscal_year DESC, link_how NULLS FIRST, table_id) = 1
             ORDER BY series, data_year
             """,
             [title_key, measure, ALL_ROWS, group, *params],
@@ -429,27 +464,148 @@ class AnalyticsRepository:
 
         A value counts when its table, column and row are each one of the given
         aliases. Each year takes the newest report's value; within a report, the
-        earlier alias in each list wins.
+        earlier alias in each list wins. Linked-table rows count too: `link_how`
+        says how such a value was carried over (else it's null: printed as is),
+        `link_value` / `link_units` what was printed, and `link_hh_report` /
+        `link_hh_table` the household count it was divided by, if any.
         """
+        self._links()
         where, params = filters.where()
         return self.db.query(
             f"""
-            SELECT data_year, value, unit, report_id, table_number
+            SELECT data_year, value, unit, report_id, table_number, link_how, link_value, link_units, link_hh_report, link_hh_table
             FROM (
                 SELECT *, {MEASURE_SQL} AS measure,
                        CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series
-                FROM v_hds_values
+                FROM {LINKED}
                 WHERE list_contains(?::VARCHAR[], title_key) AND {where} AND value IS NOT NULL
             )
             WHERE list_contains(?::VARCHAR[], measure) AND list_contains(?::VARCHAR[], series)
             QUALIFY row_number() OVER (
                 PARTITION BY data_year
                 ORDER BY fiscal_year DESC, list_position(?::VARCHAR[], series), list_position(?::VARCHAR[], measure),
-                         list_position(?::VARCHAR[], title_key), table_id
+                         list_position(?::VARCHAR[], title_key), link_how NULLS FIRST, table_id
             ) = 1
             ORDER BY data_year
             """,
             [title_keys, *params, measures, rows, rows, measures, title_keys],
+        )
+
+    # -- insights (models/insights.py) ----------------------------------------------------------
+
+    def get_series_points(self) -> pl.DataFrame:
+        """Every series of every table (title, row, measure), one value per year: the newest printing, linked rows included
+        (the same values Trends draws). For the insights scan: title_key, series, measure, data_year, value, unit (the
+        cell's), report_id, linked (the value was carried over from an older table)."""
+        self._links()
+        return self.db.query(
+            f"""
+            SELECT title_key, CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series,
+                   {MEASURE_SQL} AS measure, data_year, value, unit, report_id, link_how IS NOT NULL AS linked
+            FROM {LINKED}
+            WHERE value IS NOT NULL AND title_key IS NOT NULL AND row_label IS NOT NULL
+            QUALIFY row_number() OVER (PARTITION BY title_key, series, measure, data_year
+                                       ORDER BY fiscal_year DESC, link_how NULLS FIRST, table_id) = 1
+            ORDER BY title_key, series, measure, data_year
+            """
+        )
+
+    # -- linked tables (models/table_links.py) ---------------------------------------------------
+
+    def get_link_cells(self, title_keys: list[str], before: int) -> pl.DataFrame:
+        """Every value printed under `title_keys` by reports before fiscal year `before`, as printed (no linked rows):
+        the raw material of models/table_links.build. `series` is "Group › Row", `measure` the column group or "Value"."""
+        if not title_keys:
+            return pl.DataFrame()
+        return self.db.query(
+            f"""
+            SELECT title_key, CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series,
+                   {MEASURE_SQL} AS measure, period_year, data_year, value, raw_text, report_id, fiscal_year, table_id, table_number, units
+            FROM v_hds_values
+            WHERE list_contains(?::VARCHAR[], title_key) AND fiscal_year < ? AND value IS NOT NULL AND row_label IS NOT NULL
+            """,
+            [list(title_keys), before],
+        )
+
+    def get_heading_year_cells(self, since: int) -> pl.DataFrame:
+        """Cells of reports from fiscal year `since` on whose column heading starts with a year ("2019 All Households") and
+        which have no printed year of their own (models/table_links.repair_year decides which to repair)."""
+        return self.db.query(
+            """
+            SELECT * FROM v_hds_values
+            WHERE fiscal_year >= ? AND period_year IS NULL AND regexp_matches(column_group, '^(19|20)[0-9][0-9] ')
+            """,
+            [since],
+        )
+
+    def get_newest_titles(self, title_keys: list[str]) -> pl.DataFrame:
+        """title_key, title and units of the newest printing of each title."""
+        if not title_keys:
+            return pl.DataFrame(schema={"title_key": pl.Utf8, "title": pl.Utf8, "units": pl.Utf8})
+        return self.db.query(
+            """
+            SELECT t.title_key, arg_max(t.title, r.fiscal_year) AS title, arg_max(t.units, r.fiscal_year) AS units
+            FROM hds_tables t JOIN hds_reports r USING (report_id)
+            WHERE list_contains(?::VARCHAR[], t.title_key)
+            GROUP BY t.title_key
+            """,
+            [list(title_keys)],
+        )
+
+    def get_revisions(self, since: Optional[int] = None) -> pl.DataFrame:
+        """Every value a newer report changed: for each table title, row, measure and year printed (or linked) by more than
+        one report, the value the newest report gives (used everywhere years are joined up) beside each older report's
+        value that differs from it. With `since`, only revisions made by reports from that fiscal year on.
+
+        Columns: title_key, title, series, measure, data_year, new_value, new_report, new_table, new_page, new_how,
+        old_value, old_report, old_table, old_page, old_how, old_raw (the older report's printed text).
+        """
+        self._links()
+        return self.db.query(
+            f"""
+            WITH v AS (
+                SELECT title_key, title, CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series,
+                       {MEASURE_SQL} AS measure, data_year, value, raw_text, report_id, fiscal_year, table_id, table_number, link_how
+                FROM {LINKED}
+                WHERE value IS NOT NULL AND row_label IS NOT NULL AND title_key IS NOT NULL
+                QUALIFY row_number() OVER (PARTITION BY title_key, series, measure, data_year, report_id
+                                           ORDER BY link_how NULLS FIRST, table_id) = 1
+            ),
+            ranked AS (
+                SELECT *, row_number() OVER (PARTITION BY title_key, series, measure, data_year
+                                             ORDER BY fiscal_year DESC, link_how NULLS FIRST, table_id) AS rank
+                FROM v
+            )
+            SELECT n.title_key, n.title, n.series, n.measure, n.data_year,
+                   n.value AS new_value, n.report_id AS new_report, n.table_number AS new_table, tn.page_start AS new_page, n.link_how AS new_how,
+                   o.value AS old_value, o.report_id AS old_report, o.table_number AS old_table, tobj.page_start AS old_page,
+                   o.link_how AS old_how, o.raw_text AS old_raw, n.raw_text AS new_raw
+            FROM ranked n
+            JOIN ranked o ON o.title_key = n.title_key AND o.series = n.series AND o.measure = n.measure
+                         AND o.data_year = n.data_year AND o.rank > 1
+            LEFT JOIN hds_tables tn ON tn.table_id = n.table_id
+            LEFT JOIN hds_tables tobj ON tobj.table_id = o.table_id
+            WHERE n.rank = 1 AND o.value <> n.value AND (? IS NULL OR n.fiscal_year >= ?)
+            ORDER BY n.title_key, n.series, n.measure, n.data_year, o.fiscal_year DESC
+            """,
+            [since, since],
+        )
+
+    def get_household_counts(self) -> pl.DataFrame:
+        """Every printed count of U.S. households (millions), for converting national totals to per-household figures:
+        the "Total Households" row of "Households by Type of Internet Access" (the sum of its groups, FY2005-FY2023) and
+        "Total US Households (millions)" (FY2024 Table 1.4, FY2025 Table 1.3). One row per year and report, newest report
+        first: data_year, value, report_id, fiscal_year, table_id, table_number, page_start."""
+        return self.db.query(
+            f"""
+            SELECT v.data_year, v.value, v.report_id, v.fiscal_year, v.table_id, v.table_number, t.page_start
+            FROM v_hds_values v JOIN hds_tables t USING (table_id)
+            WHERE v.value IS NOT NULL AND {MEASURE_SQL} = '{VALUE_MEASURE}' AND (
+                (v.title_key = 'households by type of internet access' AND v.row_label ILIKE 'Total%')
+                OR v.row_label = 'Total US Households (millions)')
+            QUALIFY row_number() OVER (PARTITION BY v.data_year, v.report_id ORDER BY v.table_number, v.table_id) = 1
+            ORDER BY v.data_year, v.fiscal_year DESC
+            """
         )
 
     # -- sources: which printed tables supplied a view's numbers, and the report PDFs -----------
@@ -485,25 +641,29 @@ class AnalyticsRepository:
 
     def get_series_tables(self, title_key: str, row_keys: list[str], measure: str, filters: HdsFilters = NO_FILTERS, *,
                           all_editions: bool = False) -> pl.DataFrame:
-        """The printed tables behind `get_compare_series` (same choice of values), with the years each one supplied."""
+        """The printed tables behind `get_compare_series` (same choice of values), with the years each one supplied, and the
+        household-count tables that linked values were divided by (models/table_links.py)."""
         if not row_keys:
             return pl.DataFrame(schema={"table_id": pl.Utf8, "y0": pl.Int32, "y1": pl.Int32})
+        self._links()
         where, params = filters.where()
-        latest = "" if all_editions else "QUALIFY row_number() OVER (PARTITION BY series, data_year ORDER BY fiscal_year DESC, table_id) = 1"
+        latest = "" if all_editions else "QUALIFY row_number() OVER (PARTITION BY series, data_year ORDER BY fiscal_year DESC, link_how NULLS FIRST, table_id) = 1"
         return self.db.query(
             f"""
-            SELECT table_id, MIN(data_year) AS y0, MAX(data_year) AS y1
-            FROM (
-                SELECT data_year, table_id
+            WITH chosen AS (
+                SELECT data_year, table_id, link_hh_table
                 FROM (
-                    SELECT data_year, fiscal_year, table_id,
+                    SELECT data_year, fiscal_year, table_id, link_how, link_hh_table,
                         CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series
-                    FROM v_hds_values
+                    FROM {LINKED}
                     WHERE title_key = ? AND {MEASURE_SQL} = ? AND {where} AND value IS NOT NULL
                 )
                 WHERE list_contains(?::VARCHAR[], series)
                 {latest}
             )
+            SELECT table_id, MIN(data_year) AS y0, MAX(data_year) AS y1
+            FROM (SELECT data_year, table_id FROM chosen
+                  UNION ALL SELECT data_year, link_hh_table FROM chosen WHERE link_hh_table IS NOT NULL)
             GROUP BY table_id
             """,
             [title_key, measure, *params, row_keys],
@@ -511,12 +671,17 @@ class AnalyticsRepository:
 
     def get_category_tables(self, title_key: str, measure: str, filters: HdsFilters = NO_FILTERS) -> pl.DataFrame:
         """Every printed table of `title_key` that has values in `measure`, with the years each covers (the Category tracker's sources)."""
+        self._links()
         where, params = filters.where()
         return self.db.query(
             f"""
+            WITH chosen AS (
+                SELECT data_year, table_id, link_hh_table FROM {LINKED}
+                WHERE title_key = ? AND {MEASURE_SQL} = ? AND {where} AND value IS NOT NULL
+            )
             SELECT table_id, MIN(data_year) AS y0, MAX(data_year) AS y1
-            FROM v_hds_values
-            WHERE title_key = ? AND {MEASURE_SQL} = ? AND {where} AND value IS NOT NULL
+            FROM (SELECT data_year, table_id FROM chosen
+                  UNION ALL SELECT data_year, link_hh_table FROM chosen WHERE link_hh_table IS NOT NULL)
             GROUP BY table_id
             """,
             [title_key, measure, *params],
@@ -596,6 +761,26 @@ class AnalyticsRepository:
             [title_key],
         )
 
+    def get_latest_points(self, title_keys: list[str], before: int) -> pl.DataFrame:
+        """The newest value per (title, row, measure, year) that reports before fiscal year `before` printed (or that is linked
+        into these titles: models/table_links.py), with its report, table and printed text: what a new report is checked
+        against (`table_links.import_checks`)."""
+        if not title_keys:
+            return pl.DataFrame(schema={"title_key": pl.Utf8, "series": pl.Utf8, "measure": pl.Utf8, "data_year": pl.Int32,
+                                        "value": pl.Float64, "raw_text": pl.Utf8, "report_id": pl.Utf8, "table_number": pl.Utf8,
+                                        "link_how": pl.Utf8})
+        self._links()
+        return self.db.query(
+            f"""
+            SELECT title_key, CASE WHEN row_group IS NULL THEN row_label ELSE row_group || ' › ' || row_label END AS series,
+                   {MEASURE_SQL} AS measure, data_year, value, raw_text, report_id, table_number, link_how
+            FROM {LINKED}
+            WHERE list_contains(?::VARCHAR[], title_key) AND fiscal_year < ? AND value IS NOT NULL AND row_label IS NOT NULL
+            QUALIFY row_number() OVER (PARTITION BY title_key, series, measure, data_year ORDER BY fiscal_year DESC, link_how NULLS FIRST, table_id) = 1
+            """,
+            [list(title_keys), before],
+        )
+
     def get_all_tables(self) -> pl.DataFrame:
         """Every table's id, report, number and title."""
         return self.db.query("SELECT table_id, report_id, table_number, title FROM hds_tables ORDER BY report_id DESC, table_id")
@@ -615,17 +800,20 @@ class AnalyticsRepository:
 
     def get_chart_cells(self, *, table_id: Optional[str] = None, title_key: Optional[str] = None,
                         filters: HdsFilters = NO_FILTERS) -> pl.DataFrame:
-        """Every numeric cell of one table (`table_id`) or of every printing of a title (`title_key`), for
-        `models.table_shape.from_cells`: newest report first, then printed order."""
+        """Every numeric cell of one table (`table_id`, as printed) or of every printing of a title (`title_key`, with its
+        linked-table rows), for `models.table_shape.from_cells`: newest report first, then printed order."""
         if not (table_id or title_key):
             return pl.DataFrame()
         where, params = filters.where()
         column, key = ("table_id", table_id) if table_id else ("title_key", title_key)  # fixed fragments only
+        if title_key and not table_id:
+            self._links()  # every printing of a title: linked rows too (one printed table stays as printed)
+        source = LINKED if title_key and not table_id else "v_hds_values"
         return self.db.query(
             f"""
             SELECT report_id, fiscal_year, table_id, row_idx, col_idx, row_group, row_label, column_group, column_label,
                    period_year, value, unit
-            FROM v_hds_values
+            FROM {source}
             WHERE {column} = ? AND {where} AND value IS NOT NULL AND row_label IS NOT NULL
             ORDER BY fiscal_year DESC, table_id, row_idx, col_idx
             """,
