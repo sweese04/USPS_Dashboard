@@ -17,12 +17,12 @@ stay obvious.
 sign-in and `/` now open Topics directly (`dashboard.auth.HOME`).
 """
 from dashboard.pages import (
-    account, add_data, assistant, audit, builder, files, overview, quality, report_library, reports, requests, tables, topic_detail, topics,
+    account, add_data, assistant, audit, builder, dashboard, files, overview, quality, report_library, reports, requests, tables, topic_detail, topics,
     trends, users, versions, viewer,
 )
 
 PAGES = (
-    topics, topic_detail, reports, report_library, files, assistant, overview, tables, trends, quality,
+    dashboard, topics, topic_detail, reports, report_library, files, assistant, overview, tables, trends, quality,
     requests, builder, add_data, versions, users, audit, account, viewer,
 )
 SECTIONS = ("Explore", "AI", "Analyst workspace", "Data changes", "Administration")

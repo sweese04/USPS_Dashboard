@@ -183,7 +183,7 @@ Chrome and reports violations.
    e.g. with an organization's official system-use banner.
 9. **Success starts a session** (4.3) and redirects to `next`, which `_safe_next` restricts to same-site paths: it must
    start with `/`, not `//`, contain no `\`, have no scheme or host, and not point back at `/login`, `/logout` or `/setup`
-   (no open redirect). Anything refused, and a bare `/`, lands on `auth.HOME` (`/topics`); a signed-in request for `/` is redirected there too.
+   (no open redirect). Anything refused, and a bare `/`, lands on `auth.HOME` (`/dashboard`); a signed-in request for `/` is redirected there too.
 
 ### 4.2 Password rules (`auth/users.py:check_password_rules`)
 
@@ -275,7 +275,7 @@ accounts have no permissions at all (`User.can`).
 
 | Page | Path | Permission |
 |---|---|---|
-| Topics, Topic detail, Reports, My files | `/topics`, `/topics/<id>`, `/reports`, `/files` | `explore` |
+| Dashboard, Topics, Topic detail, Reports, My files | `/dashboard`, `/topics`, `/topics/<id>`, `/reports`, `/files` | `explore` |
 | My account, Data versions | `/account`, `/versions` | `explore` |
 | AI assistant | `/assistant` | `ai` |
 | Overview, Table Explorer, Trends, Data Quality | `/overview`, `/tables`, `/trends`, `/quality` | `workspace` (default) |
@@ -665,6 +665,7 @@ Newest first. One line per change to how security is handled: date, what changed
 
 | Date | Change | Where |
 |---|---|---|
+| 2026-11-25 | New home page, the **Dashboard** (`/dashboard`, `explore`, read-only, built from the published Topics graphs). `auth.HOME` is now `/dashboard`. The pop-up's explain mode also answers on the Dashboard, from its own numbers as a facts sheet (no tools). The "As of year" value from the browser is only used when it's one of the printed years; a class clicked in the mix only when it's one of the chart's classes | `dashboard/pages/dashboard.py`, `models/dashboard_metrics.py`, `dashboard/auth.py`, `dashboard/ai_chat.py` |
 | 2026-11-25 | Compare Across Years and Future Insights merged into **Trends** (`/trends`, `workspace`, as both were). The old paths redirect after sign-in (`factory.install_moved_pages`; only a known `?tab=` is translated and `pick`/`show` are passed on, URL-encoded, for the page's own checks). New address parameter `?forecast=on` only switches forecasting on. The assistant's `open_view` page key is now `trends` | `dashboard/pages/trends.py`, `dashboard/factory.py`, `dashboard/assistant.py`, `dashboard/ai_chat.py` |
 | 2026-11-25 | AI assistant, second round: change tools only **prepare** requests (`ProposalStore`, owner-only, 12 h, in memory); the owner's Save as draft / Submit for review button makes them, with the checks run again and one request per proposal; intent ignores negated verbs ("don't submit it"); the request-made-in-this-task exception for submit/withdraw/delete is gone (the user names the request); Stop (owner only; nothing runs after the current step); 👍 / 👎 ratings logged without the answer's text (privacy notice updated); "Printed in:" source links (viewer addresses only, same tab); viewer links in the chat open in the same tab; `list_reports` / `read_report` (`explore`; user-report text warn-only so a planted PDF can't lock anyone out; 6,872 real report pages match no pattern); explain mode on the Topics page and on a report page in the viewer (`_viewer_report` accepts only known reports; instruction-like page text isn't passed on); streamed text cleaned before it's drawn | `dashboard/assistant.py`, `dashboard/ai_chat.py`, `ai/guard.py`, `ai/agent.py`, `ai/verify.py`, `ai/providers.py`, `models/report_text.py`, `dashboard/privacy.py` |
 | 2026-11-25 | Welcome lobby retired: sign-in, `/setup` and a bare or refused `next` land on `auth.HOME` (`/topics`, `explore`, which every role has); `/` redirects there for signed-in accounts (signed-out requests still go to `/login` first). No change to permissions or to what `_safe_next` refuses | `dashboard/auth.py`, `dashboard/pages/__init__.py`, `dashboard/factory.py` |

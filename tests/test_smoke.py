@@ -17,7 +17,7 @@ from tests.support import MOCK, account, signed_in_client
 from utils.mock_data import seed_mock_database
 
 PAGE_PATHS = (
-    "/topics", "/topics/bills-paid-by-method", "/reports", "/overview", "/tables", "/trends", "/quality",
+    "/dashboard", "/topics", "/topics/bills-paid-by-method", "/reports", "/overview", "/tables", "/trends", "/quality",
     "/requests", "/builder", "/add-data", "/versions", "/users", "/account",
 )
 
@@ -147,7 +147,7 @@ class AppBootTest(unittest.TestCase):
         for path in (*PAGE_PATHS, "/_dash-layout", "/_dash-dependencies"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
-        self.assertEqual(self.client.get("/").headers["Location"], "/topics")  # the old Welcome address opens Topics
+        self.assertEqual(self.client.get("/").headers["Location"], "/dashboard")  # "/" opens the home page
 
     def test_page_layouts_build(self):
         from flask import g

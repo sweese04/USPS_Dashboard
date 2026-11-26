@@ -51,6 +51,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/repository.py` | **All SQL** against the HDS data (`AnalyticsRepository`) |
 | `models/changes.py`, `requests.py`, `publishing.py` | Change-request operations, their store, approve/publish |
 | `models/indicators.py` | Topics graph definitions and the loader that stitches series |
+| `dashboard/pages/dashboard.py`, `models/dashboard_metrics.py` | The **Dashboard**, the home page (`auth.HOME`): tiles, "What changed" sentences (worked out in code, not AI) and trend charts, all from Topics graphs; the pure arithmetic is in `dashboard_metrics` |
 | `models/forecast.py` | Pure-numpy forecasting formulas and back-testing |
 | `models/tabular.py`, `matching.py` | Reading uploads/pastes into a grid; matching to published tables |
 | `models/library.py` | **My files**: each user's private Drive-style storage (folders, reports, charts, graph drafts, sheets) |

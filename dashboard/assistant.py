@@ -70,7 +70,7 @@ from utils.chrome_pdf import PdfError
 
 CHAT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 # Pages open_view may link to: key -> path. Each is checked against the user's permission before a link is made.
-OPEN_VIEW_PAGES = {"tables": "/tables", "trends": "/trends", "topics": "/topics", "graph": "/topics/",
+OPEN_VIEW_PAGES = {"dashboard": "/dashboard", "tables": "/tables", "trends": "/trends", "topics": "/topics", "graph": "/topics/",
                    "reports": "/reports", "library": "/library", "files": "/files", "requests": "/requests", "overview": "/overview",
                    "quality": "/quality", "builder": "/builder", "add-data": "/add-data", "versions": "/versions"}
 GRAPH_KINDS = ("bars", "lines", "measures", "split", "shares", "change", "heatmap", "forecast")

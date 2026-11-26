@@ -120,7 +120,7 @@ class SignInTest(unittest.TestCase):
         resp = self.client.post("/login", data={"csrf": _csrf(self.client), "username": "test-admin", "password": PASSWORD, "next": "/trends"})
         self.assertEqual((resp.status_code, resp.headers["Location"]), (302, "/trends"))
         self.assertEqual(self.client.get("/_dash-layout").status_code, 200)
-        self.assertEqual(self.client.get("/login").headers["Location"], "/topics")  # already signed in
+        self.assertEqual(self.client.get("/login").headers["Location"], "/dashboard")  # already signed in
         self.client.get("/logout")
         self.assertEqual(self.client.get("/_dash-layout").status_code, 401)
 
@@ -137,7 +137,7 @@ class SignInTest(unittest.TestCase):
             with self.subTest(target=target):
                 client = self.app.server.test_client()
                 resp = client.post("/login", data={"csrf": _csrf(client), "username": "test-admin", "password": PASSWORD, "next": target})
-                self.assertEqual(resp.headers["Location"], "/topics")
+                self.assertEqual(resp.headers["Location"], "/dashboard")
 
     def test_repeated_failures_lock_the_name(self):
         user = self.app.users.find("test-locked") or self.app.users.create("test-locked", PASSWORD, "viewer")
@@ -198,19 +198,19 @@ class RoleTest(unittest.TestCase):
             self.assertNotIn(gone, shell)
         self.assertIn("refresh-btn", shell)  # Refresh data moved to the top bar
 
-    def test_the_dashboard_opens_on_topics_for_every_role(self):
+    def test_the_home_page_is_the_dashboard_for_every_role(self):
         for role in ("viewer", "analyst", "admin", "root"):
             with self.subTest(role=role):
                 with self.clients[role].get("/") as resp:
-                    self.assertEqual((resp.status_code, resp.headers["Location"]), (302, "/topics"))
-                self.assertNotIn("No access", self.page(role, "/topics"))
+                    self.assertEqual((resp.status_code, resp.headers["Location"]), (302, "/dashboard"))
+                self.assertNotIn("No access", self.page(role, "/dashboard"))
 
-    def test_sign_in_lands_on_topics(self):
+    def test_sign_in_lands_on_the_dashboard(self):
         client = self.app.server.test_client()
         for target in (None, "/"):
             with self.subTest(next=target):
                 data = {"csrf": _csrf(client), "username": "test-admin", "password": PASSWORD, **({"next": target} if target else {})}
-                self.assertEqual(client.post("/login", data=data).headers["Location"], "/topics")
+                self.assertEqual(client.post("/login", data=data).headers["Location"], "/dashboard")
                 client.get("/logout")
 
     def test_pages_check_the_role(self):

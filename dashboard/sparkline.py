@@ -1,4 +1,4 @@
-"""Small trend pictures for the Topics cards: SVG drawn on the server, served as data URIs.
+"""Small trend pictures for the Topics cards and the Dashboard's tiles: SVG drawn on the server, served as data URIs.
 
 Lighter than a Plotly figure per card (a page can hold a dozen of them), and
 static, since a card is a doorway to the indicator's interactive page.
@@ -54,6 +54,23 @@ def render(lines: Sequence[tuple[str, Sequence[int], Sequence[float]]], colors: 
     parts.append(f'<text x="{W - PAD_X}" y="{H - 4}" text-anchor="end" {label}>{int(x1)}</text>')
     parts.append("</svg>")
     return _uri("".join(parts))
+
+
+def stat(xs: Sequence[int], ys: Sequence[float], *, line: str = "#9aa1ad", accent: str = "#2a5db0", height: float = 44.0) -> str:
+    """A stat tile's sparkline: the history in a recessive grey, the latest point (the year the tile shows) in the accent."""
+    if len(xs) < 2:
+        return _uri(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {height:g}"></svg>')
+    pad = 5.0
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    sx = lambda x: pad + (x - x0) / ((x1 - x0) or 1) * (W - 2 * pad)  # noqa: E731
+    sy = lambda y: pad + (1 - (y - y0) / ((y1 - y0) or 1)) * (height - 2 * pad)  # noqa: E731
+    coords = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(xs, ys))
+    cx, cy = sx(xs[-1]), sy(ys[-1])
+    return _uri(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {height:g}" preserveAspectRatio="none">'
+        f'<polyline points="{coords}" fill="none" stroke="{line}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" '
+        f'vector-effect="non-scaling-stroke"/>'
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4" fill="{accent}" stroke="#fff" stroke-width="2"/></svg>')
 
 
 def _uri(svg: str) -> str:

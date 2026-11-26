@@ -1,0 +1,75 @@
+/* The Dashboard (dashboard/pages/dashboard.py): a dense, one-screen grid of stat tiles, a "what changed" strip and charts, in
+ * the site's own navy / brass / marble look. Dash loads every asset on every page; everything here is scoped to dash-* and
+ * stat-* classes the other pages don't use. */
+
+.dash-page .subpage-panel { gap: 14px; }
+.dash-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.dash-asof { font-size: 13.5px; color: var(--ink-2); }
+.dash-asof strong { color: var(--navy); font-size: 15px; }
+.dash-year-field { display: flex; align-items: center; gap: 10px; }
+.dash-year-field .field-label { margin: 0; }
+.dash-year { width: 120px; }
+
+/* Stat tiles: label and year, a big figure, the change since the previous printed year, since the first year, sparkline. */
+.dash-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.stat-tile {
+  display: flex; flex-direction: column; gap: 4px; padding: 14px 16px 10px; text-decoration: none; color: inherit;
+  border-top: 3px solid var(--brass); transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+.stat-tile:hover { border-color: var(--brass); box-shadow: var(--slab-shadow), 0 0 0 1px rgba(176, 138, 62, 0.35); transform: translateY(-1px); }
+.stat-tile:focus-visible { outline: 2px solid var(--postal-blue); outline-offset: 3px; }
+.stat-label { font-size: 13px; font-weight: 700; letter-spacing: 0.02em; color: var(--ink-2); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-figure { display: flex; flex-direction: column; gap: 1px; margin-top: 2px; }
+.stat-value { font-size: 30px; font-weight: 700; line-height: 1.05; color: var(--navy); font-variant-numeric: tabular-nums; }
+.stat-unit { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-deltas { font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.stat-delta { font-weight: 700; color: var(--ink); }
+.stat-vs, .stat-since { color: var(--ink-3); }
+.stat-since { font-size: 12px; min-height: 1.3em; font-variant-numeric: tabular-nums; }
+.stat-spark { display: block; width: 100%; height: 40px; margin-top: auto; padding-top: 6px; }
+
+/* What changed: three numbered sentences in a row. */
+.dash-insights { padding: 14px 18px; border-left: 4px solid var(--brass); }
+.dash-insights-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.dash-eyebrow { font-size: 11.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--bronze-ink); }
+.dash-insight-year { font-size: 12px; color: var(--ink-3); }
+.dash-insight-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 22px; margin: 0; padding: 0; list-style: none; }
+.dash-insight { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 4px; align-items: start; }
+.dash-insight-n {
+  grid-row: span 2; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%;
+  font-size: 12.5px; font-weight: 700; color: #fff; background: var(--navy);
+}
+.dash-insight-text { font-size: 14px; line-height: 1.45; color: var(--ink); }
+.dash-explore { font-size: 12.5px; font-weight: 600; color: var(--navy-2); text-decoration: none; white-space: nowrap; }
+.dash-explore:hover { text-decoration: underline; }
+
+/* Chart rows: the hero beside the mix, then three equal cards. */
+.dash-row { display: grid; gap: 14px; }
+.dash-row-hero { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.dash-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dash-row > .panel { margin: 0; min-width: 0; }
+
+@media (max-width: 1400px) { .dash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1100px) {
+  .dash-row-hero, .dash-row-3 { grid-template-columns: minmax(0, 1fr); }
+  .dash-insight-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) { .dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat-value { font-size: 24px; } }
+@media (prefers-reduced-motion: reduce) { .stat-tile { transition: none; } .stat-tile:hover { transform: none; } }
+
+.dash-note { font-size: 12.5px; color: var(--ink-3); padding: 2px 4px 0; }
+
+/* Biggest risers and fallers: a ranked list, each row a link (name and graph, a bar from the centre line, the change). */
+.dash-movers { display: flex; flex-direction: column; gap: 2px; }
+.mv-head { margin: 4px 0 2px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+.mv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.mv-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 48px; align-items: center; gap: 10px; padding: 5px 6px;
+          border-radius: 3px; text-decoration: none; color: inherit; }
+.mv-row:hover, .mv-row:focus-visible { background: rgba(176, 138, 62, 0.1); outline: none; }
+.mv-label { display: flex; flex-direction: column; min-width: 0; }
+.mv-name { font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mv-graph { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mv-track { position: relative; height: 10px; }
+.mv-track::before { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--line-strong); }
+.mv-bar { position: absolute; top: 0; height: 100%; border-radius: 4px; }
+.mv-value { font-size: 12.5px; font-weight: 700; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }

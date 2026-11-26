@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 LOCKED_MESSAGE = ("This account has been locked for your protection: the AI assistant read text that tried to give it instructions "
                   "(a prompt injection), so the account was signed out and locked. An administrator has been shown exactly what "
                   "happened and can unlock it. Please contact an administrator.")
-HOME = "/topics"  # where sign-in lands and where "/" goes: Topics, which every role can open
+HOME = "/dashboard"  # where sign-in lands and where "/" goes: the Dashboard, which every role can open
 PUBLIC_PATHS = {"/login", "/logout", "/setup", "/privacy", "/healthz", "/_favicon.ico", "/auth/google/login", "/auth/google/callback"}
 PUBLIC_PREFIXES = ("/assets/",)  # the login page's stylesheets; nothing private is kept there
 LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
@@ -229,7 +229,7 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
         path = request.path
         if g.user and triggers:
             _audit_controls(triggers, ui_seen)
-        if g.user and path == "/":  # the old Welcome lobby's address: Topics is the home page now
+        if g.user and path == "/":  # the old Welcome lobby's address: the Dashboard is the home page now
             return redirect(HOME)
         if g.user or path in PUBLIC_PATHS:
             return None

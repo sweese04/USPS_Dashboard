@@ -80,6 +80,7 @@ SHOTS = {
     "guest": [("/login", "login.png", None)],
     "analyst": [
         ("/overview", "overview.png", None),
+        ("/dashboard", "dashboard.png", None),
         ("/topics", "topics.png", None),
         ("/topics/mail-received", "topic_detail.png", None),
         ("/tables", "table_explorer.png", None),

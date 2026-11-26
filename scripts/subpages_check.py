@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.screenshots import BASE, OUT, DevTools, login  # noqa: E402
 from utils.chrome_pdf import find_browser  # noqa: E402
 
-PAGES = ["/topics", "/topics/mail-received", "/reports", "/library", "/files", "/overview", "/tables", "/trends", "/quality",
+PAGES = ["/dashboard", "/topics", "/topics/mail-received", "/reports", "/library", "/files", "/overview", "/tables", "/trends", "/quality",
          "/requests", "/builder", "/add-data", "/versions", "/users", "/audit", "/account"]
 # Script errors and failed Dash requests, collected in the page.
 WATCH = """

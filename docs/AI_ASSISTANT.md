@@ -127,6 +127,9 @@ From the page (`pages/assistant.py:send`) or the pop-up (`ai_chat.register:overl
      graph, only these numbers, no causes, no forecasts), logged as `ai / explain a graph`;
    - the **Topics page**: its graphs' topics, titles and questions, no numbers (`explain_topics_prompt`: which graph answers
      a question), logged as `ai / explain a page`;
+   - the **Dashboard** (the home page): its tiles, "What changed" sentences and risers and fallers as text
+     (`pages/dashboard.summary`, latest year; `explain_dashboard_prompt`: only these numbers, arrows are direction not good or
+     bad), logged as `ai / explain a page`. In full mode the same text is the page description;
    - a **report page in the viewer**: that page's text (`models/report_text.py`, up to 6,000 characters; `explain_page_prompt`).
      The pop-up sends the report (`doc`/`pub`) and the page PDF.js is showing (`assets/aio.js` reads the same-origin frame);
      `_viewer_report` accepts only a source report the library knows or a published Report Library report. Page text

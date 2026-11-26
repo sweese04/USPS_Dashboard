@@ -166,7 +166,9 @@ About 20 minutes. Each act stands alone, so you can cut any of them.
 
 **Goal:** show that anyone can get an answer in seconds.
 
-1. Sign in: you land on **Topics**, the home page (`/` goes there too).
+1. Sign in: you land on the **Dashboard**, the home page (`/` goes there too): six headline tiles, "What changed", and the main trends on one screen. Change **As of year** to 2010 and back to show everything redraw.
+   - *Say:* "Every number here comes from the Topics graphs, and the sentences are worked out from the numbers, not written by AI."
+2. Open **Topics** from the sidebar.
 2. Scroll **Topics**: 21 cards in 7 topics. Each card shows a sparkline, the latest value and its change.
 3. Open **How bills get paid** under Bills & payments.
    - *Say:* "In 2000, 81% of bills were paid by mail. By 2023 it was 15%."
@@ -781,7 +783,8 @@ A historic post office lobby turned archive: Carrara marble, cast-bronze sidebar
 
 | Page | URL | Needs | What it does |
 |---|---|---|---|
-| Topics | `/topics` | Any account | 21 graph cards, the home page |
+| Dashboard | `/dashboard` | Any account | The home page: headline tiles, what changed, main trends |
+| Topics | `/topics` | Any account | 21 graph cards |
 | Topic page | `/topics/<id>` | Any account | Chart, line picker, forecast, write-up, numbers, sources, PDF |
 | Reports | `/reports` | Any account (AI needs Analyst) | Builds a PDF from any graphs |
 | My files | `/files` | Any account | Private storage |

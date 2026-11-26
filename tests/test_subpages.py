@@ -17,6 +17,7 @@ from tests.test_auth import _fire
 
 # Every page with tabs, and the tabs root sees (in order).
 ROOT_TABS = {
+    "/dashboard": ["overview", "about"],
     "/topics": ["all", "mail-volume", "correspondence", "bills-payments", "advertising", "periodicals", "packages", "households-technology", "about"],
     "/topics/mail-received": ["trend", "numbers", "forecast", "write-up", "about"],
     "/reports": ["build", "about"],
