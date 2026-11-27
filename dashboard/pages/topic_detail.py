@@ -39,7 +39,7 @@ ICON = "◈"
 SECTION = "Explore"
 PERMISSION = "explore"
 NAV = False  # reached from the Topics cards
-PARENT = "/topics"  # the sidebar highlights Topics while this page is open
+PARENT = "/dashboard"  # the sidebar highlights the Dashboard (its Topics tab lists these graphs) while this page is open
 
 HORIZON = iv.HORIZON
 
@@ -48,7 +48,7 @@ def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
     """Tabs: Trend (lines, forecast, chart), Numbers (values and sources), Printed & converted (graphs with values carried over
     from older tables), Forecast working, Write-up & PDF, About this graph."""
     indicator = ind.find(current_repo(), indicator_id)
-    back = dcc.Link("← All topics", href="/topics", className="topic-back")
+    back = dcc.Link("← All topics", href="/dashboard?tab=topics", className="topic-back")
     if indicator is None:
         return html.Div([back, callout("We couldn't find that graph. It may have been renamed or removed in a newer version of the "
                                        "data. Go back to the Topics page and pick a graph from there.", tone="warn")], className="stack")
@@ -153,7 +153,7 @@ def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
                                                                               hidden=True)]),
                 Subpage("forecast", "Forecast working", working),
                 Subpage("write-up", "Write-up & PDF", write_up),
-                Subpage("about", "About this graph", [_how(), _about(indicator)]),
+                Subpage("about", "About this graph", [_how(), _about(indicator), _retire(indicator) if can("contribute") else None]),
             ], tab),
         ],
         className="stack",
@@ -161,6 +161,33 @@ def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
 
 
 def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """The page's callbacks: retiring the graph, then the chart and table, the AI write-up and the PDF export."""
+    _register_retire(app, repo)
+    _register_main(app, repo)
+
+
+def _register_retire(app: Dash, repo: AnalyticsRepository) -> None:
+    """Propose retiring this graph -> a draft change request that removes it (needs "contribute", checked here: the page is
+    open to viewers)."""
+    from dashboard import change_view as cv
+    from models import changes
+
+    @app.callback(Output("topic-retire-msg", "children"), Input("topic-retire", "n_clicks"), State("topic-id", "data"),
+                  State("topic-retire-why", "value"), prevent_initial_call=True)
+    def retire(_n, graph_id, why):
+        """Propose retiring this graph -> a draft request to remove it, for the person to submit from Requests."""
+        if not can("contribute"):
+            audit("propose retiring a graph", category="security", outcome="denied", detail={"needs": "contribute"})
+            return callout("Retiring a graph needs an account that can propose changes.", tone="warn")
+        graph = ind.find(repo, graph_id) if isinstance(graph_id, str) else None
+        if graph is None:
+            return callout("That graph is no longer published.", tone="warn")
+        why = (why or "").strip()[:300] if isinstance(why, str) else ""
+        return cv.save(repo, [changes.remove_indicator(graph.id)], f"Retire the Topics graph “{graph.title}”"[:200],
+                       why or "Proposed from the graph's own page.", submit=False)
+
+
+def _register_main(app: Dash, repo: AnalyticsRepository) -> None:
     """Callbacks for the chart and table, the AI write-up and its check, and the PDF export."""
     hub.register(app, "topic-lines")
     register_save_chart(app, "topic", "topic-chart", [State("topic-id", "data")],
@@ -362,13 +389,27 @@ def _how():
     ], page="this page")
 
 
+def _retire(indicator: ind.Indicator) -> html.Section:
+    """For accounts that propose changes: retire this graph from Topics (a change request a reviewer approves). Graphs aren't
+    edited in place any more; a wrong number is fixed in Add data, and a better graph is made with Make a graph."""
+    return panel("Retire this graph", html.Div([
+        html.P("If this graph is no longer useful, propose taking it off the Topics tab. A reviewer approves it first, and it can be "
+               "brought back by rolling back the data version. To show the numbers differently, make a new graph with Make a graph.",
+               className="dcard-note"),
+        html.Div([dcc.Input(id="topic-retire-why", type="text", maxLength=300, className="text-input", placeholder="Why (for the reviewer)"),
+                  html.Button("Propose retiring this graph", id="topic-retire", n_clicks=0, className="btn btn-ghost btn-small")],
+                 className="whatif-actions"),
+        html.Div(id="topic-retire-msg"),
+    ], className="stack-sm"), class_name="topic-retire")
+
+
 def _about(indicator: ind.Indicator):
     """The "About this graph" panel: what it measures, why it was chosen and how to read it (built-in graphs), else the question."""
     text = ind.about(indicator)
     if text:
         body = explainer([("What it measures", text.get("what")), ("Why this graph", text.get("why")), ("How to read it", text.get("read"))])
     else:
-        by = f"It was built by {indicator.author} in the Graph builder" if indicator.author else "It was built in the Graph builder"
+        by = f"It was made by {indicator.author}" if indicator.author else "It was made by someone on the team"
         body = explainer([("What it measures", indicator.question),
                           ("Where it comes from", by + " and approved by a reviewer before it was published. Its lines are listed "
                                                   "under \"Lines shown\" on the Trend tab, and its source tables under \"Where this comes from\" on the Numbers tab.")])

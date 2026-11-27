@@ -151,7 +151,7 @@ class HardeningTest(unittest.TestCase):
 
     def test_security_headers(self):
         client = signed_in_client(self.app, "viewer")
-        for path in ("/login", "/topics"):
+        for path in ("/login", "/dashboard"):
             resp = self.app.server.test_client().get("/login") if path == "/login" else client.get(path)
             with self.subTest(path=path):
                 self.assertEqual(resp.headers["X-Frame-Options"], "DENY")
@@ -162,7 +162,7 @@ class HardeningTest(unittest.TestCase):
                 self.assertNotIn("'unsafe-inline'", csp.split("script-src", 1)[1].split(";")[0])
 
     def test_csp_allows_exactly_the_pages_inline_scripts(self):
-        resp = signed_in_client(self.app, "viewer").get("/topics")
+        resp = signed_in_client(self.app, "viewer").get("/dashboard")
         body = resp.get_data()
         inline = [s for s in re.findall(rb"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script>", body, re.S) if s.strip()]
         self.assertTrue(inline)  # Dash's start-up script
@@ -232,12 +232,12 @@ class HardeningTest(unittest.TestCase):
 
     def test_pages_controls_and_refusals_are_logged_without_values(self):
         analyst = signed_in_client(self.app, "analyst")
-        _fire(analyst, self.deps, "_pages_content", {("_pages_location", "pathname"): "/topics", ("_pages_location", "search"): ""})
+        _fire(analyst, self.deps, "_pages_content", {("_pages_location", "pathname"): "/trends", ("_pages_location", "search"): ""})
         _fire(analyst, self.deps, "_pages_content", {("_pages_location", "pathname"): "/users", ("_pages_location", "search"): ""})
         other_tab = signed_in_client(self.app, "analyst")  # controls used just as a page opens count as the page loading
         _fire(other_tab, self.deps, "users-table.data", {("users-create", "n_clicks"): 1, ("users-new-password", "value"): "secret-typed-value"})
         mine = self.events(username="test-analyst", limit=50)
-        self.assertTrue(any(e["category"] == "page" and e["target"] == "/topics" for e in mine))
+        self.assertTrue(any(e["category"] == "page" and e["target"] == "/trends" for e in mine))
         self.assertTrue(any(e["category"] == "security" and e["target"] == "/users" and e["outcome"] == "denied" for e in mine))
         self.assertTrue(any(e["category"] == "security" and e["action"] == "run callback" for e in mine))
         self.assertTrue(any(e["category"] == "ui" and "users-create" in e["target"] for e in mine))

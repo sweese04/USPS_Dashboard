@@ -1,4 +1,11 @@
-"""Dashboard: household mail at a glance, the home page, made of cards each person arranges for themselves.
+"""Dashboard: the home page. Where household mail is heading, every Topics graph, each person's own cards, and What if.
+
+Tabs: Outlook (dashboard/outlook_view.py: the ten-year projections of every series, what's coming up and what's in decline,
+with an AI-written summary), Topics (dashboard/topic_cards.py: every published graph as a small card, grouped by subject; the
+old /topics address lands here), My dashboard (below), What if (dashboard/whatif_view.py: AI-built scenarios; "ai" accounts),
+About.
+
+My dashboard is made of cards each person arranges for themselves.
 
 Every account starts on the same layout (models/dashboard_layout.DEFAULT): eight headline numbers, the mail each household
 receives (stacked bars, and its mix in the chosen year), how bills get paid, letters against packages, the biggest risers
@@ -28,6 +35,7 @@ from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 from dashboard import command_hub as hub
 from dashboard import dashboard_cards as cards_view
 from dashboard import indicator_view as iv
+from dashboard import outlook_view, topic_cards, whatif_view
 from dashboard.auth import audit, can, current_user
 from dashboard.components import Subpage, about_card, callout, explainer, how_it_works, page_header, panel, subpages
 from dashboard.sources_view import source_library, source_line
@@ -43,6 +51,9 @@ NAME = "Dashboard"
 ICON = "▦"
 SECTION = "Explore"
 PERMISSION = "explore"
+
+# The Topics page moved here (its Topics tab); its address and tabs land on that tab.
+MOVED_FROM = ("/topics",)
 
 ADD = "dash-add"        # the Add a card picker (command hub)
 LINES = "dash-lines"    # the edited card's lines (command hub)
@@ -123,8 +134,14 @@ def years_of(cards: list[dict], board: cards_view.Board) -> list[int]:
 # --- layout ------------------------------------------------------------------------------------------------------------------
 
 
+def moved_to(path: str, args: dict) -> str:
+    """The Dashboard address for the old Topics page (any of its tabs): the Topics tab."""
+    return PATH + "?tab=topics"
+
+
 def layout(tab: str = "", **_kwargs) -> html.Div:
-    """Tabs: Dashboard (the cards, with the Customise editor), About."""
+    """Tabs: Outlook (where every series is heading), Topics (every published graph as a card), My dashboard (the person's own
+    cards, with the Customise editor), What if (AI scenarios; accounts with the "ai" permission), About."""
     editor = html.Div([
         html.Div([
             hub.command_hub(ADD, "Add a card", title="Add a card to your Dashboard", placeholder="Search the headline numbers, charts and lists",
@@ -163,8 +180,14 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
     ]
     return html.Div(
         [
-            page_header(NAME, "Household mail at a glance: your headline numbers, what changed and the main trends, on one screen."),
-            subpages("dashboard", [Subpage("overview", "Dashboard", board), Subpage("about", "About", _about())], tab),
+            page_header(NAME, "Where household mail is heading, every Topics graph, the numbers you follow, and futures you want to explore."),
+            subpages("dashboard", [
+                Subpage("outlook", "Outlook", outlook_view.tab()),
+                Subpage("topics", "Topics", [topic_cards.jump_bar(), html.Div(id="dash-topics", className="topics")]),
+                Subpage("mine", "My dashboard", board),
+                Subpage("whatif", "What if", whatif_view.tab()) if whatif_view.allowed() else None,
+                Subpage("about", "About", _about()),
+            ], tab),
         ],
         className="stack dash-page",
     )
@@ -173,18 +196,33 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
 def _about() -> list:
     return [
         how_it_works([
-            ("Pick a year", ["Use “As of year” at the top right. Every card redraws as of that year; it starts on the latest year any card "
+            ("The Outlook tab", ["Where every series is heading over the next ten years, if its past pattern continues: a short summary "
+                                 "(written by the AI model from the projections, every number checked), the series coming up (green) and "
+                                 "those in decline (red) as small cards, and, folded away, the many holding steady. Each card shows the "
+                                 "history running into the forecast and its shaded likely range, the change by the last year, and how sure "
+                                 "the forecast is. Click a card to see it year by year below, with a link on to Trends or its Topics graph.",
+                                 "“Every table” looks at every series in every report; pick “Topics graphs only” to keep to the graphs."]),
+            ("The Topics tab", ["Every published graph as a small card, grouped by subject; the links at the top jump to a subject. Click "
+                                "a card to open its graph's own page."]),
+            ("The What if tab (Analyst accounts and above)", ["Describe a future, such as “What if USPS becomes the main carrier again and "
+                                                              "people use the internet less?”, and select Build my scenario. The AI turns it "
+                                                              "into assumptions about a few drivers (internet use, online shopping, paying bills "
+                                                              "electronically, packages, letters, advertising), shown as sliders you can move. "
+                                                              "The dashboard then recalculates every series' ten-year outlook and shows the ones "
+                                                              "it lifts and lowers most, with a short story. Download it as a CSV or keep it in "
+                                                              "My files."]),
+            ("My dashboard: pick a year", ["Use “As of year” at the top right. Every card redraws as of that year; it starts on the latest year any card "
                              "has. Reports skip some years, and the newest report prints fewer series, so each tile says which year its "
                              "number is from."]),
-            ("Read the tiles", ["Each tile is one headline number: its value, the change since the previous year that was printed (▲ up, "
+            ("My dashboard: read the tiles", ["Each tile is one headline number: its value, the change since the previous year that was printed (▲ up, "
                                 "▼ down; percentage points for shares), the change since the first year, and a small line of its history "
                                 "with the chosen year marked. A ring shows a share out of 100. Click a tile to open its Topics graph."]),
-            ("Read the charts and lists", ["Charts draw a Topics graph's lines in the style chosen for them; click a class in a mix to "
+            ("My dashboard: charts and lists", ["Charts draw a Topics graph's lines in the style chosen for them; click a class in a mix to "
                                            "pick it out in the other charts, and again to show them all. What changed: three sentences "
                                            "about your headline numbers, picked from the numbers themselves (not by AI). Top insights: "
                                            "the biggest moves Trends found across every table when the newest data arrived. Click any "
                                            "card's title to open it in depth."]),
-            ("Make it yours", ["Select “✎ Customise”. Add a card picks from every headline number, every Topics graph as a chart, and "
+            ("My dashboard: make it yours", ["Select “✎ Customise”. Add a card picks from every headline number, every Topics graph as a chart, and "
                                "the lists, in the same pop-up picker the other pages use. On each card, ◀ ▶ move it, the size button "
                                "cycles its width, “Edit” opens its lines, style and size above the cards, and ✕ takes it off. "
                                "Reset to the default puts back the layout everyone starts with. Select Done when you're finished.",
@@ -194,9 +232,12 @@ def _about() -> list:
                                    "value used."]),
         ], page="the Dashboard"),
         about_card("About the Dashboard", [
-            "The home page: the Household Diary Study's main numbers on one screen, so you can see where household mail stands and "
-            "how it has changed without opening each graph. Every account starts with the same cards, and each person can change "
-            "theirs.",
+            "The home page: where household mail is heading (Outlook), every graph of the Household Diary Study's main measures "
+            "(Topics), the numbers you follow (My dashboard), and futures you'd like to explore (What if). Trends is where to look "
+            "back at what changed.",
+            "The Outlook and What if are forecasts and scenarios worked out by the dashboard's own formulas from the printed "
+            "numbers; the AI only explains them and turns your questions into assumptions, and every number it writes is checked.",
+            "My dashboard: every account starts with the same cards, and each person can change theirs.",
             "Everything here comes from the Topics graphs, which join each measure's printed tables across the reports. A tile that "
             "adds several lines (all mail is the five classes; Marketing Mail is commercial plus nonprofit) counts only the years "
             "every part was printed. Electronic bill payments are the FY2025 report's group: online payments plus automatic bank "
@@ -331,6 +372,13 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     """Callbacks for the year picker, the cards, customising (the editor, each card's buttons, adding, resetting) and the mix."""
     hub.register(app, ADD)
     hub.register(app, LINES)
+    outlook_view.register(app, repo)
+    whatif_view.register(app, repo)  # each of its callbacks checks the "ai" permission itself
+
+    @app.callback(Output("dash-topics", "children"), *STATE_INPUTS)
+    def topics(filter_state, _refresh):
+        """Filters or refresh -> the Topics tab: every topic's section, one card per published graph."""
+        return topic_cards.sections(repo, HdsFilters.from_state(filter_state))
 
     @app.callback(Output("dash-year", "options"), Output("dash-year", "value"), Input("dash-rev", "data"), *STATE_INPUTS, State("dash-year", "value"))
     def years(_rev, _filters, _refresh, current):

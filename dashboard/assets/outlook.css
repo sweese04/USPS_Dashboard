@@ -1,0 +1,66 @@
+/* Dashboard → Outlook and What if (dashboard/outlook_view.py, whatif_view.py), and Make a graph (pages/builder.py).
+ * Dash loads every asset on every page; everything here is scoped to outlook-*, whatif-*, steady-*, conf-*, mg-* and topic-jump* classes.
+ * Cards reuse the Insights cards (insights.css: .ins-card, .tone-rise / .tone-fall) so the two views read as one system. */
+
+.outlook-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.outlook-scope { width: 210px; font-size: 13px; }
+
+/* The summary: one calm paragraph, the first thing on the tab. */
+.outlook-summary { padding: 14px 18px; border-left: 4px solid var(--bronze-ink); display: flex; flex-direction: column; gap: 6px; }
+.outlook-summary-text { margin: 0; font-size: 15.5px; line-height: 1.55; color: var(--ink); max-width: 100ch; }
+
+/* Coming up / In decline: a heading and a row of small cards. */
+.outlook-section { display: flex; flex-direction: column; gap: 8px; }
+.outlook-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.outlook-h { margin: 0; font-size: 17px; }
+.outlook-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.outlook-card { cursor: pointer; }
+.outlook-spark { display: block; width: 100%; height: 72px; margin: 6px 0 2px; }
+.outlook-figures { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.outlook-figures strong { color: var(--ink); }
+.outlook-conf { align-self: flex-start; margin-top: 3px; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+                border: 1px solid var(--line-strong); color: var(--ink-3); background: #fff; }
+.outlook-conf.conf-high { color: #1d4f91; border-color: #9db6dd; }
+.outlook-conf.conf-low { color: #8a5e00; border-color: #e0c48a; }
+@media (max-width: 1200px) { .outlook-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .outlook-cards { grid-template-columns: minmax(0, 1fr); } }
+
+/* Year by year. */
+.outlook-picked { font-size: 13.5px; color: var(--ink-2); }
+
+/* Holding steady: folded away, a compact list. */
+.outlook-steady > summary { cursor: pointer; }
+.steady-list { list-style: none; margin: 6px 0 0; padding: 0; columns: 2 360px; column-gap: 24px; }
+.steady-list li { break-inside: avoid; padding: 3px 0; font-size: 13px; }
+.steady-list a { color: var(--ink-2); text-decoration: none; }
+.steady-list a:hover { color: var(--navy); text-decoration: underline; }
+.steady-chip { display: inline-block; min-width: 58px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+
+/* What if. */
+.whatif-ask { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.whatif-q { width: 100%; min-height: 64px; resize: vertical; font-size: 14.5px; }
+.whatif-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.whatif-sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 22px; margin-top: 8px; }
+.whatif-slider .field-label { margin: 0 0 2px; }
+.whatif-drivers { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; color: var(--ink-2); }
+@media (max-width: 1000px) { .whatif-sliders { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .whatif-sliders { grid-template-columns: minmax(0, 1fr); } }
+
+/* Make a graph. */
+.mg-paste { width: 100%; min-height: 110px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.mg-upload { padding: 12px; border: 1px dashed var(--line-strong); border-radius: 8px; text-align: center; font-size: 13px; color: var(--ink-3);
+             cursor: pointer; background: #fbfaf8; }
+.mg-upload:hover { border-color: var(--bronze-ink); }
+.mg-wish { flex: 1 1 320px; padding: 6px 10px; font-size: 13.5px; }
+.whatif-q.ai-text { height: 76px; min-height: 56px; }
+.whatif-actions > .btn { flex: 0 0 auto; width: auto; }
+.controls.mg-controls { align-items: stretch; }  /* .controls aligns its children to the start, which would shrink the paste box */
+.mg-paste.ai-text { min-height: 120px; }
+.mg-wish.text-input { width: auto; min-width: 0; }
+
+/* Dashboard → Topics: the jump links to each subject (dashboard/topic_cards.jump_bar). */
+.topic-jumps { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+.topic-jump { padding: 4px 11px; border-radius: 999px; border: 1px solid var(--line-strong); background: #fbfaf8; font-size: 13px;
+              color: var(--navy); text-decoration: none; }
+.topic-jump:hover { border-color: var(--bronze-ink); background: #fff; }
+.topic-jump:focus-visible { outline: 2px solid var(--postal-blue); outline-offset: 2px; }

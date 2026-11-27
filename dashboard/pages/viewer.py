@@ -103,7 +103,7 @@ def layout(doc: Optional[str] = None, file: Optional[str] = None, pub: Optional[
                                         f"{found.page_count} pages" if found.page_count else "", f"page {at}" if page else "") if x)
         return html.Div([
             page_header(title, facts or "A Household Diary Study report.", eyebrow="Report PDF"),
-            _actions(pdf_href(found.key, download=True), ("/overview?tab=pdfs", "‹ PDF library")),
+            _actions(pdf_href(found.key, download=True), ("/library?tab=annual", "‹ Report Library")),
             _pdf_frame(pdf_href(found.key), at, title),
         ], className="stack viewer-page")
     if pub:

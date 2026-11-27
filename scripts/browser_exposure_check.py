@@ -27,8 +27,8 @@ if val.startswith("."):
     raw = zlib.decompress(raw)
 print("Decoded session cookie contents (readable by anyone holding the cookie):")
 print(json.dumps(json.loads(raw), indent=1))
-r = c.get("/topics")
-print("\nGET /topics headers:")
+r = c.get("/dashboard")
+print("\nGET /dashboard headers:")
 for k, v in r.headers.items():
     print(f"  {k}: {v[:110]}")
 r = c.get("/_dash-dependencies")

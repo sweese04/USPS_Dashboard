@@ -68,11 +68,21 @@ def _pct(new: Optional[float], old: Optional[float]) -> Optional[float]:
     return (new - old) / abs(old) * 100
 
 
-def score(years: list[int], values: list[float], *, percent: bool) -> dict:
-    """Move, surprise and outlook for one series (years oldest first, one value each). Pure; empty fields stay None."""
+HORIZON = 10  # years the outlook runs: from the year after the newest data, so every series' path covers the same calendar years
+
+
+def score(years: list[int], values: list[float], *, percent: bool, start_year: Optional[int] = None) -> dict:
+    """Move, surprise and outlook for one series (years oldest first, one value each). Pure; empty fields stay None.
+
+    The outlook is a HORIZON-year forecast starting at `start_year` (the year after the data's newest year, so every series'
+    path covers the same years), or the year after the series' own last year: `path_years`, `path` and its likely range
+    (`path_low`, `path_high`), `next_*` (its first year), `outlook_pct` (that first year against the newest value),
+    `outlook10_pct` (the last year against it) and `error_pct` (how far off the chosen formula was on the series' own recent
+    years, which the confidence comes from)."""
     out: dict = {"last_year": years[-1], "last": values[-1], "prev_year": None, "prev": None, "move_abs": None, "move_pct": None,
                  "expected": None, "expected_low": None, "expected_high": None, "surprise_pct": None, "outside": False,
-                 "next_year": None, "next": None, "next_low": None, "next_high": None, "outlook_pct": None, "formula": None}
+                 "next_year": None, "next": None, "next_low": None, "next_high": None, "outlook_pct": None, "formula": None,
+                 "path_years": None, "path": None, "path_low": None, "path_high": None, "outlook10_pct": None, "error_pct": None}
     if len(years) >= 2:
         out.update(prev_year=years[-2], prev=values[-2], move_abs=values[-1] - values[-2], move_pct=_pct(values[-1], values[-2]))
     bounds = fc.PERCENT if percent else fc.classify_bounds(values)
@@ -83,11 +93,15 @@ def score(years: list[int], values: list[float], *, percent: bool) -> dict:
             out.update(expected=earlier.values[i], expected_low=earlier.lower[i], expected_high=earlier.upper[i],
                        surprise_pct=_pct(values[-1], earlier.values[i]),
                        outside=not (earlier.lower[i] <= values[-1] <= earlier.upper[i]))
-    if len(years) >= fc.MIN_POINTS:  # where every year points next
-        ahead = fc.forecast(years, values, horizon=1, bounds=bounds)
+    if len(years) >= fc.MIN_POINTS:  # where every year points next, for HORIZON years
+        ahead = fc.forecast(years, values, horizon=HORIZON, bounds=bounds, start_year=start_year)
         if ahead.ok:
+            chosen = next((sc for sc in ahead.scores if sc.key == ahead.key), None)
             out.update(next_year=ahead.years[0], next=ahead.values[0], next_low=ahead.lower[0], next_high=ahead.upper[0],
-                       outlook_pct=_pct(ahead.values[0], values[-1]), formula=ahead.label if not ahead.auto else ahead.key)
+                       outlook_pct=_pct(ahead.values[0], values[-1]), formula=ahead.key,
+                       path_years=list(ahead.years), path=[round(v, 4) for v in ahead.values],
+                       path_low=[round(v, 4) for v in ahead.lower], path_high=[round(v, 4) for v in ahead.upper],
+                       outlook10_pct=_pct(ahead.values[-1], values[-1]), error_pct=chosen.error_pct if chosen else None)
     return out
 
 
@@ -171,6 +185,7 @@ def scan(repo: AnalyticsRepository, version: int, previous: Optional[Scan] = Non
                              "linked": bool(part["link_how"].tail(2).is_not_null().any()),
                              "years": [int(y) for y in part["data_year"]], "values": [float(v) for v in part["value"]]})
     newest = max((w["years"][-1] for w in work if w["years"]), default=None)
+    start = newest + 1 if newest else None
     before = {r["key"]: r for r in (previous.rows if previous else [])}
     rows = []
     for n, w in enumerate(work):
@@ -178,21 +193,75 @@ def scan(repo: AnalyticsRepository, version: int, previous: Optional[Scan] = Non
             progress(n, len(work))
         years, values = w.pop("years"), w.pop("values")
         try:
-            result = score(years, values, percent=w["percent"])
+            result = score(years, values, percent=w["percent"], start_year=start)
         except Exception:  # noqa: BLE001 (one odd series never stops the scan)
             logger.exception("Couldn't score %s", w["key"])
             continue
         row = {**w, **{k: (_clean(v) if isinstance(v, float) else v) for k, v in result.items()},
+               "outlook_class": None,
                "years": years[-HISTORY:], "values": [round(v, 4) for v in values[-HISTORY:]], "points": len(years)}
         old = before.get(w["key"])
         row["was_next"] = old.get("next") if old else None
         row["revision_pct"] = _clean(_pct(row["next"], row["was_next"])) if old and old.get("next_year") == row["next_year"] else None
         row["flags"] = flags(row, newest)
+        row["outlook_class"] = classify({**row, "newest_year": newest})
         rows.append(row)
     if progress:
         progress(len(work), len(work))
     return Scan(version=version, generated_at=time.strftime("%Y-%m-%d %H:%M"), rows=rows, newest_year=newest,
                 previous_version=previous.version if previous else None, seconds=round(time.perf_counter() - started, 1))
+
+
+RISE_PCT = 15.0   # a projected change of at least this much over the HORIZON (or POINTS for shares) counts as a move
+POINTS = 4.0
+MIN_HISTORY = 6   # years of history a ten-year outlook needs before it's called (fewer: too uncertain)
+RECENT = 2        # the series must have a figure within this many years of the newest data
+BEYOND = 300.0    # a projected rise of more than this (fourfold) is further than any history here supports
+# Tables about how the survey was run (who was recruited, weights, strata) and rows of non-answers describe the survey, not
+# the mail: their outlook isn't called.
+SURVEY_RE = re.compile(r"recruit|retrieval|\bsampl|\bweight|stratum|strata|diary-completing|DK/RF|don.t know|refused|rather not say", re.I)
+CLASSES = {"rising": "Coming up", "declining": "In decline", "steady": "Holding steady", "uncertain": "Too uncertain to call"}
+
+
+def confidence(row: dict) -> str:
+    """"high", "medium" or "low": how close the chosen formula came on the series' own recent years (models/forecast.py's
+    back-test), so a projection from a series it couldn't predict is shown as such."""
+    err = row.get("error_pct")
+    if err is None:
+        return "low"
+    return "high" if err <= 5 else "medium" if err <= 15 else "low"
+
+
+def classify(row: dict) -> Optional[str]:
+    """Where a series is heading over the HORIZON (CLASSES): coming up (a rise of RISE_PCT or more, or POINTS for a share, that
+    the forecast is confident of, or whose whole likely range ends above today), in decline (the same, falling), holding steady
+    (a smaller change either way), or too uncertain to call: a big move the formula couldn't back up, from fewer than
+    MIN_HISTORY years, a series with nothing recent, a survey-method table or non-answer row (SURVEY_RE), or one that runs
+    within 10% of zero, into a share's 0 or 100, or past BEYOND. None
+    without a path."""
+    path, last = row.get("path"), row.get("last")
+    if not path or last is None:
+        return None
+    pct = row.get("outlook10_pct")
+    pts = path[-1] - last
+    big = abs(pts) >= POINTS if row.get("percent") else (pct is not None and abs(pct) >= RISE_PCT)
+    if not big:
+        return "steady"
+    if (row.get("points") or 0) < MIN_HISTORY or (row.get("newest_year") and row["last_year"] < row["newest_year"] - RECENT):
+        return "uncertain"
+    if SURVEY_RE.search(f"{row.get('title') or ''} {row.get('series') or ''}"):
+        return "uncertain"
+    # A straight line run into zero (or a share run into 0 or 100), or a rise beyond BEYOND, is the formula's limit, not a call.
+    floor = path[-1] <= abs(last) * 0.10 if last > 0 else False
+    ceiling = bool(row.get("percent")) and (path[-1] >= 99.5 or path[-1] <= 0.5)
+    if floor or ceiling or (pct is not None and pct > BEYOND):
+        return "uncertain"
+    sure = confidence(row) != "low"
+    if pts > 0 and (sure or row["path_low"][-1] > last):
+        return "rising"
+    if pts < 0 and (sure or row["path_high"][-1] < last):
+        return "declining"
+    return "uncertain"
 
 
 def _measure(row: dict, by: str) -> Optional[float]:
@@ -262,6 +331,7 @@ def headline(row: dict, by: str = "move") -> str:
 class State:
     """Where the background scan is: running or not, how far it got, for which version."""
     running: bool = False
+    writing: bool = False   # the scan is saved; the Outlook summary is being written
     done: int = 0
     total: int = 0
     version: Optional[int] = None
@@ -324,11 +394,11 @@ class InsightService:
         return True
 
     def wait(self, timeout: Optional[float] = None) -> bool:
-        """Wait for a running scan to finish (scripts and tests). True when none is running any more."""
+        """Wait for a running scan (and its Outlook summary) to finish (scripts and tests). True when none is running any more."""
         thread = self._thread
         if thread is not None:
             thread.join(timeout)
-        return not self.state.running
+        return not (self.state.running or self.state.writing)
 
     def _run(self, version: int) -> None:
         try:
@@ -345,9 +415,47 @@ class InsightService:
             tmp.replace(self._path(version))
             for old in self._versions()[:-KEEP]:
                 self._path(old).unlink(missing_ok=True)
+                self._summary_path(old).unlink(missing_ok=True)
             logger.info("Insights for data version %s: %s series in %.0f s", version, len(result.rows), result.seconds)
+            self.state.running, self.state.writing = False, True  # the scan is in use from here; the summary follows
+            self._write_summary(result)
         except Exception as exc:  # noqa: BLE001 (reported on the page; the previous scan stays in use)
             logger.exception("The insights scan failed")
             self.state.error = str(exc)
         finally:
             self.state.running = False
+            self.state.writing = False
+
+    # -- the Outlook's summary (models/outlook.py), written once per scan beside it -------------------------------------------
+
+    def _summary_path(self, version: int) -> Path:
+        return self.folder / f"summary-v{int(version):04d}.json"
+
+    def _write_summary(self, scan_: Scan) -> None:
+        """The Outlook summary for a scan, by the AI model when it's ready and its numbers check out, kept beside the scan."""
+        from ai import providers
+        from models import outlook
+
+        rising, declining = outlook.rank(scan_.rows, "rising", limit=5), outlook.rank(scan_.rows, "declining", limit=5)
+        tally = outlook.counts(scan_.rows)
+        try:
+            provider = providers.get_provider()
+        except Exception:  # noqa: BLE001
+            provider = None
+        text = outlook.narrate(provider, rising, declining, tally)
+        data = {"text": text, "by": getattr(provider, "description", "") if text else "", "generated_at": time.strftime("%Y-%m-%d %H:%M")}
+        try:
+            self._summary_path(scan_.version).write_text(json.dumps(data), encoding="utf-8")
+        except OSError:
+            logger.exception("Couldn't keep the Outlook summary")
+
+    def summary(self, version: int) -> Optional[dict]:
+        """The AI-written Outlook summary of one version's scan ({"text", "by", "generated_at"}; text None when the model
+        wasn't ready or got a number wrong), or None while it's still being written."""
+        path = self._summary_path(version)
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None

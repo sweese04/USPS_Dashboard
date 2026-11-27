@@ -39,7 +39,7 @@ import polars as pl
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import command_hub as hub
-from dashboard import forecast_explain, insights_view
+from dashboard import forecast_explain, insights_view, printed_tables
 from dashboard import table_graphs as tg
 from dashboard.charts import forecast_figure
 from dashboard.components import (
@@ -62,6 +62,7 @@ from models.table_shape import from_cells
 
 PATH = "/trends"
 NAME = "Trends"
+SECTION = "Explore"
 ICON = "↗"
 
 TABLE = "trends-table"          # the table picker (its choice is kept in session storage under this id)
@@ -86,9 +87,10 @@ CAVEAT = (
 )
 
 # The pages merged into this one: their old addresses (bookmarks, links in old notes) redirect here, tabs translated.
-MOVED_FROM = ("/compare", "/insights")
+MOVED_FROM = ("/compare", "/insights", "/tables")
 _OLD_TABS = {"/compare": {"chart": "chart", "graphs": "chart", "values": "values", "about": "about"},
-             "/insights": {"forecast": "chart", "graphs": "chart", "details": "values", "category": "category", "about": "about"}}
+             "/insights": {"forecast": "chart", "graphs": "chart", "details": "values", "category": "category", "about": "about"},
+             "/tables": {"": "printed", "table": "printed", "graphs": "printed", "guide": "printed", "about": "printed"}}
 
 
 def moved_to(path: str, args: dict) -> str:
@@ -100,6 +102,10 @@ def moved_to(path: str, args: dict) -> str:
         params["tab"] = tab
     if path == "/insights" and tab != "category":
         params["forecast"] = ON
+    if path == "/tables":  # the old Table Explorer: its ?pick= was a table id, which Trends' As printed tab takes as ?table=
+        if args.get("pick"):
+            params["table"] = str(args["pick"])[:200]
+        return PATH + "?" + urlencode(params)
     for key in ("pick", "show"):
         if args.get(key):
             params[key] = str(args[key])[:200]
@@ -118,13 +124,15 @@ def _horizon_slider(slider_id: str) -> dcc.Slider:
     return dcc.Slider(id=slider_id, min=1, max=10, step=1, value=DEFAULT_HORIZON, marks={i: str(i) for i in (1, 3, 5, 7, 10)})
 
 
-def layout(tab: str = "", pick: str = "", show: str = "", forecast: str = "", measure: str = "", row: str = "", **_kwargs) -> html.Div:
-    """Tabs: Insights, All series, Over time, Values, Category tracker, About.
+def layout(tab: str = "", pick: str = "", show: str = "", forecast: str = "", measure: str = "", row: str = "", table: str = "",
+           **_kwargs) -> html.Div:
+    """Tabs: Insights, All series, Over time, Values, Category tracker, As printed, About.
 
     ``?pick=`` (a table to open), ``?measure=`` and ``?row=`` (its column and row: an insight's series), ``?show=`` (a graph to
     bring up top on the Graphs tab) and ``?forecast=on`` (open with forecasting on) come from the address, e.g. the AI
     assistant's open_view buttons and the insight cards: untrusted, checked in the callbacks against the table's own columns
-    and rows (``forecast`` only ever switches forecasting on).
+    and rows (``forecast`` only ever switches forecasting on). ``?table=`` is a table id for the As printed tab (the assistant's
+    buttons and old Table Explorer links), checked there.
     """
     forecasting = forecast == ON
     controls = html.Div([
@@ -229,6 +237,7 @@ def layout(tab: str = "", pick: str = "", show: str = "", forecast: str = "", me
                 Subpage("chart", "Over time", over_time),
                 Subpage("values", "Values", values),
                 Subpage("category", "Category tracker", category),
+                Subpage("printed", "As printed", printed_tables.content(table, show if tab == "printed" else "")),
                 Subpage("about", "About", _about()),
             ], tab),
         ],
@@ -258,6 +267,7 @@ def _about() -> list:
                                   "each move coming, and the biggest Topics movers with next year's forecast. Click a card or ticker "
                                   "item to open that series on the Over time tab (a Topics line opens its graph); hover over a graph "
                                   "for the figures."]),
+            printed_tables.how(),
             ("The All series tab", ["Every series the Insights tab found, ranked in one table with the same choices (change them on the "
                                     "Insights tab): its table and section, the change, the newest and previous figures, what the forecast "
                                     "expected, next year's forecast and any notes. Select a series to open it.", SORT_TABLE]),
@@ -336,6 +346,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:  # noqa: C
     """Callbacks for the Insights tab (dashboard/insights_view.py), the pickers, the chart and its numbers, the forecast switch,
     the Graphs tab and the Category tracker."""
     insights_view.register(app, repo)
+    printed_tables.register(app, repo)
     for hub_id in (TABLE, "trends-measure", "trends-rows", "trends-formula", "trends-cat-formula"):
         hub.register(app, hub_id)
     choices = [Input(TABLE, "data"), Input("trends-measure", "data"), Input("trends-rows", "data"), Input("trends-editions", "value"),

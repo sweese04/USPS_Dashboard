@@ -261,7 +261,7 @@ accounts have no permissions at all (`User.can`).
 | `workspace` | | ✓ | ✓ | ✓ | ✓ | Analyst workspace pages (default for any page) |
 | `explain` | ✓ | ✓ | ✓ | ✓ | ✓ | The guarded "explain this graph" pop-up: no tools, only the Topics graph on screen, a few questions an hour |
 | `ai` | | ✓ | ✓ | ✓ | ✓ | AI assistant (page and pop-up chat), AI write-ups |
-| `contribute` | | ✓ | ✓ | | ✓ | Propose changes: Requests, Graph builder, Add data |
+| `contribute` | | ✓ | ✓ | | ✓ | Propose changes: Requests, Make a graph, Add data, retiring a Topics graph |
 | `review` | | | ✓ | | ✓ | Approve or reject other people's requests |
 | `manage_users` | | | | ✓ | ✓ | Users page; manage viewer, analyst, reviewer accounts |
 | `manage_admins` | | | | | ✓ | Create, change, remove admin and root accounts; approve own requests |
@@ -275,11 +275,14 @@ accounts have no permissions at all (`User.can`).
 
 | Page | Path | Permission |
 |---|---|---|
-| Dashboard, Topics, Topic detail, Reports, My files | `/dashboard`, `/topics`, `/topics/<id>`, `/reports`, `/files` | `explore` |
+| Dashboard (Outlook, Topics, My dashboard, What if tabs), Topic detail, Reports, My files | `/dashboard`, `/topics/<id>`, `/reports`, `/files` | `explore` (What if: `ai`, section 5.3) |
 | My account, Data versions | `/account`, `/versions` | `explore` |
 | AI assistant | `/assistant` | `ai` |
-| Overview, Table Explorer, Trends, Data Quality | `/overview`, `/tables`, `/trends`, `/quality` | `workspace` (default) |
-| Requests, Graph builder, Add data | `/requests`, `/builder`, `/add-data` | `contribute` |
+| Trends (including the As printed tab, formerly the Table Explorer), Data Quality | `/trends`, `/quality` | `workspace` (default) |
+| Requests, Make a graph, Add data | `/requests`, `/builder`, `/add-data` | `contribute` |
+
+The retired addresses redirect after sign-in (`factory.install_moved_pages`): `/topics` → the Dashboard's Topics tab,
+`/tables?pick=` → `/trends?tab=printed&table=` (checked by the page), `/overview` → the Report Library's Annual reports tab.
 | Report Library | `/library` | `explore` (finer checks per action, section 5.3) |
 | Viewer | `/viewer` | `explore` (and the file must be one the account may open, section 5.3) |
 | Users | `/users` | `manage_users` |
@@ -305,13 +308,17 @@ Callbacks can be fired directly over HTTP, so a disabled button is never the pro
 | End a session | Admins: lower roles only; root: any | `pages/audit.py` |
 | My files | Every `LibraryStore` method takes the acting `User` and filters by `owner_id`; another user's id looks like "not found" | `models/library.py` |
 | Dashboard layout | Read and written only for the signed-in user's id (`LayoutStore.get/save/reset`, keyed by `current_user().id`, never by a browser value); every layout and every change from the browser rebuilt by `dashboard_layout.validate` from known kinds, styles, sizes, published graph ids and their lines (non-strings never match; at most 30 cards, 8 lines, 60-character labels); logged as "customise dashboard" with the action only | `models/dashboard_layout.py`, `pages/dashboard.py` |
+| Dashboard → Outlook | The Dashboard's own `explore` permission; reads only the server's insights scan; the scope control checked against a fixed list; a picked card's key only used if it's one of the scan's rows. The summary is written by the configured model from a facts sheet in the background scan (no user input reaches it), and kept only if every number in it is in the facts (`ai/verify.py`) | `dashboard/outlook_view.py`, `models/outlook.py`, `models/insights.py:InsightService` |
+| Dashboard → What if | `can("ai")` inside every callback (the tab is left out for other accounts, but the Dashboard is `explore`); `AI_WHATIF_PER_HOUR` AI scenarios per person (the sliders aren't limited); the question goes to the model fenced as data, its answer rebuilt by `scenarios.clean` from known drivers, a fixed range and outlook years (anything else dropped); the model never writes the results' numbers, only the story, which is number-checked; slider values and the stored assumptions from the browser are rebuilt by `clean` too; the job is owner-only (`utils/jobs`); the question is logged (as any AI prompt); the CSV prefixes cells that start with `= + - @` so a spreadsheet never runs them; Keep in My files goes through `LibraryStore` as the session user | `dashboard/whatif_view.py`, `models/scenarios.py` |
+| Make a graph | The page needs `contribute`; Let the AI pick also `can("ai")`; pasted and uploaded data (5 MB, read by `models/tabular.py` as in Add data) stay in the browser's memory and are rebuilt by `builder.frame` (known columns and types, at most 5,000 cells) on every use; nothing is published from it; Propose as a Topics graph only for a published table, its column and rows checked against the table's own, and only as a **draft** change request | `dashboard/pages/builder.py` |
+| Retire a Topics graph | `can("contribute")` inside the callback (topic pages are `explore`; the panel is only drawn for accounts that may use it); only a **draft** `remove_indicator` request, reviewed like any data change | `pages/topic_detail.py:_register_retire` |
 | Trends → Insights | Gated by Trends' own `workspace` permission (its callbacks, and absent from other roles' callback map); controls checked against fixed lists; the scan runs on the server's own data in a background thread and is written only to `<data>/insights/` (no user input reaches it); the Dashboard's insights card links table series only for accounts that can open Trends | `dashboard/insights_view.py`, `models/insights.py`, `dashboard/dashboard_cards.py` |
 | Background job results | Only the job's `owner` can read it; anyone else gets `unknown` | `utils/jobs.py:status` |
 | Assistant runs | Polling checks `run.owner == current_user().id`; at most `AI_MAX_RUNS_PER_USER` (2) going per person | `ai_chat.poll_run`, `ai_chat.start` |
-| Pop-up chat | Each callback checks `ai` (full assistant) or `explain` (no tools) itself; explain answers only on a Topics graph's page, the Topics page or a report page in the viewer, from what the server reads (the report must be one the library knows or a published library report), `AI_EXPLAIN_PER_HOUR` per account | `dashboard/ai_chat.py` |
+| Pop-up chat | Each callback checks `ai` (full assistant) or `explain` (no tools) itself; explain answers only on a Topics graph's page, the Dashboard (Outlook, Topics and My dashboard tabs) or a report page in the viewer, from what the server reads (the report must be one the library knows or a published library report), `AI_EXPLAIN_PER_HOUR` per account | `dashboard/ai_chat.py` |
 | Chat buttons (Stop, 👍 / 👎, Save as draft / Submit for review) | Shell callbacks with pattern ids; each checks the account's mode itself. Stop acts only on the user's own run; a rating only on an assistant message in the user's own conversation; Save / Submit only with the user's own unexpired proposal token, `contribute`, and the request store's own checks | `ai_chat.register`, `assistant.ProposalStore` |
 | Page context sent with a question | Untrusted: only pages the account may open, only tables and graphs that exist, short strings; fenced as data; dropped if instruction-like; never widens the intent | `ai_chat.read_context` |
-| `?pick=` / `?show=` (assistant buttons) | Checked against the published data and the allowed graph kinds; applied on first load only; `?forecast=` only ever switches Trends' forecasting on | `pages/tables.py`, `trends.py`, `table_graphs.py` |
+| `?pick=` / `?show=` (assistant buttons) | Checked against the published data and the allowed graph kinds; applied on first load only; `?forecast=` only ever switches Trends' forecasting on | `printed_tables.py`, `trends.py`, `table_graphs.py` |
 | Assistant tools | Each tool re-checks the user's permission (e.g. `contribute` to prepare requests, `explore` for the Report Library) and the user's own words (section 9) | `dashboard/assistant.py` |
 | `/healthz` details | `can("audit")`; everyone else gets `{"ok": ...}` only | `factory.py:healthz` |
 | Callback map | Callbacks of pages the account can't open are left out of `/_dash-dependencies` | `auth.hide_unreachable_callbacks` |
@@ -443,7 +450,7 @@ Full detail in `docs/AI_ASSISTANT.md`. In short, the assistant (`/assistant` and
 14. **Can be stopped** by its owner (Stop): nothing runs after the current model call or tool.
 
 **Explain** (`explain`, every account) has no tools at all: the server reads what's on screen (a Topics graph's numbers, the
-Topics page's list of graphs, or the text of a report page open in the viewer) and the model may only explain it (same
+Dashboard's Outlook projections, cards or list of graphs, or the text of a report page open in the viewer) and the model may only explain it (same
 number check), at most `AI_EXPLAIN_PER_HOUR` questions an hour. A report page whose text screens as instruction-like is
 never given to the model.
 
@@ -465,7 +472,7 @@ flagged; scanned values that aren't on the sheet are flagged as ungrounded.
 | `data/versions/` | Every published version | Read-only while served |
 | `data/uploads/published/` | Report Library PDFs, named by SHA-256 | Can't be edited in place; a deleted report's file goes only when nothing else uses it and its tables were never imported |
 | `data/uploads/imports/` | Report extractions for change requests (gzipped JSON, named by SHA-256) | Verified against the name at approval |
-| `pdf/` (`SOURCE_PDF_DIR`) | The published HDS report PDFs | Gitignored; served only to signed-in people, read-only; SHA-256 checked against the value recorded at extraction (Overview → PDF library shows any mismatch) |
+| `pdf/` (`SOURCE_PDF_DIR`) | The published HDS report PDFs | Gitignored; served only to signed-in people, read-only; SHA-256 checked against the value recorded at extraction (the Report Library's Annual reports tab shows a file that isn't on the server) |
 | `.env` | AI keys, Google client secret | Gitignored; `.env.example` has no values |
 | `accounts.txt` | Seeded passwords in plain text (from `scripts/seed_accounts.py`) | Gitignored. **Delete after handing out passwords** |
 
@@ -509,7 +516,7 @@ The HDS figures are aggregate survey data. The personal data in the system is ab
 | Account: username, display name, email, role, password hash, last sign-in, Google id | `data/users.db` | Until the account is deleted | Sign-in and permissions |
 | Sessions: IP address, browser, start and last use | `data/users.db` | 30 days after the session ends (`UserStore.prune_sessions`, at start-up and when sessions are listed) | Session security, ending sessions |
 | Activity: sign-ins, page visits, controls used (names only, never typed values), with IP, browser, session | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` (365) | Security and accountability |
-| AI prompts (first 2,000 characters; explain questions 500), attachment names and SHA-256, the page asked from (page, tab, table, graph id or report page; never values), tool arguments, Stop, prepared changes saved or submitted (which request) | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
+| AI prompts (first 2,000 characters; explain questions 500; What if questions and Make a graph wishes included), attachment names and SHA-256, the page asked from (page, tab, table, graph id or report page; never values), tool arguments, Stop, prepared changes saved or submitted (which request) | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
 | AI answer ratings (👍 / 👎): the rating, conversation id, which answer, tools used, how many numbers were flagged; never the answer's text | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Improving the assistant (`scripts/ai_feedback.py`) |
 | Changes the assistant prepared, not yet saved | Server memory (`ProposalStore`) | 12 hours, or until a restart | Saved only by the owner's button |
 | AI-lock evidence | `data/users.db` | Until unlocked | Administrator review |
@@ -668,6 +675,7 @@ Newest first. One line per change to how security is handled: date, what changed
 
 | Date | Change | Where |
 |---|---|---|
+| 2026-11-26 | Dashboard consolidation: Topics folded into the Dashboard (a tab), Table Explorer into Trends (As printed tab), Overview into the Report Library; old addresses redirect. New **Outlook** tab (`explore`; reads the insights scan; AI summary written in the background from facts, number-checked). New **What if** tab: `ai` checked in every callback, `AI_WHATIF_PER_HOUR`, AI output rebuilt from known drivers and ranges, story number-checked, owner-only jobs, CSV cells can't start a formula, questions logged (privacy notice updated). **Make a graph** replaces the Graph builder (`contribute`; pasted/uploaded data rebuilt from the browser on every use, never published; proposals only as drafts from published tables); Topics graphs are retired from their own page by a draft request (`contribute` checked in the callback) instead of edited | `dashboard/pages/dashboard.py`, `dashboard/outlook_view.py`, `dashboard/whatif_view.py`, `models/outlook.py`, `models/scenarios.py`, `dashboard/pages/builder.py`, `dashboard/pages/topic_detail.py`, `dashboard/printed_tables.py`, `dashboard/ai_chat.py`, `dashboard/privacy.py` |
 | 2026-11-25 | New home page, the **Dashboard** (`/dashboard`, `explore`, read-only, built from the published Topics graphs). `auth.HOME` is now `/dashboard`. The pop-up's explain mode also answers on the Dashboard, from its own numbers as a facts sheet (no tools). The "As of year" value from the browser is only used when it's one of the printed years; a class clicked in the mix only when it's one of the chart's classes | `dashboard/pages/dashboard.py`, `models/dashboard_metrics.py`, `dashboard/auth.py`, `dashboard/ai_chat.py` |
 | 2026-11-25 | Compare Across Years and Future Insights merged into **Trends** (`/trends`, `workspace`, as both were). The old paths redirect after sign-in (`factory.install_moved_pages`; only a known `?tab=` is translated and `pick`/`show` are passed on, URL-encoded, for the page's own checks). New address parameter `?forecast=on` only switches forecasting on. The assistant's `open_view` page key is now `trends` | `dashboard/pages/trends.py`, `dashboard/factory.py`, `dashboard/assistant.py`, `dashboard/ai_chat.py` |
 | 2026-11-25 | AI assistant, second round: change tools only **prepare** requests (`ProposalStore`, owner-only, 12 h, in memory); the owner's Save as draft / Submit for review button makes them, with the checks run again and one request per proposal; intent ignores negated verbs ("don't submit it"); the request-made-in-this-task exception for submit/withdraw/delete is gone (the user names the request); Stop (owner only; nothing runs after the current step); 👍 / 👎 ratings logged without the answer's text (privacy notice updated); "Printed in:" source links (viewer addresses only, same tab); viewer links in the chat open in the same tab; `list_reports` / `read_report` (`explore`; user-report text warn-only so a planted PDF can't lock anyone out; 6,872 real report pages match no pattern); explain mode on the Topics page and on a report page in the viewer (`_viewer_report` accepts only known reports; instruction-like page text isn't passed on); streamed text cleaned before it's drawn | `dashboard/assistant.py`, `dashboard/ai_chat.py`, `ai/guard.py`, `ai/agent.py`, `ai/verify.py`, `ai/providers.py`, `models/report_text.py`, `dashboard/privacy.py` |

@@ -76,49 +76,71 @@ def ask_aio(text: str) -> str:
             " setTimeout(() => document.getElementById('aio-send').click(), 400); })();")
 
 
+# What if: type the first example question and build the scenario (the AI model answers in the background).
+ASK_WHATIF_JS = ("(() => { const box = document.getElementById('whatif-q');"
+                 " const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;"
+                 " set.call(box, 'What if USPS becomes the main carrier again and people use the internet less?');"
+                 " box.dispatchEvent(new Event('input', {bubbles: true}));"
+                 " setTimeout(() => document.getElementById('whatif-go').click(), 600); })();")
+
+
+# Make a graph: paste a small table, say what to show, and let the AI pick.
+_TEXT_SETTER = ("(el, v) => { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;"
+                " Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', {bubbles: true})); }")
+MG_PASTE_JS = (f"({_TEXT_SETTER})(document.getElementById('mg-paste'), "
+               + json.dumps("Mail per household\t2019\t2020\t2021\t2022\t2023\nLetters\t32\t30\t28\t27\t25\n"
+                            "Packages\t4.1\t5.6\t6.0\t6.2\t6.4\nAdvertising\t45\t38\t40\t39\t36\n") + ")")
+MG_WISH_JS = f"({_TEXT_SETTER})(document.getElementById('mg-wish'), 'how packages grew while letters fell')"
+
+
 SHOTS = {
     "guest": [("/login", "login.png", None)],
     "analyst": [
-        ("/overview", "overview.png", None),
-        ("/dashboard", "dashboard.png", None),
-        ("/dashboard", "dashboard_customise.png", ["WAIT:3", "document.getElementById('dash-customise').click()", "WAIT:3",
+        ("/dashboard", "dashboard_outlook.png", ["WAIT:8"]),
+        ("/dashboard?tab=mine", "dashboard.png", None),
+        ("/dashboard?tab=topics", "topics.png", None),
+        ("/dashboard?tab=whatif", "dashboard_whatif_built.png", ["WAIT:2", ASK_WHATIF_JS, "WAIT:150"]),
+        ("/dashboard?tab=whatif", "dashboard_whatif.png", ["WAIT:3", "document.querySelector('#whatif-assumptions').open = true", "WAIT:1"]),
+        ("/dashboard?tab=mine", "dashboard_customise.png", ["WAIT:3", "document.getElementById('dash-customise').click()", "WAIT:3",
                                                    "Array.from(document.querySelectorAll('.dcard-btn')).find(b => b.textContent.includes('Edit')).click()",
                                                    "WAIT:3"]),
         ("/trends?tab=insights", "trends_insights.png", ["WAIT:6"]),
         ("/trends?tab=all", "trends_all_series.png", ["WAIT:6"]),
-        ("/topics", "nav_expanded.png", ["WAIT:2", "document.getElementById('nav-toggle').click()", "WAIT:2"]),
-        ("/topics", "topics.png", None),
+        ("/dashboard?tab=topics", "nav_expanded.png", ["WAIT:2", "document.getElementById('nav-toggle').click()", "WAIT:2"]),
         ("/topics/mail-received", "topic_detail.png", None),
         ("/topics/mail-received?tab=printed", "topic_printed_converted.png", ["WAIT:3"]),
         ("/dashboard?tab=about", "dashboard_about.png", None),
         ("/quality?tab=revisions", "quality_revisions.png", ["WAIT:3"]),
-        ("/tables", "table_explorer.png", None),
+        ("/trends?tab=printed", "trends_printed.png", None),
         ("/trends", "trends.png", None),
         ("/trends?forecast=on", "trends_forecast.png", None),
         ("/trends?tab=category", "trends_category.png", None),
-        ("/tables?tab=graphs", "graphs_table_a2_8.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8"]),
-        ("/tables?tab=graphs", "graphs_table_a2_8_swapped.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8", SWAP_JS, "WAIT:4"]),
-        ("/tables?tab=graphs", "graphs_table_4_1.png", [pick("tables-table", "FY2010:4.1"), "WAIT:8"]),
+        ("/trends?tab=printed", "graphs_table_a2_8.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8"]),
+        ("/trends?tab=printed", "graphs_table_a2_8_swapped.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8",
+                                                                               "document.getElementById('tables-tg-card-0').click();", "WAIT:4"]),
+        ("/trends?tab=printed", "graphs_table_4_1.png", [pick("tables-table", "FY2010:4.1"), "WAIT:8"]),
         ("/trends", "graphs_trends_a2_8.png", [pick("trends-table", "first class mail industry mail to households"), "WAIT:8"]),
         ("/trends", "graphs_trends_volume.png", [pick("trends-table", "total mail volume"), "WAIT:8"]),
         ("/trends", "trends_card_swapped.png", [pick("trends-table", "total mail volume"), "WAIT:8",
                                                 "document.getElementById('trends-tg-card-1').click();", "WAIT:4"]),
         ("/trends?forecast=on", "graphs_forecast_volume.png", [pick("trends-table", "total mail volume"), "WAIT:10"]),
-        ("/tables?tab=graphs", "aio_open.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8", OPEN_AIO_JS, "WAIT:2"]),
-        ("/tables?tab=graphs", "aio_answer.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8", OPEN_AIO_JS,
+        ("/trends?tab=printed", "aio_open.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8", OPEN_AIO_JS, "WAIT:2"]),
+        ("/trends?tab=printed", "aio_answer.png", [pick("tables-table", "FY2015:A2-8"), "WAIT:8", OPEN_AIO_JS,
                                                   ask_aio("What does the featured graph show for banks?"), "WAIT:240"]),
         ("/reports", "reports.png", None),
         ("/add-data", "add_data_paste.png", [PASTE_MODE_JS, PASTE_JS]),
-        ("/builder", "graph_builder.png", None),
+        ("/builder", "make_a_graph.png", None),
+        ("/builder", "make_a_graph_pasted.png", [MG_PASTE_JS, "WAIT:6", MG_WISH_JS, "WAIT:2",
+                                                 "document.getElementById('mg-ai').click()", "WAIT:90"]),
         ("/files", "my_files.png", None),
         ("/files", "my_files_chart.png", [OPEN_FOLDER_JS, PICK_CHART_JS, "WAIT:5"]),
-        ("/topics", "aio_panel.png", ["WAIT:2", OPEN_AIO_JS, "WAIT:1"]),
+        ("/dashboard?tab=topics", "aio_panel.png", ["WAIT:2", OPEN_AIO_JS, "WAIT:1"]),
         ("/assistant", "assistant_empty.png", None),
         ("/assistant", "assistant_chat.png", [ASK_JS, "WAIT:75"]),
     ],
     "reviewer": [("/requests?id=1", "request_review.png", None), ("/requests?id=2", "request_graph.png", None)],
     "admin": [("/versions", "data_versions.png", None), ("/users", "users_root.png", None)],
-    "viewer": [("/topics", "topics_viewer.png", None),
+    "viewer": [("/dashboard", "outlook_viewer.png", ["WAIT:8"]), ("/dashboard?tab=topics", "topics_viewer.png", None),
                ("/topics/bills-paid-by-method", "aio_explain_viewer.png", ["WAIT:2", OPEN_AIO_JS, ask_aio("What does this graph show?"), "WAIT:150"])],
 }
 

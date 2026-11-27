@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.screenshots import BASE, OUT, DevTools, login  # noqa: E402
 from utils.chrome_pdf import find_browser  # noqa: E402
 
-PAGES = ["/dashboard", "/topics", "/topics/mail-received", "/reports", "/library", "/files", "/overview", "/tables", "/trends", "/quality",
+PAGES = ["/dashboard", "/topics/mail-received", "/reports", "/library", "/files", "/trends", "/quality",
          "/requests", "/builder", "/add-data", "/versions", "/users", "/audit", "/account"]
 # Script errors and failed Dash requests, collected in the page.
 WATCH = """
@@ -168,17 +168,15 @@ def check_flows(tools: DevTools, wait: float) -> list[str]:
     msg = evaluate(tools, "document.querySelector('#ad-read-msg').innerText")
     report("the read message shows above the steps", "Read 2 rows" in (msg or ""), repr((msg or "")[:80]))
 
-    # Graph builder: Next and Back move between steps.
+    # Make a graph: a paste is read and drawn without any other step.
     tools.send("Page.navigate", url=BASE + "/builder")
     time.sleep(wait)
-    evaluate(tools, "document.querySelector('.cx-panel:not([hidden]) .step-next').click()")
-    time.sleep(2)
-    after_next = _visible(tools)
-    evaluate(tools, "[...document.querySelectorAll('.cx-panel:not([hidden]) .step-nav button')].find(b => b.innerText.includes('Back')).click()")
-    time.sleep(2)
-    report("step Next and Back", after_next == ["lines"] and _visible(tools) == ["start"], f"(next -> {after_next}, back -> {_visible(tools)})")
-    # Sources: the Table Explorer links its table to the report PDF at the right page, and the link serves the PDF.
-    tools.send("Page.navigate", url=BASE + "/tables")
+    evaluate(tools, _set_text("#mg-paste", "Mail\t2019\t2020\t2021\nLetters\t10\t9\t8\nPackages\t3\t4\t6\n"))
+    time.sleep(6)
+    drawn = evaluate(tools, "document.querySelectorAll('#mg-tg-hero .main-svg').length")
+    report("Make a graph draws a pasted table", bool(drawn), f"({drawn} plots)")
+    # Sources: Trends' As printed tab links its table to the report PDF at the right page, and the link serves the PDF.
+    tools.send("Page.navigate", url=BASE + "/trends?tab=printed")
     time.sleep(wait)
     links = json.loads(evaluate(tools, "JSON.stringify([...document.querySelectorAll('.source-printed a.source-link')].map(a => a.href))") or "[]")
     opener = next((h for h in links if "/viewer?" in h), "")

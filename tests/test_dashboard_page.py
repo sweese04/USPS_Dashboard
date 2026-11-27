@@ -94,10 +94,16 @@ class CardsTest(unittest.TestCase):
     def test_tiles_say_their_year_and_change_and_open_their_graph(self):
         b = _board()
         tiles = _html([cv.render(c, b) for c in _cards() if c["kind"] == "tile"])
-        for text in ("All mail received", "93.9", "per household in 2023", "Marketing Mail", "51.9", "Bills paid electronically", "47%",
+        for text in ("All mail received", "93.9", "per household in 2023", "First-Class Mail", "32.2", "Bills paid electronically", "47%",
                      "of bill payments", "vs 2022", "since 2005", "/topics/mail-received"):
             self.assertIn(text, tiles)
         self.assertIn("stat-ring", tiles)  # a share out of 100 gets its ring
+
+    def test_small_graphs_look_like_the_topics_cards(self):
+        card = next(c for c in _cards() if c["kind"] == "chart" and c["style"] == "small")
+        out = _html(cv.render(card, _board()))
+        for text in ("topic-card", "topic-spark", "topic-value", "topic-keys", "/topics/"):
+            self.assertIn(text, out)
 
     def test_every_chart_style_draws(self):
         lines = MAIL_LINES
@@ -299,7 +305,7 @@ class HomeTest(unittest.TestCase):
         viewer = account(self.app, "viewer")
         state = {("dash-selected", "data"): "c9", ("dash-editing", "data"): True, ("dash-rev", "data"): 0}
         _fire_on(self.viewer, self.deps, "dash-style", {("dash-style", "value"): "line", **state})
-        self.assertEqual(self.app.layouts.get(viewer)[8]["style"], "line")  # c9: the stacked mail chart, now lines
+        self.assertEqual(self.app.layouts.get(viewer)[8]["style"], "line")  # c9: the advertising small graph, now lines
         _fire_on(self.viewer, self.deps, "dash-size", {("dash-size", "value"): "full", **state})
         self.assertEqual(self.app.layouts.get(viewer)[8]["size"], "full")
         _fire_on(self.viewer, self.deps, "dash-size", {("dash-size", "value"): "enormous", **state})
@@ -310,7 +316,7 @@ class HomeTest(unittest.TestCase):
         from test_assistant import Scripted
         providers.use_provider(Scripted([{"tool": "reply", "reply": "It shows the headline numbers."}]))
         try:
-            values = {("aio-request", "data"): {"text": "What does this page show?", "path": "/dashboard"}, ("ai-messages", "data"): [],
+            values = {("aio-request", "data"): {"text": "What does this page show?", "path": "/dashboard", "tab": "mine"}, ("ai-messages", "data"): [],
                       ("ai-chat", "data"): None, ("ai-run", "data"): None}
             resp = _fire(self.viewer, self.deps, "aio-input.value", values).get_json()["response"]
             run = agent.get(resp["ai-run"]["data"])

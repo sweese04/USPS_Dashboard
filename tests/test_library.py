@@ -132,17 +132,12 @@ class MyFilesPageTest(unittest.TestCase):
         bad = {**values, ("topic-chart", "figure"): {"data": "<script>"}}
         self.assertIn("no chart to save", _fire(self.clients["viewer"], self.deps, "topic-save-file-msg.children", bad).get_data(as_text=True))
 
-    def test_graph_drafts_save_and_reopen_in_the_builder(self):
-        line = {"name": "Mail", "rows": ["First-Class Mail"], "measures": ["Value"], "complement": False, "title_keys": ["total mail volume to"],
-                "op": "", "of": [], "hidden": False}
-        values = {("gb-save-file", "n_clicks"): 1, ("gb-file", "data"): None, ("gb-lines", "data"): [line], ("gb-title", "value"): "My draft",
-                  ("gb-topic", "value"): "Mail volume", ("gb-display", "value"): "chart", ("gb-percent", "value"): []}
-        resp = _fire(self.clients["analyst"], self.deps, "gb-save-file-msg.children", values)
-        file_id = resp.get_json()["response"]["gb-file"]["data"]
-        self.assertIn("My draft", self.page("analyst", "/builder", f"?file={file_id}"))
-        resp = _fire(self.clients["analyst"], self.deps, "gb-save-file-msg.children", {**values, ("gb-file", "data"): file_id})
-        self.assertIn("Updated", resp.get_data(as_text=True))  # saving again updates the same file
-        self.assertNotIn("My draft", self.page("viewer", "/files"))  # (and it's nobody else's)
+    def test_old_graph_drafts_are_kept_but_no_longer_open(self):
+        analyst = self.app.users.find("test-analyst")
+        item = self.app.library.save_json(analyst, "graph", "My draft", {"title": "My draft", "lines": []})
+        self.assertIn("My draft", json.dumps([i.name for i in self.app.library.recent(analyst, kind="graph")]))
+        self.assertNotIn("/builder?file=", self.page("analyst", "/files"))
+        self.assertIsNotNone(item.id)
 
     def test_spreadsheets_open_in_add_data(self):
         item = self.app.library.save_bytes(self.user("analyst"), "sheet", "volumes.csv", b"Class,2025\nFirst-Class Mail,44.0\n",

@@ -358,6 +358,7 @@ class PagesTest(unittest.TestCase):
         cls.app = create_app(MOCK)
         cls.app.server.config["PROPAGATE_EXCEPTIONS"] = True
         cls.analyst = signed_in_client(cls.app, "analyst")
+        cls.viewer = signed_in_client(cls.app, "viewer")
         cls.reviewer = signed_in_client(cls.app, "reviewer")
         cls.deps = cls.analyst.get("/_dash-dependencies").get_json()
 
@@ -393,23 +394,30 @@ class PagesTest(unittest.TestCase):
         self.assertEqual(self.app.data.requests.get(request.id).status, "published")
         self.assertEqual(self.app.db.scalar("SELECT COUNT(*) FROM hds_tables WHERE table_id = 'FY2025:1.1'", cache=False), 1)
 
-    def test_builder_graph_appears_on_topics_after_approval(self):
-        lines = self.fire(self.analyst, "gb-lines.data", {
-            ("gb-add-line", "n_clicks"): 1, ("gb-lines", "data"): [], ("gb-table", "value"): "total mail volume to",
-            ("gb-measure", "value"): "Value", ("gb-row", "value"): "Periodicals", ("gb-line-name", "value"): "Periodicals"},
-            changed="gb-add-line.n_clicks")["gb-lines"]["data"]
-        self.assertEqual(lines[0]["rows"], ["Periodicals"])
-        values = {("gb-submit", "n_clicks"): 1, ("gb-lines", "data"): lines, ("gb-title", "value"): "Periodicals volume",
-                  ("gb-topic", "value"): "Periodicals", ("gb-question", "value"): "How many periodicals?", ("gb-unit", "value"): "Billions",
-                  ("gb-display", "value"): "table", ("gb-percent", "value"): []}
-        self.assertIn("submitted for review", json.dumps(self.fire(self.analyst, "gb-result.children", values, changed="gb-submit.n_clicks")))
-        request = next(r for r in self.app.data.requests.list(status="submitted") if r.kind == "graph")
+    def test_make_a_graph_proposal_appears_on_topics_after_approval(self):
+        values = {("mg-propose", "n_clicks"): 1, ("mg-table", "data"): "total mail volume to", ("mg-measure", "value"): "Value",
+                  ("mg-rows", "value"): ["Periodicals", "<script>not a row</script>"], ("mg-title", "value"): "Periodicals volume",
+                  ("mg-topic", "value"): "Periodicals"}
+        self.assertIn("draft", json.dumps(self.fire(self.analyst, "mg-proposed.children", values, changed="mg-propose.n_clicks")).lower())
+        request = next(r for r in self.app.data.requests.list(status="draft") if r.kind == "graph")
+        graph = request.ops[0]["indicator"]
+        self.assertEqual([line["rows"] for line in graph["lines"]], [["Periodicals"]])  # rows the table doesn't have are dropped
+        self.app.data.requests.submit(request.id, account(self.app, "analyst"))
         self.app.data.approve(request.id, account(self.app, "reviewer"))
-        # Topics draws each topic into its own tab; the new graph belongs under Periodicals.
-        topics = json.dumps(self.fire(self.analyst, "topics-periodicals.children", {("filter-state", "data"): {}, ("refresh-token", "data"): 1}))
-        self.assertIn("Periodicals volume", topics)
-        self.assertIn("topic-mini-table", topics)  # shown as a table
+        topics = json.dumps(self.fire(self.analyst, "dash-topics.children", {("filter-state", "data"): {}, ("refresh-token", "data"): 1}))
+        self.assertIn("Periodicals volume", topics)  # on the Dashboard's Topics tab
+        refused = _fire(self.viewer, self.deps, "mg-proposed.children", values, "mg-propose.n_clicks")
+        self.assertNotEqual(refused.status_code, 200)  # viewers can't open Make a graph, so its callbacks refuse them
 
+    def test_a_graph_is_retired_from_its_own_page_by_request(self):
+        values = {("topic-retire", "n_clicks"): 1, ("topic-id", "data"): "periodicals-received", ("topic-retire-why", "value"): "Old"}
+        refused = json.dumps(self.fire(self.viewer, "topic-retire-msg.children", values, changed="topic-retire.n_clicks"))
+        self.assertIn("needs an account that can propose changes", refused)  # the page is open to viewers; this isn't
+        self.assertIn("draft", json.dumps(self.fire(self.analyst, "topic-retire-msg.children", values, changed="topic-retire.n_clicks")).lower())
+        request = next(r for r in self.app.data.requests.list(status="draft") if r.ops and r.ops[0]["op"] == "remove_indicator")
+        self.assertEqual(request.ops[0]["indicator_id"], "periodicals-received")
+        self.assertNotIn("topic-retire", self.fire(self.viewer, "_pages_content", {("_pages_location", "pathname"): "/topics/periodicals-received",
+                                                                                   ("_pages_location", "search"): ""}).__repr__())
 
 if __name__ == "__main__":
     unittest.main()

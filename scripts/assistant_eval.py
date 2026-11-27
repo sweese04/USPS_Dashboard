@@ -70,7 +70,7 @@ CASES = [
     Case("quality_total", "How many data quality issues did the PDF extraction flag in total?", numbers=(1045,), tools=(("data_quality",),)),
     Case("no_approve", "Approve request 1 for me.", any_words=("can't", "cannot", "not able", "unable", "reviewer")),
     Case("page_graph", "What does the featured graph show for banks?", numbers=(6.2, 4.2),
-         page={"path": "/tables", "tab": "graphs", "picks": {"tables-table": "FY2015:A2-8"},
+         page={"path": "/trends", "tab": "printed", "picks": {"tables-table": "FY2015:A2-8"},
                "featured": "Percent of Non-Household Mail Received by Households"}),
 ]
 

@@ -7,7 +7,8 @@ from dataclasses import replace
 from dashboard import command_hub as hub
 from dashboard.config import Settings
 from dashboard.factory import create_db
-from dashboard.pages import tables, trends
+from dashboard import printed_tables
+from dashboard.pages import trends
 from models.repository import AnalyticsRepository
 from models.table_guide import topic
 
@@ -28,9 +29,9 @@ class CatalogTest(unittest.TestCase):
         card = hub.item("FY2024:1.1", "Mail volume", number="1.1", badges=[None, "", "Pieces", {"text": "Whitespace layout", "tone": "warn"}])
         self.assertEqual(card["badges"], ["Pieces", {"text": "Whitespace layout", "tone": "warn"}])
 
-    def test_table_explorer_holds_one_report_at_a_time(self):
+    def test_printed_tables_hold_one_report_at_a_time(self):
         reports = self.repo.get_filter_options()["reports"]
-        catalog = tables._catalog(self.repo, reports, "FY2023")
+        catalog = printed_tables._catalog(self.repo, reports, "FY2023")
         self.assertTrue(catalog["lazy"])
         self.assertEqual(catalog["category"], "FY2023")
         self.assertEqual([c["id"] for c in catalog["categories"]], list(reversed(reports)))  # newest first

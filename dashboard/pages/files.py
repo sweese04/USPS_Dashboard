@@ -3,9 +3,10 @@
 Browse folders (click a folder row to open it, the path above the list to go
 back), or switch the view to every report, chart, graph draft or spreadsheet at
 once. Pick an item to open, download, rename, move or delete it. Charts reopen as
-live charts here; graph drafts open in the Graph builder and spreadsheets in Add
-data (for accounts that can use those pages). Work is saved here from the
-Reports page, the charts' "Save to My files" buttons and the Graph builder.
+live charts here and spreadsheets open in Add data (for accounts that can use it).
+Graph drafts from the retired Graph builder are kept (rename, move or delete them).
+Work is saved here from the Reports page, the charts' "Save to My files" buttons
+(Make a graph's among them) and What if.
 
 Everything is private to its owner; models/library.py checks ownership on every
 call, so ids sent from the browser can't reach anyone else's files.
@@ -37,7 +38,7 @@ from models.library import KIND_LABELS, MAX_FILE, Item, LibraryError
 PATH = "/files"
 NAME = "My files"
 ICON = "▣"
-SECTION = "Explore"
+SECTION = "Workspace"
 PERMISSION = "explore"
 
 ICONS = {"folder": "📁", "report": "📄", "chart": "📈", "graph": "✚", "sheet": "▦"}
@@ -114,13 +115,14 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             ("Add files", [["New folder: type a name in the box and press New folder. It's made inside the folder you have open.",
                             "⤒ Upload: choose CSV or Excel spreadsheets and PDFs (several at once if you like) to put them in the open "
                             "folder. A message says what was uploaded, and what wasn't and why.",
-                            "Elsewhere in the dashboard: building a report on the Reports page, Save to My files beside a chart, and "
-                            "Save draft to My files in the Graph builder all put their result here."]]),
+                            "Elsewhere in the dashboard: building a report on the Reports page, Save to My files beside a chart "
+                            "(on Make a graph too), and Keep in My files on the Dashboard's What if tab all put their result here."]]),
             ("Open a file", ["Click any file to show it underneath the list, with what it is and when it was made. What you can do "
                              "depends on its kind:",
                              ["Report (PDF): Open in the viewer, or Publish to the Report Library to share it with everyone.",
                               "Chart: the chart itself is drawn, just as you saved it.",
-                              "Graph draft: Open in the Graph builder to carry on with it (Analyst accounts and above).",
+                              "Graph draft (from the old Graph builder): kept for you to rename, move or delete; Make a graph "
+                              "replaced the builder.",
                               "Spreadsheet: Preview in the viewer, or Open in Add data to propose it as data (Analyst accounts and above)."]]),
             ("Download, rename, move or delete", [["⤓ Download saves the file to your computer.",
                                                    "Rename: type the new name and press Rename.",
@@ -135,8 +137,8 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
             "Your own private space for the work you do in the dashboard: PDF reports, saved charts, graph drafts and spreadsheets. "
             "Everything here is kept with your account, so it is still here the next time you sign in.",
             "Work arrives here in several ways. The Reports page keeps a copy of each report you build, the \"Save to My files\" "
-            "button beside charts on Topics and Trends keeps a chart exactly as you had it, and the Graph builder "
-            "can save a draft to finish later. You can also upload your own spreadsheets and PDFs.",
+            "button beside charts on Topics, Trends and Make a graph keeps a chart exactly as you had it, and What if keeps "
+            "a scenario as a spreadsheet. You can also upload your own spreadsheets and PDFs.",
             "Only you can see your files; not even administrators can open them from the dashboard. Organize them into folders, or "
             "use the buttons above the list to see every report, chart, draft or spreadsheet at once wherever it is filed.",
         ]),
@@ -451,11 +453,8 @@ def _detail(store, user, item: Item) -> html.Div:
         if figure:
             open_part = [dcc.Graph(figure=figure, config={"displaylogo": False, "responsive": True}, className="graph", style={"height": "420px"})]
     elif item.kind == "graph":
-        if can("contribute"):
-            actions.append(dcc.Link("Open in the Graph builder →", href=f"/builder?file={item.id}", className="btn btn-primary"))
-        else:
-            open_part = [html.P("Graph drafts open in the Graph builder, which is available to Analyst, Reviewer and Root accounts. "
-                                "You can still rename, move or delete this draft.", className="guide-text")]
+        open_part = [html.P("A draft from the Graph builder, which Make a graph has replaced: there you give it the data and the "
+                            "dashboard draws the graphs. The draft is kept; you can rename, move or delete it.", className="guide-text")]
     elif item.kind == "sheet":
         actions.append(dcc.Link("Preview in the viewer", href=viewer_href(file=item.id), className="btn btn-ghost"))
         if can("contribute"):

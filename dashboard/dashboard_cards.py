@@ -156,7 +156,40 @@ def _tile(card: dict, board: Board):
 # --- charts -----------------------------------------------------------------------------------------------------------------
 
 
+def _small(card: dict, board: Board):
+    """A chart card in the Topics cards' style: up to three lines as a small graph with a soft fill, the first line's latest
+    value and its change since the first year, and a key."""
+    graph = board.graph(card["graph"])
+    lines = [(n, s) for n, s in board.lines(card["graph"]).items() if n in card["lines"]][:3]
+    lines = [(n, dm.years_upto(s, board.year)) for n, s in lines]
+    lines = [(n, s) for n, s in lines if s[0]]
+    colors = color_map([n for n, _ in board.lines(card["graph"]).items() if n in card["lines"]])
+    title = card_title(card, board)
+    head = [html.Div(title, className="topic-card-title"), html.P(getattr(graph, "question", ""), className="topic-card-question")]
+    if not lines:
+        body = head + [html.Div("Nothing printed up to this year.", className="topic-empty")]
+    else:
+        percent = bool(graph and graph.percent)
+        name, (xs, ys) = lines[0]
+        since = (ys[-1] - ys[0]) if percent else ((ys[-1] - ys[0]) / abs(ys[0]) * 100 if ys[0] else None)
+        change = "" if since is None else (("▲ " if since > 0 else "▼ ") + f"{abs(since):.0f}{' pts' if percent else '%'} since {xs[0]}")
+        body = head + [
+            html.Img(src=sparkline.render([(n, s[0], s[1]) for n, s in lines], [colors[n] for n, _ in lines], percent=percent),
+                     className="topic-spark", alt=""),
+            html.Div([html.Div([html.Span(dm.compact(ys[-1], percent), className="topic-value"),
+                                html.Span(f"{name}, {xs[-1]}", className="topic-value-label")]),
+                      html.Span(change, className="topic-change") if change else None], className="topic-headline"),
+            html.Div([html.Span([html.I(style={"background": colors[n]}), n], className="topic-key") for n, _ in lines], className="topic-keys"),
+        ]
+    if board.editing:
+        return html.Div(body, className="card topic-card dcard-small")
+    return dcc.Link(body + [html.Span("Explore this graph →", className="topic-card-cta", **{"aria-hidden": "true"})],
+                    href=href(card), className="card topic-card dcard-small")
+
+
 def _chart(card: dict, board: Board):
+    if card["style"] == "small":
+        return _small(card, board)
     graph = board.graph(card["graph"])
     style = card["style"]
     lines = {n: s for n, s in board.lines(card["graph"]).items() if n in card["lines"]}

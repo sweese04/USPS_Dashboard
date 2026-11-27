@@ -1,5 +1,5 @@
-"""Small trend pictures for the Topics cards, the Dashboard's tiles (and their share rings) and the insight cards: SVG drawn
-on the server, served as data URIs.
+"""Small trend pictures for the Topics cards, the Dashboard's tiles (and their share rings), the insight cards, and the
+Outlook's and What if's projections: SVG drawn on the server, served as data URIs.
 
 Lighter than a Plotly figure per card (a page can hold a dozen of them), and
 static, since a card is a doorway to the indicator's interactive page.
@@ -115,6 +115,41 @@ def outlook(xs: Sequence[int], ys: Sequence[float], *, ahead: tuple | None = Non
         f'<polyline points="{coords}" fill="none" stroke="{line}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" '
         f'vector-effect="non-scaling-stroke"/>{extra}'
         f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4" fill="{accent}" stroke="#fff" stroke-width="2"/></svg>')
+
+
+def projection(xs: Sequence[int], ys: Sequence[float], fx: Sequence[int], fy: Sequence[float], lo: Sequence[float], hi: Sequence[float],
+               *, accent: str = "#2a5db0", base: Sequence[float] | None = None, line: str = "#9aa1ad", height: float = 96.0) -> str:
+    """A Topics-style small graph of a projection: the history in grey with a soft fill, the forecast continuing it in the
+    accent over its shaded likely range, and, when `base` is given (a scenario), the series' own forecast dashed in grey."""
+    if len(xs) < 2 or not fx:
+        return _uri(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {height:g}"></svg>')
+    allx = list(xs) + list(fx)
+    ally = list(ys) + list(lo) + list(hi) + list(base or [])
+    x0, x1, y0, y1 = min(allx), max(allx), min(ally), max(ally)
+    y0 = min(y0, 0.0) if y0 >= 0 and y0 < 0.3 * y1 else y0
+    pad_x, top, bottom = 6.0, 8.0, 14.0
+    sx = lambda x: pad_x + (x - x0) / ((x1 - x0) or 1) * (W - 2 * pad_x)  # noqa: E731
+    sy = lambda y: top + (1 - (y - y0) / ((y1 - y0) or 1)) * (height - top - bottom)  # noqa: E731
+    hist = " ".join(f"{sx(x):.1f},{sy(y):.1f}" for x, y in zip(xs, ys))
+    floor = sy(y0)
+    fill = f"{sx(xs[0]):.1f},{floor:.1f} {hist} {sx(xs[-1]):.1f},{floor:.1f}"
+    joined_x, joined_y = [xs[-1], *fx], [ys[-1], *fy]
+    band = " ".join(f"{sx(x):.1f},{sy(v):.1f}" for x, v in zip(fx, hi)) + " " + " ".join(f"{sx(x):.1f},{sy(v):.1f}" for x, v in zip(reversed(fx), reversed(lo)))
+    ahead = " ".join(f"{sx(x):.1f},{sy(v):.1f}" for x, v in zip(joined_x, joined_y))
+    own = ""
+    if base:
+        own = (f'<polyline points="{" ".join(f"{sx(x):.1f},{sy(v):.1f}" for x, v in zip([xs[-1], *fx], [ys[-1], *base]))}" fill="none" '
+               f'stroke="{line}" stroke-width="2" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>')
+    ex, ey = sx(fx[-1]), sy(fy[-1])
+    return _uri(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {height:g}" preserveAspectRatio="none">'
+        f'<polygon points="{fill}" fill="{line}" fill-opacity="0.12"/>'
+        f'<polyline points="{hist}" fill="none" stroke="{line}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>'
+        f'<polygon points="{band}" fill="{accent}" fill-opacity="0.16"/>{own}'
+        f'<polyline points="{ahead}" fill="none" stroke="{accent}" stroke-width="2.5" stroke-dasharray="5 3" stroke-linejoin="round" '
+        f'vector-effect="non-scaling-stroke"/>'
+        f'<circle cx="{sx(xs[-1]):.1f}" cy="{sy(ys[-1]):.1f}" r="3.5" fill="#fff" stroke="{line}" stroke-width="2"/>'
+        f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="4" fill="{accent}" stroke="#fff" stroke-width="2"/></svg>')
 
 
 def _uri(svg: str) -> str:

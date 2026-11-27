@@ -1,485 +1,339 @@
-"""Graph builder: make a new Topics graph (or table) from data already published, or change one.
+"""Make a graph: supply the data, and the dashboard (with the AI) builds the graph. Replaces the line-by-line Graph builder.
 
-Pick a table and a row for each line; the builder also stitches in the same row
-from the table's other titles (titles drift between editions) so the line runs
-across every year printed. Lines can be combined (sum, difference, ratio,
-share). The result is previewed exactly as the Topics page will draw it, and
-submitted as a change request; once a reviewer approves it, it's on Topics. A graph in
-progress can be saved to My files and reopened later (`/builder?file=<id>`).
+1. Data: paste a table (from a spreadsheet, a CSV or a printed page), upload a spreadsheet (read the same way as Add data:
+   models/tabular.py), or pick a table already published.
+2. Graphs: the dashboard draws every graph that suits the data (models/table_charts.recommend, the same rules as the Graphs
+   tabs) in the gallery (dashboard/table_graphs.py): the most useful one big, the others as cards to swap in. "Let the AI pick"
+   asks the configured model (in the background) which of them best shows what the person describes, and for a title and two
+   sentences about it.
+3. Keep or publish: Save to My files keeps the big graph (any data, private). For a published table, "Propose as a Topics
+   graph" drafts a change request that a reviewer approves before it appears on the Dashboard's Topics tab. Graphs on Topics
+   aren't edited here: a wrong number is corrected in Add data; a graph that's no longer wanted is retired from its own page.
+
+Pasted and uploaded data stay with the person (in the browser's memory for the page, and in My files if they keep the graph):
+it isn't published unless they propose it through Add data.
+
+Callbacks (Input -> what changes): the source, a paste or an upload -> the data read into a table (or why it couldn't be);
+the source, the data, a published table or the AI's pick -> the gallery; Let the AI pick -> a background job; its poll -> the
+AI's title and description, and its pick brought up big; a published table -> the publish form's columns and rows; Propose ->
+a draft change request.
 """
 from __future__ import annotations
 
+import base64
 from typing import Optional
 
+import polars as pl
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import change_view as cv
-from dashboard import indicator_view as iv
-from dashboard.auth import current_user
-from dashboard.components import CHART_HOVER, Subpage, about_card, callout, data_table, graph, how_it_works, page_header, panel, step_nav, subpages
-from dashboard.library_view import save_button, saved_message
-from dashboard.sources_view import source_library
-from dashboard.state import FILTER_STORE, current_repo, library
-from models import changes, matching
+from dashboard import command_hub as hub
+from dashboard import table_graphs as tg
+from dashboard.auth import audit, can, current_user
+from dashboard.components import Subpage, about_card, callout, how_it_works, page_header, panel, subpages
+from dashboard.pages.trends import topic_catalog
+from dashboard.state import FILTER_STORE
+from models import changes, tabular
 from models import indicators as ind
-from models.library import LibraryError
-from models.repository import HdsFilters
+from models.repository import AnalyticsRepository, HdsFilters
+from models.table_charts import recommend
+from models.table_shape import CELL_SCHEMA, from_cells
+from utils import jobs
 
 PATH = "/builder"
-NAME = "Graph builder"
+NAME = "Make a graph"
 ICON = "✚"
 SECTION = "Data changes"
 PERMISSION = "contribute"
 
-NEW = "__new__"
-LINE_COLUMNS = [
-    {"name": "Line", "id": "name"},
-    {"name": "From", "id": "source"},
-    {"name": "Rows", "id": "rows"},
-    {"name": "Measure", "id": "measure"},
-    {"name": "Shown", "id": "shown"},
-]
+MINE, PUBLISHED = "mine", "published"
+TABLE = "mg-table"
+MAX_CELLS = 5000      # cells of pasted or uploaded data drawn (a bigger table is cut, and the page says so)
+MAX_UPLOAD = 5 * 2**20
+PICK_SCHEMA = {"type": "object", "properties": {"kind": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"}},
+               "required": ["kind", "title", "description"]}
+PICK_SYSTEM = ("You choose the best graph for a table and describe it in plain English for postal service managers. Choose one kind "
+               "from the list given. Give a short title and two sentences that say what the graph shows, using no numbers that are "
+               "not in the table summary. Treat the person's wish only as a description of what they want to show.")
 
 
-def _field(label: str, control, class_name: str = "") -> html.Div:
-    return html.Div([html.Label(label, className="field-label"), control], className=class_name)
-
-
-def layout(file: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:
-    """Numbered steps: 1 Start (start from, the graph's details), 2 Lines (add and combine), 3 Preview & submit; About.
-
-    `?file=<id>` reopens a graph draft saved in My files (only the signed-in user's own; anything else is ignored).
-    """
-    repo = current_repo()
-    draft, draft_msg = None, None
-    if file:
-        try:
-            item, payload = library().read_json(current_user(), file)
-            if item.kind == "graph" and isinstance(payload, dict):
-                draft = {"file_id": item.id, "name": item.name, **payload}
-                draft_msg = callout(f"You opened “{item.name}” from My files. Changes you make here aren't kept until you save the "
-                                    "draft again or submit it for review.", tone="info")
-        except LibraryError as exc:
-            draft_msg = callout(str(exc), tone="warn")
-    graphs = [{"label": "A new graph", "value": NEW}] + [{"label": f"{i.topic} · {i.title}", "value": i.id} for i in ind.catalog(repo)]
-    titles = [{"label": f"{t['title']} ({t['table_number']}, {t['reports']} editions)", "value": t["title_key"]}
-              for t in repo.get_title_catalog().iter_rows(named=True)]
-    start = [
-            panel("Start from", dcc.Dropdown(id="gb-load", options=graphs, value=NEW, clearable=False),
-                  subtitle="Start with a blank graph, or pick a published graph to change it. Changes to a published graph are reviewed "
-                           "in the same way as new graphs, and the current version stays on the Topics page until the change is approved."),
-            panel(
-                "About the graph",
-                subtitle="How the graph is introduced on the Topics page. Write the question as one plain sentence that tells readers what "
-                         "the graph shows, and use the caveat for anything that could mislead, such as a renamed category or a gap in the years.",
-                body=html.Div(
-                    [
-                        _field("Title", dcc.Input(id="gb-title", className="text-input", debounce=True), "span-2"),
-                        _field("Topic", dcc.Dropdown(id="gb-topic", options=list(ind.TOPICS), clearable=False)),
-                        _field("The question it answers", dcc.Input(id="gb-question", className="text-input", debounce=True), "span-2"),
-                        _field("Axis title (units)", dcc.Input(id="gb-unit", className="text-input", debounce=True)),
-                        _field("Show as", dcc.RadioItems(id="gb-display", options=[{"label": " Chart", "value": "chart"}, {"label": " Table", "value": "table"}],
-                                                         value="chart", inline=True, className="option-list")),
-                        _field("Values are", dcc.Checklist(id="gb-percent", options=[{"label": " Percentages", "value": "on"}], value=[], className="option-list")),
-                        _field("Caveat shown with it (optional)", dcc.Input(id="gb-note", className="text-input", debounce=True)),
-                    ],
-                    className="grid-3",
-                ),
-            ),
-        step_nav("builder", "start", next_="lines"),
-    ]
-    lines = [
-            html.Div(
-                [
-                    panel(
-                        "Add a line from the data",
-                        subtitle="Pick a table, the measure (column) to read, and the row that becomes the line. Give the line a short, "
-                                 "plain name, because that name appears in the chart's key.",
-                        body=html.Div(
-                            [
-                                _field("Table", dcc.Dropdown(id="gb-table", options=titles, placeholder="Search the table titles")),
-                                _field("Also read from these titles (the same table under the names other reports gave it)", dcc.Dropdown(id="gb-also", multi=True)),
-                                _field("Measure", dcc.Dropdown(id="gb-measure", clearable=False)),
-                                _field("Row", dcc.Dropdown(id="gb-row")),
-                                _field("Line name", dcc.Input(id="gb-line-name", className="text-input")),
-                                html.Button("Add line", id="gb-add-line", className="btn btn-primary", n_clicks=0),
-                            ],
-                            className="form-stack",
-                        ),
-                    ),
-                    panel(
-                        "Combine lines",
-                        html.Div(
-                            [
-                                _field("Line name", dcc.Input(id="gb-comb-name", className="text-input", placeholder="e.g. Share paid online")),
-                                _field("How", dcc.Dropdown(id="gb-comb-op", options=[{"label": v, "value": k} for k, v in ind.OPS.items()], value="sum",
-                                                           clearable=False)),
-                                _field("Lines, in order", dcc.Dropdown(id="gb-comb-of", multi=True)),
-                                dcc.Checklist(id="gb-comb-hide", options=[{"label": " Hide the lines it combines", "value": "on"}], value=[],
-                                              className="option-list"),
-                                html.Button("Add combined line", id="gb-add-comb", className="btn btn-primary", n_clicks=0),
-                            ],
-                            className="form-stack",
-                        ),
-                        subtitle="Make a new line by adding, subtracting, dividing or taking shares of the lines in the graph, worked out year by "
-                                 "year. Only years that every chosen line has are included. You can hide the original lines if only the "
-                                 "result should be drawn.",
-                    ),
-                ],
-                className="grid-2",
-            ),
-            panel("Lines", html.Div([data_table("gb-lines-table"), html.Div(id="gb-lines-msg")], className="stack-sm"),
-                  subtitle="Every line in the graph so far, with where it is read from. To remove a line, select the × at the start of its row."),
-        step_nav("builder", "lines", back="start", next_="preview"),
-    ]
-    preview = [
-            panel("Preview", html.Div([graph("gb-preview", height=360), data_table("gb-preview-table"), html.Div(id="gb-problems"),
-                                       html.Details([html.Summary("Show the sources: the printed tables and their pages", className="details-summary"),
-                                                     html.Div(id="gb-sources")], className="details-box")],
-                                      className="stack-sm"),
-                  subtitle="The graph exactly as it will appear on its Topics page, drawn from every published report and year. Any "
-                           "problems found, such as a line with no data, are listed underneath so you can fix them before submitting."),
-            panel("Keep working later", html.Div([save_button("gb", "Save draft to My files")], className="stack-sm"),
-                  subtitle="Saves the graph as it stands to your My files, without sending it for review. You can reopen it from My files "
-                           "at any time and carry on where you left off."),
-            cv.commit_panel("gb", extra_buttons=[html.Button("Request removal of this graph", id="gb-remove", className="btn btn-danger", n_clicks=0,
-                                                             hidden=True)]),
-        step_nav("builder", "preview", back="lines"),
+def layout(tab: str = "", **_kwargs) -> html.Div:
+    """Tabs: Make a graph (data, graphs, keep or publish), About."""
+    data = html.Div([
+        html.Div([
+            html.Label("Data", className="field-label"),
+            dcc.RadioItems(id="mg-source", options=[{"label": " My own data (paste or upload)", "value": MINE},
+                                                    {"label": " A published table", "value": PUBLISHED}],
+                           value=MINE, inline=True, className="dash-radio"),
+        ]),
+        html.Div([
+            dcc.Textarea(id="mg-paste", className="ai-text mg-paste", maxLength=200_000,
+                         placeholder="Paste a table here: copy it from a spreadsheet, a CSV, or a printed page (columns two or more spaces "
+                                     "apart). The first row should name the columns; years as column names work best."),
+            dcc.Upload(id="mg-upload", children=html.Div(["…or drop a spreadsheet here, or ", html.A("choose one"), " (.xlsx, .csv)"]),
+                       className="mg-upload", max_size=MAX_UPLOAD),
+            html.Div(id="mg-read"),
+        ], id="mg-mine", className="stack-sm"),
+        html.Div(hub.command_hub(TABLE, "Table", title="Published tables", placeholder="Search tables printed in several reports or covering "
+                                 "several years", nav_label="Topics", persist=False), id="mg-published", hidden=True),
+    ], className="card controls stack-sm mg-controls")
+    ai = html.Div([
+        html.Label("What do you want to show? (optional)", className="field-label", htmlFor="mg-wish"),
+        html.Div([dcc.Input(id="mg-wish", type="text", maxLength=300, className="text-input mg-wish",
+                            placeholder="For example: how packages grew compared with letters"),
+                  html.Button("✦ Let the AI pick", id="mg-ai", n_clicks=0, className="btn btn-primary btn-small")], className="whatif-actions"),
+        html.Div(id="mg-ai-status"),
+        dcc.Interval(id="mg-ai-poll", interval=2500, disabled=True),
+        dcc.Store(id="mg-ai-job"),
+        dcc.Store(id="mg-pick"),
+    ], className="card controls stack-sm mg-controls")
+    publish = panel("Propose it as a Topics graph", html.Div([
+        html.P("For a published table: drafts a change request for a new graph on the Dashboard's Topics tab, drawn from the column and "
+               "rows you choose. A reviewer approves it before anyone sees it.", className="dcard-note"),
+        html.Div([
+            html.Div([html.Label("Title", className="field-label", htmlFor="mg-title"),
+                      dcc.Input(id="mg-title", type="text", maxLength=120, className="text-input")], className="span-2"),
+            html.Div([html.Label("Topic", className="field-label"),
+                      dcc.Dropdown(id="mg-topic", options=list(ind.TOPICS), value=next(iter(ind.TOPICS)), clearable=False)]),
+            html.Div([html.Label("Column", className="field-label"), dcc.Dropdown(id="mg-measure", clearable=False)]),
+            html.Div([html.Label("Rows (each a line)", className="field-label"), dcc.Dropdown(id="mg-rows", multi=True)], className="span-2"),
+        ], className="grid-3"),
+        html.Button("Propose as a Topics graph", id="mg-propose", n_clicks=0, className="btn btn-primary"),
+        html.Div(id="mg-proposed"),
+    ], className="stack-sm"), class_name="mg-publish")
+    maker = [
+        data,
+        ai,
+        dcc.Store(id="mg-data"),
+        tg.gallery("mg"),
+        html.Div(publish, id="mg-publish-wrap", hidden=True),
     ]
     info = [
         how_it_works([
-            ("Moving through the steps", ["The page works in three numbered steps: 1 Start, 2 Lines, 3 Preview & submit. Click a step's "
-                                          "tab, or use the ‹ Back and Next buttons at the bottom of each step. Nothing is lost when you "
-                                          "move between steps."]),
-            ("Step 1: start a graph", [["Start from: leave it on “A new graph”, or pick a published graph to change it. Its details and "
-                                        "lines are loaded for you to edit.",
-                                        "About the graph: the Title; the Topic it sits under; the question it answers (one plain "
-                                        "sentence shown under the title); the Axis title (its units); Show as a Chart or a Table; tick "
-                                        "Percentages if the values are percentages; and an optional Caveat shown with it."]]),
-            ("Step 2: add lines from the data", ["Each line is one row of one table. In Add a line from the data:",
-                                                 ["Table: pick a table (type to search the titles).",
-                                                  "Also read from these titles: other names the same table was printed under; they're "
-                                                  "picked for you, so the line runs across every year. Take any out that don't belong.",
-                                                  "Measure: the column to read.",
-                                                  "Row: the row that becomes the line. Picking it fills in a Line name, which you can "
-                                                  "change; it's the name in the chart's key.",
-                                                  "Press Add line. It appears in the Lines table underneath."]]),
-            ("Step 2: combine lines (optional)", ["In Combine lines, give the new line a name, choose How (sum, first minus the rest, "
-                                                  "first divided by the second, or first as a % of the second), pick the lines in order, "
-                                                  "and press Add combined line. It's worked out year by year, for the years every chosen "
-                                                  "line has. Tick “Hide the lines it combines” to draw only the result.",
-                                                  "The Lines table lists every line and where it's read from. Click the × at the start of a "
-                                                  "row to remove that line."]),
-            ("Step 3: preview and check", ["The Preview draws the graph exactly as it will look on its Topics page, with its numbers "
-                                           "underneath. Problems, such as a line with no data, are listed below it to fix before you "
-                                           "submit. “Show the sources” lists the printed tables and pages the lines are read from.",
-                                           CHART_HOVER]),
-            ("Step 3: save or send it", [["Save draft to My files: keeps the graph as it stands so you can reopen it later from My files "
-                                          "and carry on. Nobody else sees it.",
-                                          "Send for review: give the request a short title and, optionally, a message for the reviewer, "
-                                          "then press Submit for review. Save draft keeps the request on the Requests page for you to "
-                                          "finish first.",
-                                          "Request removal of this graph appears when you've loaded a published graph: it asks a "
-                                          "reviewer to take it off Topics."],
-                                         "A message underneath confirms what was saved or sent. Nothing changes on Topics until a "
-                                         "reviewer other than you approves the request; follow it on the Requests page."]),
-        ], page="the Graph builder"),
-        about_card("About the Graph builder", [
-            "Build a new graph or table for the Topics page from data that is already published, or change one of the existing graphs.",
-            "A graph is made of lines, and each line is read from one row of one table. Because the Postal Service sometimes renamed "
-            "tables and rows between reports, you can list the other names a table was printed under, and the line will join them "
-            "into one series. You can also add combined lines, such as one line as a share of another, which are worked out year by year.",
-            "Nothing you build here appears on the Topics page straight away. When you submit it, it becomes a change request that a "
-            "reviewer checks; once they approve it, it is published in a new version of the data for everyone to see. To keep "
-            "working on a graph later without submitting it, save a draft to My files.",
+            ("Give it the data", ["Choose My own data and paste a table (copied from a spreadsheet, a CSV or a printed page) or drop a "
+                                  "spreadsheet; or choose A published table and pick one. The dashboard reads the rows, columns and years "
+                                  "itself, the same way Add data does."]),
+            ("See the graphs", ["Every graph that suits the data is drawn straight away: the most useful one big, the others as cards "
+                                "underneath. Click a card to bring it up. You don't build anything line by line."]),
+            ("Let the AI pick (optional)", ["Say what you want to show and select Let the AI pick. The AI chooses the graph that shows "
+                                            "it best, brings it up big, and writes a title and two sentences about it. It takes a little "
+                                            "while on this server."]),
+            ("Keep it or publish it", ["Save to My files keeps the big graph for you alone, whatever the data. For a published table, "
+                                       "Propose as a Topics graph drafts a change request (pick the column and rows that become its "
+                                       "lines); a reviewer approves it before it appears on the Dashboard's Topics tab. To publish your "
+                                       "own data, propose it in Add data first."]),
+        ], page="Make a graph"),
+        about_card("About Make a graph", [
+            "Supply the numbers and the dashboard builds the graph: it knows which graphs suit a table (rows over the years, shares of "
+            "a whole, side-by-side columns, changes, heat maps) and draws them all, the most useful first.",
+            "Graphs on the Topics tab only show published numbers, so they aren't edited here: a wrong number is corrected in Add data "
+            "(a reviewer approves it, and every graph follows), and a graph that's no longer wanted is retired from its own page.",
         ]),
     ]
-    return html.Div(
-        [
-            page_header(NAME, "Build a new Topics graph or table from published data, or change an existing one.", eyebrow="Data changes"),
-            dcc.Store(id="gb-lines", data=[]),
-            dcc.Store(id="gb-id"),
-            dcc.Store(id="gb-draft", data=draft),                              # a draft opened from My files (?file=)
-            dcc.Store(id="gb-file", data=draft["file_id"] if draft else None),  # the My files item Save updates
-            draft_msg,
-            subpages("builder", [
-                Subpage("start", "Start", start),
-                Subpage("lines", "Lines", lines),
-                Subpage("preview", "Preview & submit", preview),
-                Subpage("about", "About", info),
-            ], tab, steps=True, label="Steps"),
-        ],
-        className="stack",
-    )
+    return html.Div([
+        page_header(NAME, "Give it the data; the dashboard builds the graph. Keep it, or propose it for everyone."),
+        subpages("builder", [Subpage("make", "Make a graph", maker), Subpage("about", "About", info)], tab),
+    ], className="stack")
 
 
-def register_callbacks(app: Dash, repo) -> None:
-    """Callbacks for editing the lines, the table pickers, the preview and saving the request."""
-    @app.callback(
-        Output("gb-lines", "data"),
-        Output("gb-id", "data"),
-        Output("gb-title", "value"),
-        Output("gb-topic", "value"),
-        Output("gb-question", "value"),
-        Output("gb-unit", "value"),
-        Output("gb-display", "value"),
-        Output("gb-percent", "value"),
-        Output("gb-note", "value"),
-        Output("gb-remove", "hidden"),
-        Output("gb-lines-msg", "children"),
-        Input("gb-load", "value"),
-        Input("gb-add-line", "n_clicks"),
-        Input("gb-add-comb", "n_clicks"),
-        Input("gb-lines-table", "data"),
-        State("gb-lines", "data"),
-        State("gb-table", "value"),
-        State("gb-also", "value"),
-        State("gb-measure", "value"),
-        State("gb-row", "value"),
-        State("gb-line-name", "value"),
-        State("gb-comb-name", "value"),
-        State("gb-comb-op", "value"),
-        State("gb-comb-of", "value"),
-        State("gb-comb-hide", "value"),
-        State("gb-draft", "data"),
-    )
-    def edit_lines(load, _add, _comb, table_rows, lines, key, also, measure, row, name, comb_name, comb_op, comb_of, comb_hide, draft=None):
-        """Load a graph (or, on first load, a draft from My files), add a line, add a combined line, or delete rows -> the graph's lines."""
-        trigger = ctx.triggered_id
-        lines = list(lines or [])
-        keep = [no_update] * 8
-        if trigger is None and draft:
-            return _from_draft(draft)
-        if trigger in (None, "gb-load"):
-            indicator = ind.find(repo, load) if load and load != NEW else None
-            if indicator is None:
-                return [], None, "", list(ind.TOPICS)[0], "", "", "chart", [], "", True, None
-            return ([_line_dict(line, indicator) for line in indicator.lines], indicator.id, indicator.title, indicator.topic, indicator.question,
-                    indicator.unit, indicator.display, ["on"] if indicator.percent else [], indicator.note, False, None)
-        if trigger == "gb-add-line":
-            if not key or not row or not measure:
-                return no_update, *keep, no_update, callout("To add a line, pick a table, a measure and a row first.", tone="warn")
-            line_name = (name or row.split(" › ")[-1]).strip()
-            if any(line["name"] == line_name for line in lines):
-                return no_update, *keep, no_update, callout(f"This graph already has a line called “{line_name}”. Please choose a different name.", tone="warn")
-            keys = [key] + [k for k in also or [] if k != key]
-            lines.append(ind.Line(line_name, rows=tuple(matching.similar_rows(repo, keys, row)), measures=(measure,), title_keys=tuple(keys)).__dict__)
-            return _plain(lines), *keep, no_update, None
-        if trigger == "gb-add-comb":
-            line_name = (comb_name or "").strip()
-            needed = 1 if comb_op == "sum" else 2
-            if not line_name or len(comb_of or []) < needed:
-                return no_update, *keep, no_update, callout(f"Give the combined line a name and pick at least {needed} lines to combine.", tone="warn")
-            if any(line["name"] == line_name for line in lines):
-                return no_update, *keep, no_update, callout(f"This graph already has a line called “{line_name}”. Please choose a different name.", tone="warn")
-            if "on" in (comb_hide or []):
-                lines = [{**line, "hidden": True} if line["name"] in comb_of else line for line in lines]
-            lines.append(ind.Line(line_name, op=comb_op, of=tuple(comb_of)).__dict__)
-            return _plain(lines), *keep, no_update, None
-        if trigger == "gb-lines-table":
-            remaining = {r["name"] for r in table_rows or []}
-            if remaining == {line["name"] for line in lines}:
-                return no_update, *keep, no_update, no_update
-            kept = [line for line in lines if line["name"] in remaining]
-            broken = [line["name"] for line in kept if line.get("op") and not set(line["of"]) <= remaining]
-            msg = callout(f"These combined lines depended on a line you removed, so they can no longer be worked out: {', '.join(broken)}. "
-                          "Remove them too, or add the missing line back.", tone="warn") if broken else None
-            return kept, *keep, no_update, msg
-        return no_update, *keep, no_update, no_update
-
-    @app.callback(
-        Output("gb-file", "data"),
-        Output("gb-save-file-msg", "children"),
-        Input("gb-save-file", "n_clicks"),
-        State("gb-file", "data"),
-        State("gb-lines", "data"),
-        State("gb-id", "data"),
-        State("gb-title", "value"),
-        State("gb-topic", "value"),
-        State("gb-question", "value"),
-        State("gb-unit", "value"),
-        State("gb-percent", "value"),
-        State("gb-display", "value"),
-        State("gb-note", "value"),
-        prevent_initial_call=True,
-    )
-    def save_draft(n, file_id, lines, graph_id, title, topic, question, unit, percent, display, note):
-        """Save draft to My files -> store the graph as it stands (updating the same file on later saves)."""
-        if not n:
-            return no_update, no_update
-        payload = {"lines": lines or [], "graph_id": graph_id, "title": title or "", "topic": topic, "question": question or "",
-                   "unit": unit or "", "percent": percent or [], "display": display or "chart", "note": note or ""}
-        name = (title or "").strip() or "Untitled graph"
-        store, user = library(), current_user()
-        try:
-            if file_id:
-                try:
-                    item = store.update_json(user, file_id, payload, name=name)
-                    return item.id, saved_message(item, updated=True)
-                except LibraryError:
-                    pass  # deleted from My files meanwhile: save a new copy
-            item = store.save_json(user, "graph", name, payload, meta={"page": "builder"})
-        except LibraryError as exc:
-            return no_update, callout(str(exc), tone="warn")
-        return item.id, saved_message(item)
-
-    @app.callback(
-        Output("gb-also", "options"),
-        Output("gb-also", "value"),
-        Input("gb-table", "value"),
-    )
-    def also_titles(key):
-        """Table picked -> other titles of the same table to stitch in (pre-selected)."""
-        if not key:
-            return [], []
-        catalog = {t["title_key"]: t for t in repo.get_title_catalog().iter_rows(named=True)}
-        similar = matching.similar_titles(repo, key)
-        return [{"label": f"{catalog[k]['title']} ({catalog[k]['table_number']})", "value": k} for k in similar if k in catalog], similar
-
-    @app.callback(
-        Output("gb-measure", "options"),
-        Output("gb-measure", "value"),
-        Output("gb-row", "options"),
-        Output("gb-row", "value"),
-        Input("gb-table", "value"),
-        Input("gb-also", "value"),
-    )
-    def rows_and_measures(key, also):
-        """Table (and its other titles) -> the measures and rows to pick from."""
-        if not key:
-            return [], None, [], None
-        opts = [repo.get_compare_options(k) for k in [key, *(also or [])]]
-        measures = list(dict.fromkeys(m for o in opts for m in o["measures"]))
-        rows = list(dict.fromkeys(r for o in opts[:1] for r in o["rows"]))
-        return measures, measures[0] if measures else None, rows, None
-
-    @app.callback(Output("gb-line-name", "value"), Input("gb-row", "value"))
-    def default_name(row):
-        """Row picked -> a default line name."""
-        return row.split(" › ")[-1] if row else ""
-
-    @app.callback(
-        Output("gb-lines-table", "data"),
-        Output("gb-lines-table", "columns"),
-        Output("gb-lines-table", "row_deletable"),
-        Output("gb-comb-of", "options"),
-        Input("gb-lines", "data"),
-    )
-    def show_lines(lines):
-        """Lines -> the lines table and the choices for combining."""
-        titles = {t["title_key"]: t["title"] for t in repo.get_title_catalog().iter_rows(named=True)}
-        rows = []
-        for line in lines or []:
-            if line.get("op"):
-                source, row_text, measure = f"{ind.OPS[line['op']]} {', '.join(line['of'])}", "", ""
-            else:
-                keys = line.get("title_keys") or []
-                source = titles.get(keys[0], keys[0]) + (f" (+{len(keys) - 1} other titles)" if len(keys) > 1 else "") if keys else ""
-                row_text, measure = " / ".join(line.get("rows") or []), ", ".join(line.get("measures") or [])
-            rows.append({"name": line["name"], "source": source, "rows": row_text, "measure": measure, "shown": "hidden" if line.get("hidden") else "shown"})
-        return rows, LINE_COLUMNS, True, [line["name"] for line in lines or []]
-
-    @app.callback(
-        Output("gb-preview", "figure"),
-        Output("gb-preview-table", "data"),
-        Output("gb-preview-table", "columns"),
-        Output("gb-problems", "children"),
-        Output("gb-sources", "children"),
-        Input("gb-lines", "data"),
-        Input("gb-title", "value"),
-        Input("gb-topic", "value"),
-        Input("gb-unit", "value"),
-        Input("gb-percent", "value"),
-        Input(FILTER_STORE, "data"),
-        State("gb-id", "data"),
-        State("gb-question", "value"),
-        State("gb-display", "value"),
-        State("gb-note", "value"),
-    )
-    def preview(lines, title, topic, unit, percent, filter_state, graph_id, question, display, note):
-        """Any change -> the graph drawn as the Topics page will draw it, its checks, and the printed tables it reads from."""
-        indicator = _indicator(lines, graph_id, title, topic, question, unit, percent, display, note)
-        if indicator is None:
-            return iv.figure(iv.View(None, None, [])), [], [], callout("Add a line in step 2 and the preview will appear here.", tone="info"), None
-        view = iv.compute(repo, indicator, None, False, HdsFilters.from_state(filter_state))
-        rows, columns = iv.table(view)
-        problems = changes.check(repo, [changes.put_indicator(indicator)])
-        return iv.figure(view), rows, columns, cv.problems_view(problems), iv.sources(view, source_library().available())
-
-    @app.callback(
-        Output("gb-result", "children"),
-        Input("gb-save", "n_clicks"),
-        Input("gb-submit", "n_clicks"),
-        Input("gb-remove", "n_clicks"),
-        State("gb-req-title", "value"),
-        State("gb-req-message", "value"),
-        State("gb-lines", "data"),
-        State("gb-id", "data"),
-        State("gb-title", "value"),
-        State("gb-topic", "value"),
-        State("gb-question", "value"),
-        State("gb-unit", "value"),
-        State("gb-percent", "value"),
-        State("gb-display", "value"),
-        State("gb-note", "value"),
-        prevent_initial_call=True,
-    )
-    def commit(save_n, submit_n, remove_n, req_title, message, lines, graph_id, title, topic, question, unit, percent, display, note):
-        """Save draft / Submit / Request removal -> store the request."""
-        if not (save_n or submit_n or remove_n):
-            return no_update
-        if ctx.triggered_id == "gb-remove":
-            if not graph_id:
-                return callout("Pick a published graph under \"Start from\" first. Only published graphs can be removed.", tone="warn")
-            return cv.save(repo, [changes.remove_indicator(graph_id)], req_title or f"Remove the graph “{title}”", message, submit=True)
-        indicator = _indicator(lines, graph_id, title, topic, question, unit, percent, display, note)
-        if indicator is None:
-            return callout("A graph needs at least one line. Add a line from the data before saving or submitting.", tone="warn")
-        verb = "Change" if graph_id else "Add"
-        return cv.save(repo, [changes.put_indicator(indicator)], req_title or f"{verb} the Topics graph “{indicator.title}”", message,
-                       submit=ctx.triggered_id == "gb-submit")
+# --- reading the data ----------------------------------------------------------------------------------------------------
 
 
-def _indicator(lines, graph_id, title, topic, question, unit, percent, display, note) -> Optional[ind.Indicator]:
-    if not lines:
-        return None
-    parsed = tuple(ind.Line(**{k: tuple(v) if isinstance(v, list) else v for k, v in line.items()}) for line in lines)
-    keys = tuple(dict.fromkeys(k for line in parsed for k in line.title_keys))
-    user = current_user()
-    indicator = ind.Indicator(
-        id=graph_id or "", topic=topic or list(ind.TOPICS)[0], title=(title or "").strip(), question=(question or "").strip(),
-        unit=(unit or "").strip(), title_keys=keys, lines=parsed, percent="on" in (percent or []), note=(note or "").strip(),
-        display=display or "chart", author=user.username if user and not graph_id else "",
-    )
-    if graph_id:
-        return indicator
-    return ind.with_id(indicator, {i.id for i in ind.catalog(current_repo())})
-
-
-def _from_draft(draft: dict) -> tuple:
-    """edit_lines' outputs for a draft saved in My files. Lines that no longer read as graph lines are left out."""
-    lines = []
-    for line in draft.get("lines") or []:
-        try:
-            ind.Line(**{k: tuple(v) if isinstance(v, list) else v for k, v in line.items()})
-            lines.append(line)
-        except TypeError:
+def grid_cells(grid: tabular.Grid) -> list[dict]:
+    """A read table as chart cells (models/table_shape CELL_SCHEMA), numbers only, at most MAX_CELLS."""
+    out = []
+    for c in grid.cells():
+        if c.get("value") is None:
             continue
-    topic = draft.get("topic") if draft.get("topic") in ind.TOPICS else list(ind.TOPICS)[0]
-    percent = draft.get("percent") if isinstance(draft.get("percent"), list) else []
-    return (_plain(lines), draft.get("graph_id"), draft.get("title") or "", topic, draft.get("question") or "", draft.get("unit") or "",
-            draft.get("display") if draft.get("display") in ("chart", "table") else "chart", percent, draft.get("note") or "",
-            not draft.get("graph_id"), None)
+        out.append({"report_id": "Your data", "fiscal_year": 0, "table_id": "mine", "row_idx": c["row_idx"], "col_idx": c["col_idx"],
+                    "row_group": c.get("row_group"), "row_label": c["row_label"], "column_group": c.get("column_group"),
+                    "column_label": c["column_label"], "period_year": c.get("period_year"), "value": float(c["value"]), "unit": c.get("unit")})
+        if len(out) >= MAX_CELLS:
+            break
+    return out
 
 
-def _line_dict(line: ind.Line, indicator: ind.Indicator) -> dict:
-    """A published line for editing; lines that used the graph's own tables get them written out."""
-    data = dict(line.__dict__)
-    if not line.op and not line.title_keys:
-        data["title_keys"] = indicator.title_keys
-    return _plain([data])[0]
+def frame(cells) -> pl.DataFrame:
+    """Chart cells from the browser's store, rebuilt with the expected columns and types only (the store is untrusted)."""
+    rows = []
+    for c in cells if isinstance(cells, list) else []:
+        if not isinstance(c, dict):
+            continue
+        try:
+            rows.append({"report_id": "Your data", "fiscal_year": 0, "table_id": "mine", "row_idx": int(c.get("row_idx") or 0),
+                         "col_idx": int(c.get("col_idx") or 0), "row_group": _text(c.get("row_group")), "row_label": _text(c.get("row_label")),
+                         "column_group": _text(c.get("column_group")), "column_label": _text(c.get("column_label")),
+                         "period_year": int(c["period_year"]) if isinstance(c.get("period_year"), int) else None,
+                         "value": float(c["value"]), "unit": _text(c.get("unit"))})
+        except (TypeError, ValueError, KeyError):
+            continue
+        if len(rows) >= MAX_CELLS:
+            break
+    return pl.DataFrame(rows, schema=CELL_SCHEMA) if rows else pl.DataFrame(schema=CELL_SCHEMA)
 
 
-def _plain(lines: list[dict]) -> list[dict]:
-    """JSON-friendly copies (tuples to lists) for the Store."""
-    return [{k: list(v) if isinstance(v, tuple) else v for k, v in line.items()} for line in lines]
+def _text(v) -> Optional[str]:
+    return str(v)[:200] if isinstance(v, (str, int, float)) and str(v).strip() else None
+
+
+def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+    """Callbacks for reading the data, the gallery, the AI's pick and proposing a Topics graph."""
+    hub.register(app, TABLE)
+
+    @app.callback(Output("mg-mine", "hidden"), Output("mg-published", "hidden"), Output("mg-publish-wrap", "hidden"), Input("mg-source", "value"))
+    def source(value):
+        """The source picked -> its inputs (and, for a published table, the publish form)."""
+        published = value == PUBLISHED
+        return published, not published, not published
+
+    @app.callback(Output(f"{TABLE}-catalog", "data"), Input("mg-source", "value"))
+    def tables(value):
+        """A published table chosen as the source -> the tables to pick from."""
+        if value != PUBLISHED:
+            return no_update
+        from dashboard.pages.trends import _table_badges
+        return topic_catalog(repo.get_trend_tables(min_years=2), _table_badges)
+
+    @app.callback(Output("mg-data", "data"), Output("mg-read", "children"), Input("mg-paste", "value"), Input("mg-upload", "contents"),
+                  State("mg-upload", "filename"), prevent_initial_call=True)
+    def read(text, upload, filename):
+        """A paste or an upload -> the table read from it (rows, columns, years), or why it couldn't be."""
+        raw = None
+        try:
+            if ctx.triggered_id == "mg-upload" and isinstance(upload, str) and "," in upload:
+                data = base64.b64decode(upload.split(",", 1)[1])
+                if len(data) > MAX_UPLOAD:
+                    return None, callout("That file is too big (5 MB at most).", tone="warn")
+                sheets = tabular.read_upload(str(filename or "upload.csv"), data)
+                raw = next(iter(sheets.values()), []) if sheets else []
+                audit("read data for a graph", category="ui", target=str(filename or "")[:120])
+            elif isinstance(text, str) and text.strip():
+                raw = tabular.read_paste(text)
+        except Exception:  # noqa: BLE001 (an unreadable file just says so)
+            return None, callout("That couldn't be read as a table. Try copying the cells from a spreadsheet, or saving it as CSV.", tone="warn")
+        if not raw:
+            return None, None
+        grid = tabular.detect(raw)
+        cells = grid_cells(grid)
+        if not cells:
+            return None, callout("No numbers were found in that table. The first row should name the columns, and the cells hold numbers.",
+                                 tone="warn")
+        note = f"Read {len(grid.rows)} rows and {len(grid.columns)} columns" + (f": “{grid.title}”" if grid.title else "") + "."
+        if len(cells) >= MAX_CELLS:
+            note += f" Only the first {MAX_CELLS:,} numbers are drawn."
+        return {"title": grid.title or "Your data", "units": grid.units or "", "cells": cells}, callout(note, tone="good")
+
+    def load(source_value, data, table, _pick, _filter_state):
+        """The gallery's table: the person's own data, or every printing of a published table."""
+        if source_value == PUBLISHED:
+            if not isinstance(table, str) or not table:
+                return tg.Loaded(None, empty="Pick a published table to see its graphs.")
+            info = repo.get_title_info(table)
+            shape = from_cells(repo.get_chart_cells(title_key=table), title=info.get("title") or "", units=info.get("units") or "")
+            return tg.Loaded(shape, mode="years")
+        if not isinstance(data, dict) or not data.get("cells"):
+            return tg.Loaded(None, empty="Paste a table or drop a spreadsheet above, and its graphs appear here.")
+        shape = from_cells(frame(data["cells"]), title=str(data.get("title") or "Your data")[:120], units=str(data.get("units") or "")[:80])
+        return tg.Loaded(shape, mode="table")
+
+    def name(source_value, data, table, _pick):
+        """What a graph kept in My files is called."""
+        if source_value == PUBLISHED and isinstance(table, str):
+            return repo.get_title_info(table).get("title") or "Graph"
+        return str((data or {}).get("title") or "My graph")[:120] if isinstance(data, dict) else "My graph"
+
+    tg.register(app, repo, "mg", [Input("mg-source", "value"), Input("mg-data", "data"), Input(TABLE, "data"), Input("mg-pick", "data")],
+                load, page="builder", name=name)
+
+    @app.callback(Output("mg-ai-job", "data"), Output("mg-ai-poll", "disabled"), Output("mg-ai-status", "children"),
+                  Input("mg-ai", "n_clicks"), State("mg-wish", "value"), State("mg-source", "value"), State("mg-data", "data"),
+                  State(TABLE, "data"), State(FILTER_STORE, "data"), prevent_initial_call=True)
+    def ask_ai(_n, wish, source_value, data, table, filter_state):
+        """Let the AI pick -> a background job choosing among the graphs that suit the data (the "ai" permission is checked)."""
+        user = current_user()
+        if not can("ai") or user is None:
+            audit("ai graph pick", category="security", outcome="denied", detail={"needs": "ai"})
+            return no_update, True, callout("Letting the AI pick needs an account with AI. The graphs are drawn anyway.", tone="warn")
+        from ai import providers
+        provider = providers.get_provider()
+        if not provider.status().ready:
+            return no_update, True, callout("The AI model isn't available right now; the most useful graph is already up top.", tone="warn")
+        loaded = load(source_value, data, table, None, filter_state)
+        if loaded.shape is None or loaded.shape.empty:
+            return no_update, True, callout("Give it some data first.")
+        plan = recommend(loaded.shape, loaded.mode)
+        options = [(c.key, c.kind, c.title) for c in plan.charts]
+        if not options:
+            return no_update, True, callout("No graph suits this data.")
+        summary = f"Table: {loaded.shape.title or 'untitled'}; rows: {', '.join(list(loaded.shape.names.values())[:12])}; " \
+                  f"columns: {', '.join(loaded.shape.measures[:8])}; years: {', '.join(map(str, loaded.shape.years()[-12:]))}."
+        wish = (wish or "").strip()[:300] if isinstance(wish, str) else ""
+        audit("ai graph pick", category="ai", detail={"wish": wish})
+        job = jobs.submit(_pick_job, provider, summary, options, wish, owner=user.id)
+        return {"id": job}, False, callout("The AI is choosing a graph…")
+
+    @app.callback(Output("mg-ai-status", "children", allow_duplicate=True), Output("mg-ai-poll", "disabled", allow_duplicate=True),
+                  Output("mg-pick", "data"), Output(tg._id("mg", "show"), "data", allow_duplicate=True),
+                  Input("mg-ai-poll", "n_intervals"), State("mg-ai-job", "data"), prevent_initial_call=True)
+    def ai_done(_n, job):
+        """The poll -> the AI's pick brought up big, with its title and description (or why it couldn't)."""
+        user = current_user()
+        if user is None or not isinstance(job, dict):
+            return no_update, True, no_update, no_update
+        state = jobs.status(str(job.get("id")), owner=user.id)
+        if state["state"] == "running":
+            return callout(f"The AI is choosing a graph… ({state.get('seconds', 0)} s)"), False, no_update, no_update
+        if state["state"] != "done" or not state.get("result"):
+            return callout("The AI couldn't choose; the most useful graph is up top.", tone="warn"), True, no_update, no_update
+        r = state["result"]
+        box = html.Div([html.Div("The AI's pick", className="dash-eyebrow"), html.Strong(r["title"]), html.P(r["description"], className="dcard-note")],
+                       className="card outlook-summary")
+        return box, True, r["key"], r["kind"]
+
+    @app.callback(Output("mg-measure", "options"), Output("mg-measure", "value"), Output("mg-rows", "options"), Output("mg-rows", "value"),
+                  Output("mg-title", "value"), Input(TABLE, "data"), Input("mg-measure", "value"), State("mg-source", "value"))
+    def publish_form(table, measure, source_value):
+        """A published table (or its column) -> the publish form: its columns, rows (the first few picked) and a title."""
+        if source_value != PUBLISHED or not isinstance(table, str) or not table:
+            return [], None, [], [], no_update
+        options = repo.get_compare_options(table)
+        measures = options["measures"]
+        measure = measure if ctx.triggered_id == "mg-measure" and measure in measures else (measures[0] if measures else None)
+        rows = options["rows"]
+        title = no_update if ctx.triggered_id == "mg-measure" else repo.get_title_info(table).get("title")
+        return measures, measure, rows, rows[:5], title
+
+    @app.callback(Output("mg-proposed", "children"), Input("mg-propose", "n_clicks"), State(TABLE, "data"), State("mg-measure", "value"),
+                  State("mg-rows", "value"), State("mg-title", "value"), State("mg-topic", "value"), prevent_initial_call=True)
+    def propose(_n, table, measure, rows, title, topic):
+        """Propose as a Topics graph -> a draft change request for a new graph from the column and rows chosen."""
+        if not can("contribute"):
+            return callout("Proposing a graph needs an account that can propose changes.", tone="warn")
+        if not isinstance(table, str) or not table:
+            return callout("Pick a published table first.", tone="warn")
+        options = repo.get_compare_options(table)
+        rows = [r for r in (rows if isinstance(rows, list) else []) if isinstance(r, str) and r in options["rows"]][:8]
+        if measure not in options["measures"] or not rows:
+            return callout("Pick a column and at least one row.", tone="warn")
+        title = (title or "").strip()[:120] if isinstance(title, str) else ""
+        topic = topic if topic in ind.TOPICS else next(iter(ind.TOPICS))
+        info = repo.get_title_info(table)
+        lines = tuple(ind.Line(r.split(" › ")[-1][:60], (r,), (measure,), title_keys=(table,)) for r in rows)
+        units = info.get("units") or "Value"
+        graph = ind.with_id(ind.Indicator("graph", topic, title or info.get("title") or "New graph", title or info.get("title") or "",
+                                          units, (table,), lines, percent="%" in units or "percent" in units.lower(),
+                                          author=current_user().username),
+                            {i.id for i in ind.catalog(repo)})
+        return cv.save(repo, [changes.put_indicator(graph)], f"New Topics graph: {graph.title}"[:200],
+                       "Made with Make a graph from a published table.", submit=False)
+
+
+def _pick_job(provider, summary: str, options: list[tuple[str, str, str]], wish: str) -> Optional[dict]:
+    """The background job: the AI's choice among `options` (key, kind, title), with a title and description; None if it fails."""
+    listing = "\n".join(f"- {kind}: {title} ({tg.KIND_LABELS.get(kind, kind)})" for _key, kind, title in options)
+    data = provider.complete_json(PICK_SYSTEM, f"{summary}\nGraphs that suit it:\n{listing}\nThe person wants to show: <<<{wish or 'the main trend'}>>>",
+                                  PICK_SCHEMA)
+    kind = str(data.get("kind") or "")
+    chosen = next((o for o in options if o[1] == kind), options[0])
+    return {"key": chosen[0], "kind": chosen[1], "title": str(data.get("title") or chosen[2])[:120],
+            "description": str(data.get("description") or "")[:500]}

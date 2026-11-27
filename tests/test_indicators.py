@@ -80,7 +80,7 @@ class DefinitionTest(unittest.TestCase):
 
     def test_detail_urls_route_to_the_detail_page(self):
         self.assertEqual(page_for("/topics/bills-paid-by-method").NAME, "Topic")
-        self.assertEqual(page_for("/topics").NAME, "Topics")
+        self.assertIsNone(page_for("/topics"))  # moved: the Dashboard's Topics tab (MOVED_FROM)
         self.assertIsNone(page_for("/nowhere"))
 
 

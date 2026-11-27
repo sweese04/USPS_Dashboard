@@ -1,4 +1,13 @@
-"""Browse any extracted table, laid out as it was printed in its report."""
+"""Trends → As printed: any extracted table, laid out exactly as it was printed in its report (formerly the Table Explorer).
+
+`content(pick, show)` is the tab: the report-and-table picker, the table's facts (its PDF pages, units, how it was read),
+its cells as printed, the table drawn as graphs (dashboard/table_graphs.py), and what the table measures. `register(app,
+repo)` adds its callbacks through Trends' gated app. This is the place to check a number against the original page: nothing
+here is joined, converted or corrected.
+
+Callbacks (Input -> what changes): refresh or a report opened in the picker -> the picker's tables (and, on first load, a
+table named in the address); a table picked (or refresh) -> its facts, what it measures and its cells; the table -> its graphs.
+"""
 from __future__ import annotations
 
 import re
@@ -9,7 +18,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import command_hub as hub
 from dashboard import table_graphs as tg
-from dashboard.components import CTRL_K, OPEN_PAGE, PICK_ONE, SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
+from dashboard.components import CTRL_K, OPEN_PAGE, PICK_ONE, SORT_TABLE, callout, data_table, panel
 from dashboard.sources_view import pdf_links, source_library, sources_list
 from dashboard.state import REFRESH_STORE
 from models import table_guide
@@ -18,19 +27,23 @@ from models.repository import AnalyticsRepository
 from models.sources import Source, table_source
 from models.table_shape import from_cells
 
-PATH = "/tables"
-NAME = "Table Explorer"
-ICON = "▤"
-
 HUB = "tables-table"
 
+HOW = ("The As printed tab", [
+    PICK_ONE, CTRL_K,
+    "Open any table from any report, exactly as it was printed: the picker lists the reports down the left (newest first); click "
+    "one, then pick a table, or search by title or number. Under the picker: the table's facts (its PDF pages, with links to open "
+    "the report there, its units and source note, and whether it was read from ruled lines or from the spacing of the text), its "
+    "cells as printed, the table drawn as graphs, and what the table measures and how it changed over the years.",
+    "Nothing here is joined, converted or corrected, so this is the place to check a number against the original page. To propose a "
+    "correction, use Add data → Correct cells.", OPEN_PAGE, SORT_TABLE])
 
-def layout(tab: str = "", pick: str = "", show: str = "", **_kwargs) -> html.Div:
-    """Tabs: Table (the picker, the table's facts and its cells), Graphs (the table drawn as graphs), About this table (what it
-    measures), About.
 
-    ``?pick=`` (a table to open, from the AI assistant's open_view buttons) and ``?show=`` (a graph to bring up top on the
-    Graphs tab) are untrusted: checked in the callbacks, ignored when unknown.
+def content(pick: str = "", show: str = "") -> list:
+    """The As printed tab: the picker, the table's facts and cells, its graphs, and what it measures.
+
+    `pick` (a table id to open, from Trends' ``?table=``: the AI assistant's open_view buttons and old Table Explorer links)
+    and `show` (a graph to bring up top) are untrusted: checked in the callbacks, ignored when unknown.
     """
     table = [
         html.Div(
@@ -40,7 +53,6 @@ def layout(tab: str = "", pick: str = "", show: str = "", **_kwargs) -> html.Div
                 title="Data directory",
                 placeholder="Search this report's tables by title or table number",
                 nav_label="Reports",
-                shortcut=True,
             ),
             className="card controls",
         ),
@@ -50,54 +62,19 @@ def layout(tab: str = "", pick: str = "", show: str = "", **_kwargs) -> html.Div
                        "spacing it was printed with. Nothing here has been rounded, renamed or corrected."),
     ]
     guide = [html.Div(id="tables-guide")]
-    info = [
-        how_it_works([
-            ("Open a report, then a table", [PICK_ONE, CTRL_K,
-                                             "In this picker the reports run down the left, newest first, with how many tables each has. "
-                                             "Click a report to list its tables on the right, then pick one; searching finds a table by "
-                                             "its title or number within the open report. When you first arrive, the newest report's "
-                                             "first table is open."]),
-            ("Read the table's facts", ["The card above the cells names the table and its report, then lists what's known about it:",
-                                        ["Printed in: the report's PDF file and the pages the table is on, with links to open it there or download it.",
-                                         "Units, Subtitle and Source note, as printed with the table.",
-                                         "Read from: whether the table was read from its ruled grid lines (most reliable) or from the "
-                                         "spacing of the text (worth checking against the PDF)."], OPEN_PAGE]),
-            ("Read the values", ["The Values card shows the table's cells laid out as they were printed: its columns across the top, its "
-                                 "rows down the side, and a Group column when the table has row groups. Every cell is the text exactly as "
-                                 "it was read from the PDF, so symbols and footnote marks are kept.", SORT_TABLE]),
-            tg.how_step("the table open on the Table tab"),
-            ("The About this table tab", ["Explains the open table: the section of the report it comes from, what it measures, what its "
-                                          "numbers mean and how it changed over the years. It follows whichever table is open on the "
-                                          "Table tab."]),
-            ("Taking it further", ["To follow one of this table's rows across every report, open the same table on Trends (where you can also forecast it). "
-                                   "To propose a correction to a cell, use Add data → Correct cells (accounts that can propose changes)."]),
-        ], page="the Table Explorer"),
-        about_card("About the Table Explorer", [
-            "Open any table from any Household Diary Study report and see its values laid out as they were printed, along with an "
-            "explanation of what the table measures and why the Postal Service tracks it (under About this table).",
-            "Use the picker to choose a report, then one of its tables; you can also search by a table's title or number. Tables are "
-            "shown exactly as they were extracted from the PDF, without any of the joining or cleaning the Topics page does, so this "
-            "is the place to check a number against its original source.",
-            "Tables marked \"Whitespace layout\" had no ruling lines in the PDF and were read from the spacing of the text, so they "
-            "are worth comparing with the original page.",
-        ]),
+    return [
+        *table,
+        html.Div([dcc.Store(id="tables-open", data=pick if isinstance(pick, str) else None), tg.gallery("tables", show=show)]),
+        *guide,
     ]
-    return html.Div(
-        [
-            page_header(NAME, "Any table from any Household Diary Study report, laid out exactly as it was printed."),
-            subpages("tables", [
-                Subpage("table", "Table", table),
-                Subpage("graphs", "Graphs", [dcc.Store(id="tables-open", data=pick if isinstance(pick, str) else None),
-                                             tg.gallery("tables", show=show)]),
-                Subpage("guide", "About this table", guide),
-                Subpage("about", "About", info),
-            ], tab),
-        ],
-        className="stack",
-    )
 
 
-def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
+def how() -> tuple:
+    """The As printed tab's step for Trends' About tab."""
+    return HOW
+
+
+def register(app: Dash, repo: AnalyticsRepository) -> None:
     """Callbacks for the lazy report/table catalog, showing a table, and its Graphs tab."""
     hub.register(app, HUB)
 
@@ -110,7 +87,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                            units=table["units"] or "")
         return tg.Loaded(shape, "table")
 
-    tg.register(app, repo, "tables", [Input(HUB, "data")], graphs_for, page="tables",
+    tg.register(app, repo, "tables", [Input(HUB, "data")], graphs_for, page="trends",
                 name=lambda table_id: (lambda t: f"{t['report_id']} {t['table_number']}: {t['title']}" if t else "Table graph")(
                     repo.get_table(table_id) if isinstance(table_id, str) and table_id else None))
 

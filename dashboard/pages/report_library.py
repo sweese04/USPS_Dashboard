@@ -39,6 +39,15 @@ PATH = "/library"
 NAME = "Report Library"
 ICON = "❏"
 SECTION = "Explore"
+# The old Overview page: its PDF library is the Annual reports tab here.
+MOVED_FROM = ("/overview",)
+
+
+def moved_to(path: str, args: dict) -> str:
+    """The Report Library address for the old Overview page (any of its tabs)."""
+    return PATH + "?tab=annual"
+
+
 PERMISSION = "explore"
 MAX_UPLOAD = 36 * 1024 * 1024  # bytes of a PDF (uploads arrive base64-encoded; MAX_REQUEST_MB must allow it)
 

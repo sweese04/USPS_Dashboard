@@ -190,12 +190,6 @@ DOCS = {
         "register_callbacks.preview": "Any change -> the graph drawn as the Topics page will draw it, and its checks.",
         "register_callbacks.commit": "Save draft / Submit / Request removal -> store the request.",
     },
-    "dashboard/pages/overview.py": {
-        "<module>": "Overview: what has been extracted (KPIs, a stone column chart of values per year, and the reports table).",
-        "layout": "KPI tiles, the values-by-year chart, the reports table and how the numbers are counted.",
-        "register_callbacks": "The one callback that fills the page from the filters.",
-        "register_callbacks.update_overview": "Filters or refresh -> KPIs, the chart (an SVG data URI, memoised on the data) and the reports table.",
-    },
     "dashboard/pages/quality.py": {
         "layout": "Counts by issue type, and the issues themselves filtered by type.",
         "register_callbacks": "Callbacks for the summary and the issue list.",
@@ -217,11 +211,6 @@ DOCS = {
         "register_callbacks.select": "Row clicked -> select that request.",
         "register_callbacks.show": "Selected request -> its details, and which action buttons this user gets.",
         "register_callbacks.act": "Approve / Reject / Submit / Withdraw / Delete -> do it (the stores re-check every permission).",
-    },
-    "dashboard/pages/tables.py": {
-        "layout": "The report/table picker, then the table's facts, background and cells.",
-        "register_callbacks": "Callbacks for the lazy report/table catalog and showing a table.",
-        "register_callbacks.show_table": "Table picked -> its facts, the About this table guide and its cells as printed.",
     },
     "dashboard/pages/topic_detail.py": {
         "layout": "Line picker, forecast toggle, PDF export, the chart, AI write-up, numbers, sources and forecast working.",

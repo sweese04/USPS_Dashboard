@@ -29,8 +29,8 @@ from utils.chrome_pdf import find_browser  # noqa: E402
 NOT_DASH = ("/login", "/privacy")  # plain HTML pages: no Dash app to wait for
 PAGES = {
     "guest": ["/login", "/privacy"],
-    "analyst": ["/dashboard", "/topics", "/overview", "/trends", "/assistant", "/requests", "/files"],
-    "root": ["/dashboard", "/topics", "/topics/mail-received", "/overview", "/tables", "/trends", "/trends?forecast=on&tab=category", "/reports", "/add-data", "/builder",
+    "analyst": ["/dashboard", "/dashboard?tab=topics", "/dashboard?tab=whatif", "/trends", "/assistant", "/requests", "/files"],
+    "root": ["/dashboard", "/dashboard?tab=topics", "/topics/mail-received", "/trends?tab=printed", "/trends", "/trends?forecast=on&tab=category", "/reports", "/add-data", "/builder",
              "/requests", "/versions", "/users", "/assistant", "/audit", "/library", "/viewer?doc=FY2024&page=12"],
 }
 WATCH = ("window.__csp = []; document.addEventListener('securitypolicyviolation', "
@@ -44,7 +44,7 @@ SCREENSHOTS = {"/audit": "activity_log.png", "/login": "login.png", "/privacy": 
 
 def _sign_out_clears_storage(tools: DevTools) -> list[str]:
     """Put something in session storage on a dashboard page, sign out, and check the sign-in page finds it gone."""
-    tools.send("Page.navigate", url=BASE + "/topics")
+    tools.send("Page.navigate", url=BASE + "/dashboard?tab=topics")
     time.sleep(5)
     tools.send("Runtime.evaluate", expression="sessionStorage.setItem('cx-check', 'left behind')")
     tools.send("Page.navigate", url=BASE + "/logout")

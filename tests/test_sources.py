@@ -144,19 +144,14 @@ class SourcesTest(unittest.TestCase):
         resp = self.clients["viewer"].get(f"/files/item/{sheet.id}/download?inline=1")
         self.assertIn("attachment", resp.headers["Content-Disposition"])  # only PDFs open in the browser
 
-    def test_overview_lists_every_pdf_and_only_your_own_reports(self):
-        analyst = self.app.users.find("test-analyst")
-        mine = self.app.library.save_bytes(analyst, "report", "My trends report", b"%PDF-1.4 mine")
-        self.app.library.save_bytes(self.app.users.find("test-root"), "report", "Root's private report", b"%PDF-1.4 theirs")
-        resp = _fire(self.clients["analyst"], self.deps, "overview-pdfs.data", {("refresh-token", "data"): 0}).get_json()["response"]
-        editions = [r["edition"] for r in resp["overview-pdfs"]["data"]]
-        self.assertIn("FY2024", editions)
-        self.assertIn("/source-pdf/FY2024?download=1", json.dumps(resp["overview-pdfs"]["data"]))
-        built = json.dumps(resp["overview-built"]["data"])
-        self.assertIn("My trends report", built)
-        self.assertIn(f"/files/item/{mine.id}/download", built)
-        self.assertNotIn("Root's private report", built)
-        self.assertEqual(_fire(self.clients["viewer"], self.deps, "overview-pdfs.data", {("refresh-token", "data"): 0}).status_code, 204)
+    def test_the_report_library_lists_every_report_pdf(self):
+        """The old Overview's PDF list lives on in the Report Library's Annual reports tab (/overview lands there)."""
+        resp = _fire(self.clients["analyst"], self.deps, "lib-annual.data", {("lib-changed", "data"): 0, ("refresh-token", "data"): 0})
+        rows = resp.get_json()["response"]["lib-annual"]["data"]
+        self.assertIn("FY2024", [r["edition"] for r in rows])
+        self.assertIn("/source-pdf/FY2024?download=1", json.dumps(rows))
+        with self.clients["analyst"].get("/overview") as moved:
+            self.assertEqual((moved.status_code, moved.headers["Location"]), (302, "/library?tab=annual"))
 
     def test_pages_link_their_numbers_to_the_pdf(self):
         trends = _fire(self.clients["analyst"], self.deps, "trends-values.data", {

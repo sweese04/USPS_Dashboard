@@ -30,7 +30,7 @@ from utils.chrome_pdf import PdfError
 PATH = "/reports"
 NAME = "Reports"
 ICON = "⎙"
-SECTION = "Explore"
+SECTION = "Workspace"
 PERMISSION = "explore"
 
 HUB = "report-indicators"

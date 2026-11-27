@@ -25,6 +25,13 @@ class MovedTest(unittest.TestCase):
         self.assertEqual(trends.moved_to("/compare", {"tab": "graphs"}), "/trends?tab=chart")
         self.assertEqual(trends.moved_to("/compare", {"tab": "<script>", "pick": "a b&c=d"}), "/trends?pick=a+b%26c%3Dd")  # untrusted
 
+    def test_removed_pages_land_on_their_new_homes(self):
+        from dashboard.pages import dashboard, report_library
+        self.assertEqual(trends.moved_to("/tables", {"pick": "FY2024:2.3"}), "/trends?tab=printed&table=FY2024%3A2.3")
+        self.assertEqual(trends.moved_to("/tables", {}), "/trends?tab=printed")
+        self.assertEqual(dashboard.moved_to("/topics", {"tab": "packages"}), "/dashboard?tab=topics")
+        self.assertEqual(report_library.moved_to("/overview", {"tab": "pdfs"}), "/library?tab=annual")
+
 
 class TrendsPageTest(unittest.TestCase):
     @classmethod

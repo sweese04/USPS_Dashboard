@@ -123,7 +123,8 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 
 | What | Effort | How | Picked up by |
 |---|---|---|---|
-| **A Topics graph (no code)** | None | Graph builder (`/builder`) → submit → a reviewer approves | Topics, topic pages, Reports, the assistant, PDFs |
+| **A Topics graph (no code)** | None | Make a graph (`/builder`): pick a published table, Propose as a Topics graph → submit → a reviewer approves (or the assistant prepares one) | The Dashboard's Topics tab and cards, topic pages, Reports, the Outlook, the assistant, PDFs |
+| **A What if driver** | Low | A `Driver` in `models/scenarios.py:DRIVERS` (a Topics line the insights scan has) | What if's sliders, the AI's parse schema and prompt, `apply` |
 | **A new year or table of data (no code)** | None | Add data (`/add-data`) or the assistant → request → approval | Every page, after Refresh |
 | **A built-in Topics graph (code)** | Low | Add an `Indicator` to `INDICATORS` in `models/indicators.py` (and `ABOUT` text) | `catalog()` inserts code-only graphs after their topic's last graph until a reviewer edits or removes them |
 | **A page** | Low | New `dashboard/pages/<name>.py` + one entry in `PAGES` | Sidebar (filtered by permission), routing, permission gate on layout and every callback, activity log |
@@ -132,7 +133,7 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **A report that extracts cleanly** | None | Report Library → Template: download the Word or Excel template, write, export to PDF, **Check a PDF**, publish | The import pipeline reads every table with its page |
 | **A new annual report's data** | None (root + a reviewer) | Report Library → Annual reports: add the PDF, **Extract its tables**, then a reviewer approves the draft request | Every page: the new edition's tables, with sources at their PDF pages |
 | **Open a file in the dashboard** | Low | Link to `sources_view.viewer_href(doc=|pub=|file=|grave=, page=)` with `dcc.Link` (same tab, never `target="_blank"`: the viewer's Back button returns; DataTable markdown uses `link_target: "_self"`) | `pages/viewer.py`: PDF.js for PDFs, a preview for spreadsheets |
-| **A report PDF** | None | Put it in `SOURCE_PDF_DIR` (default `pdf/`) under the file name its report recorded (`hds_reports.source_file`); a PDF with no data appears in Overview → PDF library as "not extracted" | Every source link and the PDF library; the fingerprint check |
+| **A report PDF** | None | Put it in `SOURCE_PDF_DIR` (default `pdf/`) under the file name its report recorded (`hds_reports.source_file`); a PDF with no data appears in the Report Library's Annual reports tab as "Never extracted" | Every source link and the PDF library; the fingerprint check |
 | **A tab on a page** | None–Low | One more `Subpage(...)` in the page's `subpages([...])` list | The tab bar, switching, `?tab=` links, keyboard navigation (section 5.8) |
 | **A forecast formula** | Low | A `Formula(key, label, description, fit)` in `models/forecast.py:FORMULAS`, and its place in `_PREFERENCE` | "Auto" back-testing, Trends, Topics forecasts, the assistant's `forecast` tool, the forecast-working panel and PDF appendix |
 | **A chart type** | Low–Medium | An entry in `dashboard/theme.py:CHART_TYPES` and a branch in `restyle` | Every chart-type picker, PDFs |
@@ -236,7 +237,8 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
 
 ### 5.11 The Graphs tab (a whole table as a set of graphs)
 
-The Table Explorer has a **Graphs** tab, and Trends has the same gallery on its Over time tab (forecasts when Forecast is
+Trends' **As printed** tab (`dashboard/printed_tables.py`, formerly the Table Explorer) has a gallery under the printed table,
+Make a graph draws the person's own data with it, and Trends has the same gallery on its Over time tab (forecasts when Forecast is
 ticked): the picked table drawn as one big graph with the table's other graphs as cards below; clicking a card swaps it
 with the big graph. Three layers:
 
@@ -285,7 +287,7 @@ every series stops at 2023 under its old title. `models/table_links.py` joins th
    `link_hh_report`/`link_hh_table`; and the cells the year repair replaces. `AnalyticsRepository._links()` builds them once per
    data version and registers them on every cursor (`DuckDBManager.set_relations`: in memory, never written).
 5. **Reading**: cross-report queries read `repository.LINKED` (printed values + linked rows − replaced cells); one printed table
-   (Table Explorer, `get_table_grid`, `get_chart_cells(table_id=...)`) reads `v_hds_values` and stays as printed. Ties between a
+   (Trends → As printed, `get_table_grid`, `get_chart_cells(table_id=...)`) reads `v_hds_values` and stays as printed. Ties between a
    printed and a linked value of the same report go to the printed one (`link_how NULLS FIRST`).
 6. **Showing it**: Topics graphs reading a link target get a warning, a **Printed & converted** tab (`iv.comparison`,
    `iv.households_used`) and the `EXPLAINED` text in About; the Dashboard and Trends show `WARNING`; `revisions(repo)` feeds Data
@@ -321,6 +323,43 @@ Trends' About tab. Red and green aren't separable by colour alone for many reade
 sign, arrow, position (left/right of zero) or marker shape. Each row links to `insights.series_href`
 (`/trends?tab=chart&pick=&measure=&row=`, checked by Trends).
 A full scan of the real data (~47,000 series) takes about 25 seconds.
+
+### 5.14 The Dashboard's Outlook and What if, and Make a graph
+
+**One page.** The Dashboard (`pages/dashboard.py`) has five tabs: **Outlook** (`dashboard/outlook_view.py`), **Topics**
+(`dashboard/topic_cards.py`, the old `/topics` page's cards; `/topics` redirects with `MOVED_FROM`), **My dashboard** (the cards
+of §5.13, now with a lighter `DEFAULT` and the `small` chart style drawn like a Topics card), **What if**
+(`dashboard/whatif_view.py`; `None` for accounts without `ai`) and About. The Table Explorer became Trends' **As printed** tab
+(`dashboard/printed_tables.py`, same `tables-*` ids, `/tables?pick=` → `/trends?tab=printed&table=`), and Overview's PDF list is
+the Report Library's Annual reports tab (`/overview` redirects there).
+
+**Outlook.** The insights scan (`models/insights.py:score`) forecasts every series `HORIZON` (10) years from the year after the
+data's newest year (`path_years`, `path`, `path_low`/`path_high`, `outlook10_pct`, `error_pct`) and `classify` sorts it: rising
+(≥ `RISE_PCT`%, or `POINTS` for a share), declining, steady, or uncertain (fewer than `MIN_HISTORY` years, nothing recent, a
+survey-method or non-answer row, a straight line run into zero or a share's 0/100, beyond `BEYOND`%, or a big move the formula
+can't back up). `models/outlook.py` ranks a class (confidence-weighted, Topics lines first, the same printed numbers once:
+compared by their last three values), counts, and writes the summary: `InsightService` asks the configured model once per scan,
+after saving it (`state.writing`), from `outlook.facts` only, keeps it only if `verify.unverified` finds nothing, and stores it
+as `summary-vNNNN.json` (pruned with the scans); otherwise the tab shows `outlook.plain`. The small graphs are
+`sparkline.projection` (history in grey, forecast dashed in the class colour over its shaded range; with `base=`, a scenario's
+own forecast dashed in grey).
+
+**What if.** `models/scenarios.py`: `DRIVERS` (six Topics lines), an assumption `{driver, change_pct, by_year, why}` against the
+driver's own forecast, phased in by `ramp`. `sensitivity` is the correlation and elasticity of year-to-year percentage changes
+(levels would link any two trending series); a series follows the changed driver it tracked most closely if |r| ≥ `MIN_R`
+over `MIN_OVERLAP` changes, elasticity capped at `MAX_ELASTICITY`, and never falls below `MIN_FACTOR` × its own forecast;
+only series with a solid class of their own are moved. `effect_pct` is measured against the larger of the series' own
+forecast and its level today, so a loss is never more than 100%. `parse` (the AI → assumptions, rebuilt by `clean`) and
+`story` (number-checked) run in an owner-only `utils/jobs` job; sliders redraw at once without the AI. `AI_WHATIF_PER_HOUR`
+is an in-process throttle like `AI_EXPLAIN_PER_HOUR`. The CSV escapes cells that start with `= + - @`.
+
+**Make a graph** (`pages/builder.py`, replacing the Graph builder): a paste or upload is read with `models/tabular.py` into
+chart cells kept in `mg-data` (browser memory) and rebuilt by `frame` on every use; a published table is read like Trends.
+Both go through `table_graphs.register` (prefix `mg`); Let the AI pick (`ai`) chooses among `recommend`'s charts in a job and
+sets `mg-pick` / the gallery's `show` store. Propose as a Topics graph builds an `Indicator` from a published table's column
+and rows and saves a **draft** `put_indicator` request. Graphs aren't edited any more: a topic page's About tab offers
+"Propose retiring this graph" (`remove_indicator`, draft, `contribute` checked in the callback). Old graph drafts in My files are
+kept (kind `graph`) but no longer open anywhere.
 
 ### 5.9 Show where a view's numbers come from
 
@@ -433,9 +472,9 @@ Update `utils/mock_data.py` so mock mode has it too.
 | `ai/agent.py` (loop, reply tidying, number check) | The assistant page, the pop-up, explain mode | `tests/test_ai_upgrade.py`, `test_assistant.py`; then `scripts/assistant_eval.py` against the real model, before and after |
 | `dashboard/ai_chat.py` (shell callbacks) | Every page for every account with `ai` or `explain` | Each callback checks the permission itself; keep store ids in step with `pages/assistant.py` |
 | `models/dashboard_layout.py` (`DEFAULT`, `validate`, kinds, sizes) | Every account's Dashboard (saved layouts are re-validated, so a removed kind or graph quietly drops that card) | Keep `DEFAULT` valid against the built-in graphs (`tests/test_dashboard_page.py:LayoutTest`); changing a size's columns changes everyone's layout |
-| `models/insights.py` (scores, flags, `rank`) | Trends → Insights, the Dashboard's Top insights card | Old scans on disk keep their fields: a new field must tolerate being missing (`row.get`); bump nothing else |
+| `models/insights.py` (scores, flags, `rank`, `classify`) | Trends → Insights, the Dashboard's Outlook tab and Top insights card, What if | Old scans on disk keep their fields: a new field must tolerate being missing (`row.get`); bump nothing else |
 | `models/table_links.py` (`LINKS`, conversions, household counts) | Every cross-report view (Trends, Category tracker, Topics, Dashboard, title-wide graphs), sources, Revisions, report import checks | Run `scripts/check_links.py` against the real data; a link that disagrees with the newer table's own printing joins two different things. Never write link rows to the database |
-| `models/table_shape.py` / `table_charts.py` | Every table gallery (Table Explorer's Graphs tab, Trends' Over time tab) | `tests/test_table_graphs.py`; check a change against real tables (the extraction's quirks are many), not only mock data |
+| `models/table_shape.py` / `table_charts.py` | Every table gallery (Trends' As printed and Over time tabs, Make a graph) | `tests/test_table_graphs.py`; check a change against real tables (the extraction's quirks are many), not only mock data |
 | `ai/guard.py` lock patterns | Accounts get locked on a match | Check against every distinct text in the real data and every tool message (no match allowed); else use "warn" |
 | `ai/guard.py:ACTIONS` | Which assistant actions the user's words unlock | Tests in `test_guard.py`, `test_assistant.py` |
 | `dashboard/assistant.py:system_prompt` | Model behaviour | Enforce anything important in code too |
@@ -446,7 +485,7 @@ Update `utils/mock_data.py` so mock mode has it too.
 | What's logged or stored about people, retention periods, or a new external service | The privacy notice and `docs/SECURITY_MODEL.md` §12 | Update `dashboard/privacy.py` in the same change: the notice must stay true |
 | Registering a page callback on the real `Dash` app instead of the `app` the page is given | It runs without the page's permission check **and** shows in every role's callback map | Always use the `app` passed to `register_callbacks` |
 | `UPLOADS_RETENTION_DAYS`, `models/retention.py` | Which files start-up deletes | Never touch `uploads/library/` (My files) |
-| `hds_tables.page_start` / `hds_reports.source_file` | Every source link and the PDF library | Pages are PDF file positions; renaming a PDF on disk breaks its link (Overview shows it as "not on this server") |
+| `hds_tables.page_start` / `hds_reports.source_file` | Every source link and the PDF library | Pages are PDF file positions; renaming a PDF on disk breaks its link (the Report Library shows it as "not on this server") |
 | A tab's key | Its `?tab=` links (bookmarks, links the assistant or docs give) and `tests/test_subpages.py` | Keys are part of the URL: rename only with care |
 | `components.subpages` / `assets/subpages.js` / the shell's clientside callback | Every page's tabs | Run `scripts/subpages_check.py --flows` |
 

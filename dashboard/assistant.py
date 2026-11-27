@@ -70,8 +70,8 @@ from utils.chrome_pdf import PdfError
 
 CHAT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 # Pages open_view may link to: key -> path. Each is checked against the user's permission before a link is made.
-OPEN_VIEW_PAGES = {"dashboard": "/dashboard", "tables": "/tables", "trends": "/trends", "topics": "/topics", "graph": "/topics/",
-                   "reports": "/reports", "library": "/library", "files": "/files", "requests": "/requests", "overview": "/overview",
+OPEN_VIEW_PAGES = {"dashboard": "/dashboard", "tables": "/trends", "trends": "/trends", "topics": "/dashboard", "graph": "/topics/",
+                   "reports": "/reports", "library": "/library", "files": "/files", "requests": "/requests", "overview": "/library",
                    "quality": "/quality", "builder": "/builder", "add-data": "/add-data", "versions": "/versions"}
 GRAPH_KINDS = ("bars", "lines", "measures", "split", "shares", "change", "heatmap", "forecast")
 TABLE_NUMBER = re.compile(r"(?<![\w.])(?:table\s*)?([a-z]\d*[-.]\d+[a-z]?|\d{1,2}\.\d{1,2}[a-z]?)(?![\w.])", re.IGNORECASE)
@@ -828,9 +828,15 @@ class _Tools:
                 raise ToolError("tab must be a tab name such as graphs, values or forecast.")
             params["tab"] = tab
         table = str(args.get("table") or "").strip()
+        if key == "tables":  # one printed table: Trends' As printed tab
+            params["tab"] = "printed"
+        if key == "topics":  # the Topics cards: the Dashboard's Topics tab
+            params["tab"] = "topics"
+        if key == "overview":  # the report PDFs: the Report Library's Annual reports tab
+            params["tab"] = "annual"
         if table and key == "tables":
             row = self.ctx.repo.get_table(self._table_id(table))
-            params["pick"], label = row["table_id"], f"Table {row['table_number']} ({row['report_id']})"
+            params["table"], label = row["table_id"], f"Table {row['table_number']} ({row['report_id']})"
         elif table and key == "trends":
             params["pick"] = self._title_key({"title_key": table})
             label = self.ctx.repo.get_title_info(params["pick"])["title"]

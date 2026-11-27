@@ -430,11 +430,11 @@ class ReportLibraryTest(unittest.TestCase):
         self.assertEqual(run.tools, {})
         self.assertIn(f"Mock {self.report} Household Diary Study report - page 12", run.context)
 
-    def test_explain_lists_the_graphs_on_the_topics_page(self):
-        _, run = self.explain("/topics")
+    def test_explain_lists_the_graphs_on_the_topics_tab(self):
+        _, run = self.explain("/dashboard", tab="topics")
         self.assertIsNotNone(run)
         wait(run)
-        self.assertIn("Graphs on the Topics page", run.context)
+        self.assertIn("Graphs on the Dashboard's Topics tab", run.context)
 
     def test_explain_refuses_a_report_it_doesnt_know(self):
         resp, run = self.explain("/viewer", viewer={"doc": "../secret", "page": 1})

@@ -32,32 +32,29 @@ MAX_LINES = 8
 LABEL_MAX = 60
 KINDS = {"tile": "Headline number", "chart": "Chart", "movers": "Biggest risers and fallers", "changes": "What changed",
          "insights": "Top insights"}
-STYLES = {"line": "Lines", "area": "Shaded lines", "grouped": "Bars side by side", "stacked": "Stacked bars",
+STYLES = {"small": "Small graph (as on Topics)", "line": "Lines", "area": "Shaded lines", "grouped": "Bars side by side", "stacked": "Stacked bars",
           "share": "Shares of 100%", "mix": "Mix in the chosen year", "index": "Indexed (100 = first shared year)"}
-SIZES = {"tile": 3, "s": 6, "m": 8, "l": 12, "xl": 16, "full": 24}  # columns of 24
+SIZES = {"tile": 4, "s": 6, "m": 8, "l": 12, "xl": 16, "full": 24}  # columns of 24 (six tiles fill a row)
 SIZE_LABELS = {"tile": "Tile", "s": "Small", "m": "Medium", "l": "Half", "xl": "Large", "full": "Full width"}
 KIND_SIZES = {"tile": ("tile", "s"), "chart": ("s", "m", "l", "xl", "full"), "movers": ("s", "m", "l", "xl", "full"),
               "changes": ("m", "l", "xl", "full"), "insights": ("s", "m", "l", "xl", "full")}
 NEEDS_GRAPH = ("tile", "chart")
 
-# The Dashboard every account starts with (and returns to on reset).
+# The Dashboard every account starts with (and returns to on reset): light on purpose (six numbers, three small graphs and two
+# lists); the bigger charts are a click away in Add a card.
 DEFAULT: list[dict] = [
     {"kind": "tile", "graph": "mail-received", "lines": ["First-Class Mail", "Marketing Mail (commercial)", "Marketing Mail (nonprofit)",
                                                        "Periodicals", "Packages"], "label": "All mail received"},
     {"kind": "tile", "graph": "mail-received", "lines": ["First-Class Mail"]},
-    {"kind": "tile", "graph": "mail-received", "lines": ["Marketing Mail (commercial)", "Marketing Mail (nonprofit)"], "label": "Marketing Mail"},
     {"kind": "tile", "graph": "packages-received", "lines": ["Packages"]},
-    {"kind": "tile", "graph": "periodicals-received", "lines": ["Periodicals"]},
     {"kind": "tile", "graph": "bills-paid-by-method", "lines": ["Electronic"], "label": "Bills paid electronically"},
     {"kind": "tile", "graph": "bills-paid-by-method", "lines": ["Mail"], "label": "Bills paid by mail"},
     {"kind": "tile", "graph": "internet-access", "lines": ["With internet access"], "label": "Households online"},
-    {"kind": "chart", "graph": "mail-received", "style": "stacked", "size": "xl"},
-    {"kind": "chart", "graph": "mail-received", "style": "mix", "size": "m"},
-    {"kind": "chart", "graph": "bills-paid-by-method", "style": "share", "size": "m"},
-    {"kind": "chart", "graph": "mail-received", "lines": ["First-Class Mail", "Packages"], "style": "index", "size": "m"},
-    {"kind": "movers", "size": "m"},
-    {"kind": "changes", "size": "l"},
+    {"kind": "chart", "graph": "mail-received", "style": "small", "size": "m"},
+    {"kind": "chart", "graph": "bills-paid-by-method", "style": "small", "size": "m"},
+    {"kind": "chart", "graph": "advertising-received", "style": "small", "size": "m"},
     {"kind": "insights", "size": "l"},
+    {"kind": "changes", "size": "l"},
 ]
 
 

@@ -17,7 +17,7 @@ from tests.support import MOCK, account, signed_in_client
 from utils.mock_data import seed_mock_database
 
 PAGE_PATHS = (
-    "/dashboard", "/topics", "/topics/bills-paid-by-method", "/reports", "/overview", "/tables", "/trends", "/quality",
+    "/dashboard", "/topics/bills-paid-by-method", "/reports", "/library", "/trends", "/quality",
     "/requests", "/builder", "/add-data", "/versions", "/users", "/account",
 )
 
@@ -251,12 +251,6 @@ class CallbackOutputTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True)[:300])
         return resp.get_json()["response"]
 
-    def test_overview_kpis_follow_filters(self):
-        out = self.call("kpi-reports-value", {("filter-state", "data"): {"reports": ["FY2024"], "year_min": 2022, "year_max": 2024}})
-        self.assertEqual(out["kpi-reports-value"]["children"], "1")
-        self.assertEqual(out["kpi-years-value"]["children"], "2022–2024")
-        self.assertEqual([r["report"] for r in out["overview-reports-table"]["data"]], ["FY2024"])
-
     def test_trends_plot_newest_edition_per_year(self):
         out = self.call("trends-values.data", {
             ("trends-table", "data"): "total mail volume to", ("trends-measure", "data"): "Value",
@@ -281,7 +275,7 @@ class CallbackOutputTest(unittest.TestCase):
             self.assertLessEqual(r["forecast"], r["high"])
             self.assertEqual(r["formula"], "Linear trend")
 
-    def test_table_explorer_shows_the_picked_table(self):
+    def test_trends_printed_tab_shows_the_picked_table(self):
         out = self.call("tables-grid.data", {("tables-table", "data"): "FY2024:2.3"})
         self.assertEqual([c["id"] for c in out["tables-grid"]["columns"]], ["Group", "Row", "Received", "Sent"])
         self.assertEqual(out["tables-grid"]["data"][0]["Row"], "Under $35,000")

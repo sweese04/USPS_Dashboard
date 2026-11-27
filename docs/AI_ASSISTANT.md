@@ -17,6 +17,7 @@ the security side to `docs/SECURITY_MODEL.md`).
 4. [The tools](#4-the-tools)
 5. [Safeguards](#5-safeguards)
 6. [AI write-ups](#6-ai-write-ups)
+6a. [The Outlook summary, What if and Let the AI pick](#6a-the-outlook-summary-what-if-and-let-the-ai-pick)
 7. [Scan with AI (messy spreadsheets)](#7-scan-with-ai-messy-spreadsheets)
 8. [Configuration](#8-configuration)
 9. [Observability: seeing what the AI did](#9-observability-seeing-what-the-ai-did)
@@ -32,8 +33,11 @@ the security side to `docs/SECURITY_MODEL.md`).
 | Feature | Where | Who | What the model does | Can it change anything? |
 |---|---|---|---|---|
 | **AI assistant** | `/assistant` (`dashboard/pages/assistant.py`) and the **pop-up chat** on every page (`dashboard/ai_chat.py`): one conversation in both | `ai` permission: Analyst, Reviewer, Administrator, Root | Calls tools to answer a task: read files, tables and the Report Library's reports, chart, forecast, calculate, build reports, prepare data changes, offer buttons to pages | Data changes are only **prepared**: the user saves each as a draft or submits it with a button; never approved or published. Saves charts and reports to the user's own My files |
-| **Explain** | The pop-up chat on a Topics graph's page, the Topics page, or a report page open in the viewer | `explain` permission: every account (viewers' only AI) | Explains what's on screen from what the server reads for it (the graph's numbers, the list of graphs, or that page's text); **no tools** | No |
+| **Explain** | The pop-up chat on a Topics graph's page, the Dashboard (Outlook, Topics and My dashboard tabs), or a report page open in the viewer | `explain` permission: every account (viewers' only AI) | Explains what's on screen from what the server reads for it (the graph's numbers, the list of graphs, or that page's text); **no tools** | No |
 | **AI write-ups** | Topic pages ("Draft with AI"), Reports page (per-section write-ups and an executive summary) | `ai` permission (checked inside the callbacks, since the pages are open to viewers) | Writes a short summary from a facts sheet of the numbers | No. The text is editable and every number in it is checked |
+| **Outlook summary** | Dashboard → Outlook (`models/outlook.py:narrate`, written by `InsightService` once per data version) | everyone who sees the Dashboard (it's written in the background, not by a person) | Writes two to four sentences from a facts sheet of the ten-year projections | No. Kept only if every number in it is in the facts; otherwise a code-written summary |
+| **What if** | Dashboard → What if (`dashboard/whatif_view.py`, `models/scenarios.py`) | `ai` permission (checked in every callback) | Turns a question into assumptions about six drivers (JSON, rebuilt from known values), then writes a story about the result | No. The dashboard's formulas work out the scenario; the person sees and can move every assumption; the story's numbers are checked |
+| **Let the AI pick** | Make a graph (`dashboard/pages/builder.py`) | `ai` (checked in the callback) plus the page's `contribute` | Picks one of the graphs the dashboard already drew for the data, with a title and description | No |
 | **Scan with AI** | Add data (`dashboard/pages/add_data.py`) | `contribute` (the page's permission) | Finds tables on a messy sheet and lays them out as grids | No. The grids open for the person to check; values not on the sheet are flagged |
 
 All share one provider layer (`ai/providers.py`). With `AI_PROVIDER=none` the AI buttons are disabled and the
@@ -126,9 +130,11 @@ From the page (`pages/assistant.py:send`) or the pop-up (`ai_chat.register:overl
    (`ai_chat._explain_material`) and starts a `Run` with **no tools**, a short rulebook and that material as its context:
    - a **Topics graph**: its numbers (`writer.facts`, the facts sheet the write-ups use; `ai_chat.explain_prompt`: only this
      graph, only these numbers, no causes, no forecasts), logged as `ai / explain a graph`;
-   - the **Topics page**: its graphs' topics, titles and questions, no numbers (`explain_topics_prompt`: which graph answers
+   - the **Dashboard's Outlook tab** (the default tab): `outlook.facts` (class counts and the biggest projected rises and
+     falls), with the Dashboard's rulebook (projections are named as such);
+   - the **Dashboard's Topics tab**: its graphs' topics, titles and questions, no numbers (`explain_topics_prompt`: which graph answers
      a question), logged as `ai / explain a page`;
-   - the **Dashboard** (the home page): the person's own layout's tiles, "What changed" sentences and risers and fallers as text
+   - **My dashboard** (`?tab=mine`): the person's own layout's tiles, "What changed" sentences and risers and fallers as text
      (`pages/dashboard.summary`: each person customises their Dashboard, so the facts are theirs)
      (`pages/dashboard.summary`, latest year; `explain_dashboard_prompt`: only these numbers, arrows are direction not good or
      bad), logged as `ai / explain a page`. In full mode the same text is the page description;
@@ -354,6 +360,26 @@ and the assistant's own earlier output. The defences are layered so no single on
 
 ---
 
+## 6a. The Outlook summary, What if and Let the AI pick
+
+All three use `provider.complete_json` with a fixed schema; none has tools, and the model's output is data the code checks.
+
+- **Outlook summary** (`models/outlook.py`): after each insights scan, `InsightService._write_summary` gives the model
+  `outlook.facts` (counts per class and the five biggest projected rises and falls, each described in a line) and the rule
+  "use only these facts". `verify.unverified` must find no number outside them, or the tab shows `outlook.plain`. Stored as
+  `<data>/insights/summary-vNNNN.json`.
+- **What if** (`models/scenarios.py`): `parse` sends the question (≤ 1,000 characters, fenced in `<<< >>>`) with the driver list
+  and `PARSE_SCHEMA` (driver keys as an enum); `clean` keeps known drivers only, once each, the change within `CHANGE_RANGE`, the
+  year within the outlook, a reason of ≤ 200 characters. The code then works out every series' path (`apply`); `story` gives
+  the model `scenarios.facts(result)` and checks the reply's numbers. Run as an owner-only job; `AI_WHATIF_PER_HOUR` per person;
+  the question is logged as `ai / what-if scenario`. With the model unavailable the sliders still work and the story is
+  `plain_story`.
+- **Let the AI pick** (`pages/builder.py:_pick_job`): the model sees a one-line summary of the table (names, columns, years) and
+  the graphs `table_charts.recommend` drew, and returns a kind, a title and a description; an unknown kind falls back to the
+  first graph.
+
+To use Claude instead of the local model for any of these, set `AI_PROVIDER=anthropic` (section 2): nothing else changes.
+
 ## 7. Scan with AI (messy spreadsheets)
 
 `ai/sheet_scan.py`, started from Add data as a background job (`utils/jobs.py`, owner-checked):
@@ -386,6 +412,7 @@ All in `.env` (documented in `.env.example`):
 | `AI_STREAM` | on | `off` turns streaming off (each answer then appears when it's finished) |
 | `AI_MAX_RUNS_PER_USER` | 2 | Assistant tasks one person can have going at once (stopped ones don't count) |
 | `AI_EXPLAIN_PER_HOUR` | 20 | Explain questions an explain-only account may ask in an hour |
+| `AI_WHATIF_PER_HOUR` | 10 | What if scenarios one person may ask the AI to build in an hour (the sliders are never limited) |
 
 `start.bat` starts Ollama (Windows or WSL) if it's the provider; see README "Local AI model".
 
@@ -572,7 +599,10 @@ Ordered by value for effort. Items marked 🔒 also close a gap in `docs/SECURIT
 19a. ✅ **Follow-up questions** under the last reply, picked in code (2026-11-25: `assistant.followups`).
 19b. ✅ **Ratings** (2026-11-25: 👍 / 👎 logged without text; `scripts/ai_feedback.py` turns thumbs-down into eval candidates).
 19c. ✅ **Numbers linked to their printed page** (2026-11-25: "Printed in:" under each reply, from `verify.cited`).
-19d. ✅ **Explain on more pages** (2026-11-25: the Topics page and a report page in the viewer, for viewers).
+19d. ✅ **Explain on more pages** (2026-11-25: the Topics page and a report page in the viewer, for viewers; 2026-11-26: the
+     Dashboard's Outlook, Topics and My dashboard tabs).
+19e. ✅ **AI on the Dashboard** (2026-11-26: the Outlook summary, What if scenarios, Make a graph's AI pick). Next: let the
+     assistant build a What if scenario as a tool, and remember a person's scenarios between visits.
 
 ### Documents and editing
 

@@ -14,7 +14,7 @@
  * after the reference layout: a row of headline tiles, a wide chart beside a narrower one, then smaller cards. */
 .dash-grid { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
 .dcard { position: relative; min-width: 0; display: flex; flex-direction: column; }
-.dcard.size-tile { grid-column: span 3; }
+.dcard.size-tile { grid-column: span 4; }
 .dcard.size-s { grid-column: span 6; }
 .dcard.size-m { grid-column: span 8; }
 .dcard.size-l { grid-column: span 12; }
@@ -29,6 +29,7 @@ a.dcard-title:hover { text-decoration: underline; }
 .dcard-sub { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dcard-note { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-3); line-height: 1.45; }
 .dcard-graph { min-height: 0; }
+.dcard > .dcard-small { height: 100%; border-radius: 10px; }
 
 /* Customising: each card carries its buttons; the edited card is outlined. */
 .dcard.is-editing > .card { outline: 1px dashed rgba(176, 138, 62, 0.6); outline-offset: -1px; }
@@ -93,11 +94,13 @@ a.ins-row:hover, a.ins-row:focus-visible { background: rgba(176, 138, 62, 0.1); 
 .ins-chip.is-down { color: #b7262e; }
 .ins-text { font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
 
-@media (max-width: 1500px) {
-  .dcard.size-tile { grid-column: span 6; }
-  .dcard.size-s { grid-column: span 8; }
-  .dcard.size-m, .dcard.size-l { grid-column: span 12; }
+@media (max-width: 1500px) {   /* six tiles and three medium cards still fit a row */
+  .dcard.size-l { grid-column: span 12; }
   .dcard.size-xl, .dcard.size-full { grid-column: span 24; }
+}
+@media (max-width: 1250px) {   /* three tiles a row, two cards */
+  .dcard.size-tile, .dcard.size-s { grid-column: span 8; }
+  .dcard.size-m, .dcard.size-l { grid-column: span 12; }
 }
 @media (max-width: 1000px) {
   .dcard.size-tile { grid-column: span 12; }

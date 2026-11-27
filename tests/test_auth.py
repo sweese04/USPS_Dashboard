@@ -182,15 +182,17 @@ class RoleTest(unittest.TestCase):
         def links(role):
             return set(re.findall(r'"href": ?"(/[a-z-]*)"', json.dumps(self.clients[role].get("/_dash-layout").get_json())))
 
-        self.assertIn("/topics", links("viewer"))
-        self.assertNotIn("/overview", links("viewer"))
+        self.assertIn("/dashboard", links("viewer"))
+        self.assertNotIn("/trends", links("viewer"))
         self.assertNotIn("/requests", links("viewer"))
-        self.assertIn("/overview", links("analyst"))
+        self.assertIn("/trends", links("analyst"))
         self.assertIn("/requests", links("analyst"))
         self.assertNotIn("/users", links("analyst"))
         self.assertIn("/users", links("admin"))
         self.assertNotIn("/requests", links("admin"))  # IT doesn't propose or review data
-        self.assertTrue({"/users", "/requests", "/builder", "/add-data", "/overview"} <= links("root"))
+        self.assertTrue({"/users", "/requests", "/builder", "/add-data", "/trends"} <= links("root"))
+        for gone in ("/topics", "/overview", "/tables"):  # folded into the Dashboard, the Report Library and Trends
+            self.assertNotIn(gone, links("root"))
 
     def test_sidebar_has_no_filters(self):
         shell = json.dumps(self.clients["analyst"].get("/_dash-layout").get_json())
@@ -214,9 +216,9 @@ class RoleTest(unittest.TestCase):
                 client.get("/logout")
 
     def test_pages_check_the_role(self):
-        self.assertIn("No access", self.page("viewer", "/overview"))
-        self.assertNotIn("No access", self.page("viewer", "/topics"))
-        self.assertNotIn("No access", self.page("analyst", "/overview"))
+        self.assertIn("No access", self.page("viewer", "/trends"))
+        self.assertNotIn("No access", self.page("viewer", "/dashboard"))
+        self.assertNotIn("No access", self.page("analyst", "/trends"))
         self.assertIn("No access", self.page("analyst", "/users"))
         self.assertIn("users-table", self.page("admin", "/users"))
         self.assertIn("account-save", self.page("viewer", "/account"))
