@@ -81,6 +81,19 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(good, "One series is coming up and one is in decline.")
         self.assertIsNone(outlook.narrate(Answers({"summary": "Packages will reach 9,999 by 2035."}), rising, declining, tally))
 
+    def test_series_are_named_so_a_row_label_cant_be_misread(self):
+        # The AI once read the bare row "Less than 12" as "households aged 12-17": the facts now carry the column and table.
+        band = projected("band", line(50, 2), line(70, 6), series="Less than 12", measure="Median Annual Household Income",
+                         table_number="2.2", title="Characteristics of Higher- and Lower-Mail-Volume Households")
+        self.assertEqual(outlook.name(band), "Less than 12 · Median Annual Household Income "
+                                             "(Table 2.2, Characteristics of Higher- and Lower-Mail-Volume Households)")
+        facts = outlook.facts([band], [], outlook.counts([band]))
+        self.assertIn("Less than 12 · Median Annual Household Income (Table 2.2,", facts)
+        topic = projected("pk", line(20, 1), line(30, 1), kind="topic", series="Packages", measure="", title="Packages households receive",
+                          units="Pieces per household per year")
+        self.assertEqual(outlook.name(topic), "Packages (Packages households receive, pieces per household per year)")
+        self.assertIn("never guess what a row label means", outlook.SYSTEM)
+
 
 class ScenarioTest(unittest.TestCase):
     def setUp(self):

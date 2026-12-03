@@ -202,6 +202,34 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(seen, [6])
         db.close()
 
+    def test_many_threads_opening_cursors_at_once(self):
+        # Several callbacks opening their cursors together used to convert the same Polars frame at once and fail with
+        # "RuntimeError: Already mutably borrowed" (logs/serve_check.out, 2026-11-26). A chunked frame makes the conversion slow
+        # enough to collide every time without the fix.
+        frame = pl.concat([pl.DataFrame({"x": list(range(20_000)), "s": ["a"] * 20_000}) for _ in range(20)], rechunk=False)
+        errors, counts = [], []
+        for _trial in range(3):
+            db = DuckDBManager()
+            db.set_relations({"hds_linked": frame})
+            barrier = threading.Barrier(12)
+
+            def work():
+                try:
+                    barrier.wait()
+                    counts.append(db.scalar("SELECT count(*) FROM hds_linked", cache=False))
+                except Exception as exc:  # noqa: BLE001 - any failure is what this test is looking for
+                    errors.append(f"{type(exc).__name__}: {exc}")
+
+            threads = [threading.Thread(target=work) for _ in range(12)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            db.close()
+        self.assertEqual(errors, [])
+        self.assertEqual(counts, [400_000] * 36)
+        self.assertIsInstance(DuckDBManager().relations, dict)
+
 
 if __name__ == "__main__":
     unittest.main()

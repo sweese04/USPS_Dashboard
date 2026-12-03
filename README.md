@@ -312,6 +312,12 @@ python -m unittest discover -s tests -t .
 
 ## Production run
 
+On Windows (as deployed now), `python app.py` or `.\start.bat` serves the app with waitress (8 threads); gunicorn doesn't run on
+Windows. On Linux, gunicorn works, but keep it to **one worker process** (threads are fine):
+
 ```bash
-gunicorn --bind 0.0.0.0:8050 app:server
+gunicorn --workers 1 --threads 8 --bind 0.0.0.0:8050 app:server
 ```
+
+The read path is safe across processes (every process follows `data/versions/CURRENT`), but AI jobs, assistant runs, prepared
+changes and the sign-in throttles live in one process's memory, so several workers would split them.

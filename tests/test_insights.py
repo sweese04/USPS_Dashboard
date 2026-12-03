@@ -115,6 +115,27 @@ class ScanTest(unittest.TestCase):
             newest = service.latest()
             self.assertEqual((newest.version, newest.previous_version), (ins.KEEP + 2, ins.KEEP + 1))
 
+    def test_a_scan_saved_in_an_older_format_is_redone(self):
+        # The first live scan predated the Outlook's projections: its rows had no `outlook_class`, and because a file existed
+        # it was never redone, so the Dashboard's Outlook stayed empty.
+        import gzip
+        import json
+        with tempfile.TemporaryDirectory() as folder:
+            old = {"version": 1, "generated_at": "2026-11-26 12:34", "rows": [{"key": "old", "last": 1.0}], "newest_year": 2025,
+                   "previous_version": None, "seconds": 1.0}  # no "format": saved before formats were recorded
+            Path(folder, "insights-v0001.json.gz").write_bytes(gzip.compress(json.dumps(old).encode("utf-8")))
+            service = ins.InsightService(folder, self.repo, version=lambda: 1)
+            self.assertEqual(service.latest().format, 1)  # still shown while it's redone
+            self.assertFalse(service.current(1))
+            self.assertTrue(service.ensure())
+            self.assertTrue(service.wait(60))
+            redone = service.latest()
+            self.assertEqual(redone.format, ins.FORMAT)
+            self.assertNotIn("old", {r["key"] for r in redone.rows})
+            self.assertTrue(all("outlook_class" in r for r in redone.rows))
+            self.assertFalse(service.ensure())  # current now
+            self.assertEqual(ins.InsightService(folder, self.repo, version=lambda: 1).latest().format, ins.FORMAT)  # as saved
+
 
 class PageTest(unittest.TestCase):
     @classmethod

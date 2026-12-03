@@ -44,7 +44,7 @@ USE_MOCK_DB=true .venv/Scripts/python.exe app.py            # synthetic data, ht
 .\start.bat [mock] [nollm]  /  .\stop.bat  /  .\restart.bat # background server on Windows (logs/app.*.log)
 
 # Check
-.venv/Scripts/python.exe -m unittest discover -s tests      # 291 tests, ~60 s, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # 450+ tests, ~2.5 min, must stay green
 .venv/Scripts/python.exe scripts/docstring_check.py         # public code without a docstring
 .venv/Scripts/python.exe scripts/csp_check.py               # with serve_check running: CSP, fonts, third-party requests, storage cleared at sign-out
 .venv/Scripts/python.exe scripts/browser_exposure_check.py  # what a browser receives: the decoded cookie, headers, the callback map
@@ -312,7 +312,10 @@ size, Reset. Every change bumps `dash-rev`, which redraws. Card ids are position
 linked rows included, one value per year; plus every Topics line): move, surprise against the forecast fitted to the earlier
 years, next year's outlook, and its revision since the previous scan. `InsightService` runs `scan` in a daemon thread once per
 data version (at start-up when `INSIGHTS_ON_START`, and whenever the tab is opened after a publish), writes
-`<data>/insights/insights-vNNNN.json.gz` (KEEP newest) and serves `latest()`. `rank` orders rows (by move, surprise or
+`<data>/insights/insights-vNNNN.json.gz` (KEEP newest) and serves `latest()`. Each saved scan records `insights.FORMAT`;
+**bump FORMAT whenever `scan` adds or changes a row field a page reads**: a scan saved in an older format is shown until a
+background scan redoes it (`InsightService.current` / `ensure`), so a code update never leaves the Outlook or Insights reading rows
+without the fields they need. `rank` orders rows (by move, surprise or
 revision; rises/falls; every table or Topics only; flags and stale series left out unless asked) and folds duplicates
 (the same numbers printed twice). `dashboard/insights_view.py` holds two Trends tabs, registered by `trends.py` through its
 gated app: **Insights** (one line of controls, the colour key, ticker, mover cards and five graphs: biggest rises and falls,
@@ -584,6 +587,10 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **Session storage is wiped at sign-out** (and on the sign-in page): don't keep anything there that must survive signing out.
 - **Mock mode writes stand-in PDFs** (`utils/mock_data.write_mock_pdfs`) into its temp folder, so source links work there; live mode
   reads `SOURCE_PDF_DIR`. `scripts/serve_check.py --live` shows the real PDFs.
+- **Registered relations are shared by every thread's cursor** (`DuckDBManager.set_relations`, the linked-table rows). A Polars
+  frame converts itself to Arrow when registered, and two threads converting the same frame at once fail with "RuntimeError:
+  Already mutably borrowed", so `set_relations` converts each frame to an immutable Arrow table once and cursors register that,
+  under the lock (`tests/test_table_links.py: test_many_threads_opening_cursors_at_once`). Register anything new the same way.
 - **Hidden tabs still run their callbacks** (their components are in the page): a heavy callback on a rarely used tab costs
   the same as before the tabs existed.
 - **Dash logs "Circular Dependencies"** in the browser console on every page. It predates the tabs (checked against commit

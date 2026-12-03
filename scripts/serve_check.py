@@ -2,7 +2,8 @@
 
     python scripts/serve_check.py [port] [--ai] [--live]
         default port 8061; --ai keeps the configured AI model (else AI is off);
-        --live serves the real data/analytics.duckdb instead of mock data
+        --live serves the real data instead of mock data: a copy of the published versions (data/versions, so the
+               version being served is the live one, not the original v0) and of the insights scan
 
 Everything written (accounts, versions, requests, uploads) lives in a throwaway
 temp folder, so the real data/ folder is never touched (--live only reads it). Accounts: root, reviewer, analyst,
@@ -13,6 +14,7 @@ folder, a chart, a graph draft and a spreadsheet. Used by scripts/screenshots.py
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -24,6 +26,10 @@ os.chdir(ROOT)
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 PORT = int(ARGS[0]) if ARGS else 8061
 HOME = Path(tempfile.mkdtemp(prefix="cx-check-"))
+if "--live" in sys.argv:  # copies, so nothing here can change the real version history
+    for name in ("versions", "insights"):
+        if (ROOT / "data" / name).is_dir():
+            shutil.copytree(ROOT / "data" / name, HOME / name)
 os.environ.update(USERS_DB_PATH=str(HOME / "users.db"), SECRET_KEY="check", PORT=str(PORT), HOST="127.0.0.1",
                   USE_MOCK_DB="false" if "--live" in sys.argv else "true",
                   VERSIONS_DIR=str(HOME / "versions"), AUDIT_DB_PATH=str(HOME / "audit.db"), WORKSPACE_DB_PATH=str(HOME / "workspace.db"), UPLOADS_DIR=str(HOME / "uploads"))

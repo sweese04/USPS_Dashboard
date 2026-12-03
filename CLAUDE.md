@@ -20,7 +20,7 @@ The venv is a **Windows** venv (`.venv/Scripts/python.exe`). From WSL, call it d
 WSL's own `python3` doesn't have the dependencies.
 
 ```bash
-.venv/Scripts/python.exe -m unittest discover -s tests      # ~60 s, 280+ tests, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # ~2.5 min, 450+ tests, must stay green
 USE_MOCK_DB=true .venv/Scripts/python.exe app.py           # synthetic data, http://localhost:8050
 .venv/Scripts/python.exe scripts/serve_check.py            # mock data + throwaway accounts (password check-pass-1) on :8061
 .venv/Scripts/python.exe scripts/docstring_check.py        # public code without a docstring

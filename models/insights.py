@@ -41,6 +41,11 @@ from models.repository import AnalyticsRepository
 logger = logging.getLogger(__name__)
 
 KEEP = 5                    # scans kept on disk (one per data version)
+# The shape of a saved scan's rows. Bump it whenever `scan` adds or changes a field the pages read: a scan saved in an older
+# format is redone in the background (`InsightService.ensure`), so a code update never leaves a page reading rows without
+# the fields it needs (the first live scan predated the Outlook's projections, which left the Dashboard's Outlook empty).
+# 1: moves, surprises and next-year outlook. 2: adds the ten-year projection and its class (`path`, `outlook_class`).
+FORMAT = 2
 HISTORY = 12                # years of each series kept in the scan (for sparklines)
 STALE_YEARS = 3             # a series whose newest value is this many years older than the data's newest is "stale"
 TENFOLD = 10.0              # a jump this many times over (or under) is usually two printings in different units: "check"
@@ -133,6 +138,7 @@ class Scan:
     newest_year: Optional[int] = None
     previous_version: Optional[int] = None
     seconds: float = 0.0
+    format: int = FORMAT
 
     def to_json(self) -> bytes:
         """The scan as gzipped JSON."""
@@ -142,7 +148,9 @@ class Scan:
     def from_file(cls, path: Path) -> "Scan":
         """A scan saved by `to_json`."""
         data = json.loads(gzip.decompress(path.read_bytes()))
-        return cls(**{k: data.get(k) for k in ("version", "generated_at", "rows", "newest_year", "previous_version", "seconds")})
+        found = cls(**{k: data.get(k) for k in ("version", "generated_at", "rows", "newest_year", "previous_version", "seconds")})
+        found.format = int(data.get("format") or 1)  # scans saved before formats were recorded are format 1
+        return found
 
 
 def scan(repo: AnalyticsRepository, version: int, previous: Optional[Scan] = None, progress: Optional[Callable[[int, int], None]] = None,
@@ -382,12 +390,20 @@ class InsightService:
         live = self.version()
         return self.load(live) or next((self.load(v) for v in reversed(self._versions()) if v < live), None)
 
+    def current(self, version: int) -> bool:
+        """Whether `version` has a scan saved in this code's FORMAT (an older one is still shown until it's redone)."""
+        found = self.load(version)
+        return found is not None and found.format == FORMAT
+
     def ensure(self) -> bool:
-        """Start scanning the live version in the background unless it's scanned or being scanned. True if it started."""
+        """Start scanning the live version in the background unless it's scanned (in the current FORMAT) or being scanned.
+        True if it started."""
         live = self.version()
         with self._lock:
-            if self.state.running or self._path(live).is_file():
+            if self.state.running or self.current(live):
                 return False
+            if self._path(live).is_file():
+                logger.info("The insights for data version %s were saved in an older format: scanning again", live)
             self.state = State(running=True, version=live)
         self._thread = threading.Thread(target=self._run, args=(live,), name="cx-insights", daemon=True)
         self._thread.start()
@@ -413,6 +429,7 @@ class InsightService:
             tmp = self._path(version).with_suffix(".tmp")
             tmp.write_bytes(result.to_json())
             tmp.replace(self._path(version))
+            self._cache = {version: result}  # replaces an older-format scan of the same version already read
             for old in self._versions()[:-KEEP]:
                 self._path(old).unlink(missing_ok=True)
                 self._summary_path(old).unlink(missing_ok=True)

@@ -366,7 +366,9 @@ All three use `provider.complete_json` with a fixed schema; none has tools, and 
 
 - **Outlook summary** (`models/outlook.py`): after each insights scan, `InsightService._write_summary` gives the model
   `outlook.facts` (counts per class and the five biggest projected rises and falls, each described in a line) and the rule
-  "use only these facts". `verify.unverified` must find no number outside them, or the tab shows `outlook.plain`. Stored as
+  "use only these facts". Each series is named by `outlook.name`: its row, the column it was printed under and the table
+  (number, title, units), because a bare row label invites guessing (the model once read the income band "Less than 12" as
+  "households aged 12-17"); the prompt also says never to guess what a row label means. `verify.unverified` must find no number outside them, or the tab shows `outlook.plain`. Stored as
   `<data>/insights/summary-vNNNN.json`.
 - **What if** (`models/scenarios.py`): `parse` sends the question (≤ 1,000 characters, fenced in `<<< >>>`) with the driver list
   and `PARSE_SCHEMA` (driver keys as an enum); `clean` keeps known drivers only, once each, the change within `CHANGE_RANGE`, the

@@ -32,7 +32,10 @@ CAVEAT = ("These projections continue each series' own past pattern, the same fo
 SUMMARY_SCHEMA = {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}
 SYSTEM = ("You write two to four plain sentences for the managers of a national postal service about where household mail is "
           "heading. Use only the facts you are given, quote numbers exactly as given, and say they are projections if the past "
-          "pattern continues. No headings, no bullet points, no advice, no numbers that aren't in the facts.")
+          "pattern continues. Name each series the way the facts name it (its row, column and table), and never guess what a "
+          "row label means: a label such as '12-17' or 'Less than 12' is a band of whatever its column or table counts (pieces of "
+          "mail a week, for example), not an age unless the facts say so. No headings, no bullet points, no advice, no numbers "
+          "that aren't in the facts.")
 
 
 def change(row: dict) -> float:
@@ -87,14 +90,28 @@ def _num(v: float) -> str:
     return f"{v:,.1f}" if abs(v) < 1000 else f"{v:,.0f}"
 
 
+def name(row: dict) -> str:
+    """A series named so it can't be misread: the row, the column it was printed under (unless it's only "Value"), and the table
+    or Topics graph with its units: "Less than 12 · Median Annual Household Income (Table 2.2, Characteristics of Higher- and
+    Lower-Mail-Volume Households)". A bare row label such as "12-17" says nothing about what it counts."""
+    series, measure = str(row.get("series") or ""), str(row.get("measure") or "")
+    label = f"{series} · {measure}" if measure and measure.lower() != "value" and measure != series else series
+    where = [f"Table {row['table_number']}"] if row.get("table_number") else []
+    where.append(str(row.get("title") or ""))
+    units = str(row.get("units") or "")
+    if units and units.lower() not in measure.lower():
+        where.append(units.lower() if row.get("kind") == "topic" else units)
+    return f"{label} ({', '.join(w for w in where if w)})"
+
+
 def describe(row: dict) -> str:
-    """One series' projection in a line: "Packages (Packages households receive): 39.8 in 2025, 59.0 by 2035 (likely 45.1 to
-    73.0), up 48.2%"."""
+    """One series' projection in a line: "Packages (Packages households receive, pieces per household per year): 39.8 in 2025,
+    59.0 by 2035 (likely 45.1 to 73.0), up 48.2%"."""
     path, end = row["path"], row["path_years"][-1]
     pct = change(row)
     unit = " points" if row.get("percent") else "%"
     word = "up" if pct > 0 else "down"
-    return (f"{row['series']} ({row['title']}): {_num(row['last'])} in {row['last_year']}, {_num(path[-1])} by {end} "
+    return (f"{name(row)}: {_num(row['last'])} in {row['last_year']}, {_num(path[-1])} by {end} "
             f"(likely {_num(row['path_low'][-1])} to {_num(row['path_high'][-1])}), {word} {abs(pct):.1f}{unit}")
 
 

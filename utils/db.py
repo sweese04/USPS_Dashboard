@@ -125,6 +125,7 @@ class DuckDBManager:
         self._generation = 0  # bumped by switch(); thread cursors from an older root are replaced
         self._retired: list[duckdb.DuckDBPyConnection] = []
         self._relations: dict[str, Any] = {}  # name -> DataFrame registered on every cursor (see set_relations)
+        self._registered: dict[str, Any] = {}  # the same, as the objects actually registered (Arrow tables when available)
         self._root = self._open(bootstrap)
 
     @property
@@ -159,18 +160,26 @@ class DuckDBManager:
             with self._lock:
                 cur = self._root.cursor()
                 self._local.generation = self._generation
-                relations = dict(self._relations)
-            for name, frame in relations.items():
-                cur.register(name, frame)
+                # Registered under the lock: a Polars DataFrame converts itself to Arrow when registered, and two threads
+                # converting the same frame at once fail with "RuntimeError: Already mutably borrowed" (seen on the first
+                # page load after start-up, when several callbacks open their cursors together). `set_relations` hands
+                # over Arrow tables, which are immutable, so this is a cheap safety net.
+                for name, frame in self._registered.items():
+                    cur.register(name, frame)
             self._local.cursor = cur
         return cur
 
     def set_relations(self, relations: dict[str, Any]) -> None:
         """Make in-memory DataFrames queryable by name on every cursor from now on (registered views, never written to the
         database file), replacing any registered before, and forget cached results. Used for the linked-table rows
-        (models/table_links.py), which are worked out from the data being served."""
+        (models/table_links.py), which are worked out from the data being served.
+
+        Polars frames are converted to Arrow tables once, here, so the cursors share an immutable copy instead of each
+        converting the frame again (`relations` still returns the frames as given)."""
+        registered = {name: _registrable(frame) for name, frame in relations.items()}
         with self._lock:
             self._relations = dict(relations)
+            self._registered = registered
             self._generation += 1  # every thread opens a fresh cursor, with these registered
         self.cache.clear()
 
@@ -280,3 +289,11 @@ def _to_polars(result: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     columns = [col[0] for col in result.description]
     rows = result.fetchall()
     return pl.DataFrame(rows, schema=columns, orient="row") if rows else pl.DataFrame(schema=columns)
+
+
+def _registrable(frame: Any) -> Any:
+    """What to register on cursors for `frame`: a Polars DataFrame as an Arrow table (converted once, immutable, safe to scan
+    from several threads), anything else as it is."""
+    if _HAS_ARROW and isinstance(frame, pl.DataFrame):
+        return frame.to_arrow()
+    return frame
