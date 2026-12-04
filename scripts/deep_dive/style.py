@@ -37,6 +37,10 @@ HEAD, BODY, BODY_BOLD = "Cambria", "Franklin Gothic Book", "Franklin Gothic Demi
 SW, SH = 13.333, 7.5
 MX = 0.6  # side margin
 
+# Set by a deck that reuses these slides (scripts/build_short_talk.py): the footer's deck name, and kickers to relabel.
+DECK_NAME = "Technical deep dive"
+KICKERS: dict[str, str] = {}
+
 
 def rgb(c: str) -> RGBColor:
     """A hex colour ('1B2A4E') as python-pptx's RGBColor."""
@@ -311,6 +315,7 @@ def rule(s, x, y, w, *, color=BRASS, width=1.0, opacity=1.0):
 
 def header(s, kicker: str, title: str, lead: Optional[str] = None, *, dark: bool = False, title_size: float = 30, width: float = 12.1):
     """The brass section plate, the slide's title (one message), and an optional one-line lead."""
+    kicker = KICKERS.get(kicker, kicker)
     plate(s, MX, 0.42, max(len(kicker) * 0.105 + 0.9, 2.2), 0.34, kicker, size=9.5)
     text(s, MX, 0.86, width, 0.75, title, size=title_size, color=WHITE if dark else NAVY, font=HEAD, anchor="t", objname="Title")
     if lead:
@@ -320,7 +325,7 @@ def header(s, kicker: str, title: str, lead: Optional[str] = None, *, dark: bool
 def footer(s, n: int, *, dark: bool = False) -> None:
     """Seal, deck name and an automatic slide number."""
     picture(s, assets.emblem(), MX, SH - 0.42, 0.22, 0.22, objname="Footer seal")
-    text(s, MX + 0.3, SH - 0.43, 6, 0.24, "ChallengeX Analytics  ·  Technical deep dive", size=8.5,
+    text(s, MX + 0.3, SH - 0.43, 6, 0.24, f"ChallengeX Analytics  ·  {DECK_NAME}", size=8.5,
          color=MUTED_ON_DARK if dark else INK3, anchor="m", objname="Footer")
     num = text(s, SW - MX - 1.0, SH - 0.43, 1.0, 0.24, str(n), size=9, color=MUTED_ON_DARK if dark else INK3, align="r", anchor="m",
                font=BODY_BOLD, objname="Slide number")
