@@ -1,0 +1,83 @@
+2026-12-04 12:17:17,592 INFO dashboard.factory: Cache warmed in 3471 ms
+2026-12-04 12:17:17,852 INFO models.insights: The insights for data version 2 were saved in an older format: scanning again
+2026-12-04 12:17:17,871 INFO cx.audit: OK system security/server started  {"data": "live", "version": 2} ip=
+2026-12-04 12:17:17,873 INFO dashboard.factory: App ready (live data, version 2: C:\Users\sethw\AppData\Local\Temp\cx-check-mx8yh134\versions\v0002.duckdb)
+2026-12-04 12:17:17,891 INFO cx.audit: OK analyst data/save draft request 1 {"kind": "data", "title": "Add FY2025 total mail volume", "changes": 1} ip=
+2026-12-04 12:17:17,950 INFO cx.audit: OK analyst data/save draft request 2 {"kind": "graph", "title": "New graph: First-Class and Marketing Mail together", "changes": 1} ip=
+2026-12-04 12:17:17,970 INFO cx.audit: OK analyst files/create folder folder 1: Mail volume work {"kind": "folder"} ip=
+2026-12-04 12:17:18,086 INFO cx.audit: OK analyst files/save file chart 2: First-Class and Marketing Mail, with forecast {"kind": "chart", "bytes": 7539} ip=
+2026-12-04 12:17:18,111 INFO cx.audit: OK analyst files/save file graph 3: First-Class and Marketing Mail together {"kind": "graph", "bytes": 644} ip=
+Accounts in C:\Users\sethw\AppData\Local\Temp\cx-check-mx8yh134; password check-pass-1
+2026-12-04 12:17:18,136 INFO cx.audit: OK analyst files/save file sheet 4: FY2025 volumes.csv {"kind": "sheet", "bytes": 53} ip=
+2026-12-04 12:17:18,855 INFO app: Serving on http://127.0.0.1:8061 (waitress)
+2026-12-04 12:17:18,877 INFO waitress: Serving on http://127.0.0.1:8061
+2026-12-04 12:17:43,818 INFO models.insights: Insights for data version 2: 46612 series in 25 s
+2026-12-04 12:17:45,972 INFO cx.audit: OK analyst auth/sign in   ip=127.0.0.1
+2026-12-04 12:17:45,972 INFO dashboard.auth: Sign-in: analyst (analyst)
+2026-12-04 12:17:47,912 INFO cx.audit: OK analyst page/open page /dashboard {"tab": "topics"} ip=127.0.0.1
+2026-12-04 12:18:00,771 INFO cx.audit: OK analyst page/open page /dashboard {"tab": "about"} ip=127.0.0.1
+2026-12-04 12:18:04,903 INFO cx.audit: OK analyst ui/use control 0 outlook-pick (n_clicks), 1 outlook-pick (n_clicks), 10 outlook-pick (n_clicks), 11 outlook-pick (n_clicks), 2 outlook-pick (n_clicks), 3 outlook-pick (n_clicks), 4 outlook-pick (n_clicks), 5 outlook-pick (n_clicks), 6 outlook-pick (n_clicks), 7 outlook-pick (n_clicks), 8 outlook-pick (n_clicks), 9 {"output": "outlook-picked.data"} ip=127.0.0.1
+2026-12-04 12:18:09,066 INFO cx.audit: OK analyst page/open page /topics/bills-paid-by-method {"indicator_id": "bills-paid-by-method", "tab": "numbers"} ip=127.0.0.1
+2026-12-04 12:18:18,381 INFO cx.audit: OK analyst page/open page /topics/bills-paid-by-method {"indicator_id": "bills-paid-by-method", "tab": "forecast"} ip=127.0.0.1
+2026-12-04 12:18:28,565 INFO cx.audit: OK analyst page/open page /topics/bills-paid-by-method {"indicator_id": "bills-paid-by-method", "tab": "write-up"} ip=127.0.0.1
+2026-12-04 12:18:37,791 INFO cx.audit: OK analyst page/open page /trends {"tab": "all"} ip=127.0.0.1
+2026-12-04 12:18:52,418 INFO cx.audit: OK analyst page/open page /trends {"tab": "values"} ip=127.0.0.1
+2026-12-04 12:18:58,442 INFO cx.audit: OK analyst page/open page /trends {"tab": "values"} ip=127.0.0.1
+2026-12-04 12:19:09,315 INFO cx.audit: OK analyst page/open page /trends {"tab": "category"} ip=127.0.0.1
+2026-12-04 12:19:23,734 INFO cx.audit: OK analyst page/open page /quality  ip=127.0.0.1
+2026-12-04 12:19:34,022 INFO cx.audit: OK analyst page/open page /add-data {"tab": "data"} ip=127.0.0.1
+2026-12-04 12:19:39,940 INFO cx.audit: OK analyst ui/use control ad-mode (value) {"output": "..ad-src-upload.hidden...ad-src-paste.hidden...ad-src-year.hidden...ad-src-blank.hidden...ad-src-correct.hidden...ad-editor.hidden...ad-editor-details.hidden...ad-note-data.hidden...ad-note-details.hidden.."} ip=127.0.0.1
+2026-12-04 12:19:42,755 INFO cx.audit: OK analyst ui/use control ad-read-paste (n_clicks) {"output": "..ad-grid.data...ad-grid.columns...ad-title.value...ad-units.value...ad-notes.value...ad-number.value...ad-report.value...ad-fiscal.value...ad-source.data...ad-read-msg.children.."} ip=127.0.0.1
+2026-12-04 12:19:42,789 INFO cx.audit: OK analyst ui/use control ad-title (value) {"output": "..ad-match-pick.options...ad-match-pick.value.."} ip=127.0.0.1
+2026-12-04 12:19:42,842 INFO cx.audit: OK analyst ui/use control ad-match-pick (value) {"output": "ad-renames.children"} ip=127.0.0.1
+2026-12-04 12:19:49,212 INFO cx.audit: OK analyst page/open page /requests {"tab": "mine"} ip=127.0.0.1
+2026-12-04 12:19:58,381 INFO cx.audit: OK analyst page/open page /library {"tab": "user"} ip=127.0.0.1
+2026-12-04 12:20:07,562 INFO cx.audit: OK analyst page/open page /library {"tab": "template"} ip=127.0.0.1
+2026-12-04 12:20:16,769 INFO cx.audit: OK analyst page/open page /account  ip=127.0.0.1
+2026-12-04 12:20:24,962 INFO cx.audit: OK admin auth/sign in   ip=127.0.0.1
+2026-12-04 12:20:24,962 INFO dashboard.auth: Sign-in: admin (admin)
+2026-12-04 12:20:25,688 INFO cx.audit: OK admin page/open page /users {"tab": "locked"} ip=127.0.0.1
+2026-12-04 12:20:34,801 INFO cx.audit: OK root auth/sign in   ip=127.0.0.1
+2026-12-04 12:20:34,802 INFO dashboard.auth: Sign-in: root (root)
+2026-12-04 12:20:35,529 INFO cx.audit: OK root page/open page /audit {"tab": "sessions"} ip=127.0.0.1
+2026-12-04 12:20:44,624 INFO cx.audit: OK root page/open page /audit {"tab": "integrity"} ip=127.0.0.1
+2026-12-04 12:20:53,879 INFO cx.audit: OK root page/open page /versions {"tab": "rollback"} ip=127.0.0.1
+2026-12-04 12:21:03,042 INFO cx.audit: OK viewer auth/sign in   ip=127.0.0.1
+2026-12-04 12:21:03,043 INFO dashboard.auth: Sign-in: viewer (viewer)
+2026-12-04 12:21:03,761 INFO cx.audit: OK viewer page/open page /dashboard {"tab": "topics"} ip=127.0.0.1
+2026-12-04 12:21:51,729 INFO cx.audit: OK analyst auth/sign in   ip=127.0.0.1
+2026-12-04 12:21:51,729 INFO dashboard.auth: Sign-in: analyst (analyst)
+2026-12-04 12:21:52,478 INFO cx.audit: OK analyst page/open page /dashboard {"tab": "topics"} ip=127.0.0.1
+2026-12-04 12:22:06,387 INFO cx.audit: OK analyst auth/sign in   ip=127.0.0.1
+2026-12-04 12:22:06,387 INFO dashboard.auth: Sign-in: analyst (analyst)
+2026-12-04 12:22:07,116 INFO cx.audit: OK analyst page/open page /dashboard {"tab": "about"} ip=127.0.0.1
+2026-12-04 12:22:15,330 INFO cx.audit: OK analyst page/open page /topics/bills-paid-by-method {"indicator_id": "bills-paid-by-method", "tab": "numbers"} ip=127.0.0.1
+2026-12-04 12:22:24,705 INFO cx.audit: OK analyst page/open page /topics/bills-paid-by-method {"indicator_id": "bills-paid-by-method", "tab": "forecast"} ip=127.0.0.1
+2026-12-04 12:22:34,875 INFO cx.audit: OK analyst page/open page /topics/bills-paid-by-method {"indicator_id": "bills-paid-by-method", "tab": "write-up"} ip=127.0.0.1
+2026-12-04 12:22:44,052 INFO cx.audit: OK analyst page/open page /trends {"tab": "all"} ip=127.0.0.1
+2026-12-04 12:22:58,676 INFO cx.audit: OK analyst page/open page /trends {"tab": "chart", "forecast": "on"} ip=127.0.0.1
+2026-12-04 12:23:04,682 INFO cx.audit: OK analyst page/open page /trends {"tab": "chart", "forecast": "on"} ip=127.0.0.1
+2026-12-04 12:23:17,468 INFO cx.audit: OK analyst page/open page /trends {"tab": "values"} ip=127.0.0.1
+2026-12-04 12:23:23,482 INFO cx.audit: OK analyst page/open page /trends {"tab": "values"} ip=127.0.0.1
+2026-12-04 12:23:34,348 INFO cx.audit: OK analyst page/open page /trends {"tab": "category"} ip=127.0.0.1
+2026-12-04 12:23:48,689 INFO cx.audit: OK analyst page/open page /quality  ip=127.0.0.1
+2026-12-04 12:23:59,009 INFO cx.audit: OK analyst page/open page /add-data {"tab": "data"} ip=127.0.0.1
+2026-12-04 12:24:04,936 INFO cx.audit: OK analyst ui/use control ad-mode (value) {"output": "..ad-src-upload.hidden...ad-src-paste.hidden...ad-src-year.hidden...ad-src-blank.hidden...ad-src-correct.hidden...ad-editor.hidden...ad-editor-details.hidden...ad-note-data.hidden...ad-note-details.hidden.."} ip=127.0.0.1
+2026-12-04 12:24:07,736 INFO cx.audit: OK analyst ui/use control ad-read-paste (n_clicks) {"output": "..ad-grid.data...ad-grid.columns...ad-title.value...ad-units.value...ad-notes.value...ad-number.value...ad-report.value...ad-fiscal.value...ad-source.data...ad-read-msg.children.."} ip=127.0.0.1
+2026-12-04 12:24:07,759 INFO cx.audit: OK analyst ui/use control ad-title (value) {"output": "..ad-match-pick.options...ad-match-pick.value.."} ip=127.0.0.1
+2026-12-04 12:24:07,795 INFO cx.audit: OK analyst ui/use control ad-match-pick (value) {"output": "ad-renames.children"} ip=127.0.0.1
+2026-12-04 12:24:14,171 INFO cx.audit: OK analyst page/open page /requests {"tab": "mine"} ip=127.0.0.1
+2026-12-04 12:24:23,376 INFO cx.audit: OK analyst page/open page /library {"tab": "user"} ip=127.0.0.1
+2026-12-04 12:24:32,566 INFO cx.audit: OK analyst page/open page /library {"tab": "template"} ip=127.0.0.1
+2026-12-04 12:24:41,779 INFO cx.audit: OK analyst page/open page /account  ip=127.0.0.1
+2026-12-04 12:24:49,968 INFO cx.audit: OK admin auth/sign in   ip=127.0.0.1
+2026-12-04 12:24:49,968 INFO dashboard.auth: Sign-in: admin (admin)
+2026-12-04 12:24:50,710 INFO cx.audit: OK admin page/open page /users {"tab": "locked"} ip=127.0.0.1
+2026-12-04 12:24:59,785 INFO cx.audit: OK root auth/sign in   ip=127.0.0.1
+2026-12-04 12:24:59,786 INFO dashboard.auth: Sign-in: root (root)
+2026-12-04 12:25:00,525 INFO cx.audit: OK root page/open page /audit {"tab": "sessions"} ip=127.0.0.1
+2026-12-04 12:25:09,632 INFO cx.audit: OK root page/open page /audit {"tab": "integrity"} ip=127.0.0.1
+2026-12-04 12:25:18,808 INFO cx.audit: OK root page/open page /versions {"tab": "rollback"} ip=127.0.0.1
+2026-12-04 12:25:28,005 INFO cx.audit: OK viewer auth/sign in   ip=127.0.0.1
+2026-12-04 12:25:28,005 INFO dashboard.auth: Sign-in: viewer (viewer)
+2026-12-04 12:25:28,740 INFO cx.audit: OK viewer page/open page /dashboard {"tab": "topics"} ip=127.0.0.1
