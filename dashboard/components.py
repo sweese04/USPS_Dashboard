@@ -282,9 +282,14 @@ def data_table(table_id: str, page_size: Optional[int] = None) -> dash_table.Dat
 
     Horizontal scrolling only kicks in when the window is too narrow for the
     columns even with wrapping (`overflowX: auto` on the container).
+
+    Links in markdown cells open in the same tab: Dash's DataTable opens them in a
+    new one unless told otherwise, and every link here is a dashboard page, the
+    viewer (whose Back button returns here) or a download.
     """
     return dash_table.DataTable(
         id=table_id,
+        markdown_options={"link_target": "_self", "html": False},
         page_action="native" if page_size else "none",
         **({"page_size": page_size} if page_size else {}),
         sort_action="native",

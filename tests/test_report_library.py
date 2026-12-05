@@ -191,7 +191,7 @@ class LibraryAppTest(unittest.TestCase):
         self.assertIn("/viewer?doc=FY2024&page=12", links)
         page = json.dumps(_fire(self.clients["viewer"], self.deps, "_pages_content", {
             ("_pages_location", "pathname"): "/viewer", ("_pages_location", "search"): "?doc=FY2024&page=12"}).get_json())
-        for part in ("viewer-back", "viewer-full", "viewer-exit-full", "zoom=page-width"):
+        for part in ("viewer-back", "viewer-full", "viewer-exit-full", "zoom=100"):
             self.assertIn(part, page)
         script = self.clients["viewer"].get("/assets/viewer.js")
         self.assertIn("requestFullscreen", script.get_data(as_text=True))
@@ -199,6 +199,36 @@ class LibraryAppTest(unittest.TestCase):
         for path in ("/overview", "/library"):                       # tables' PDF links stay in this tab too
             self.assertNotIn('"link_target": "_blank"', json.dumps(_fire(self.clients["root"], self.deps, "_pages_content", {
                 ("_pages_location", "pathname"): path, ("_pages_location", "search"): ""}).get_json()))
+
+    def test_no_page_opens_a_new_tab(self):
+        """Every page, as root: no link opens a new tab, and every table's markdown links stay in this tab (Dash's DataTable
+        opens them in a new one unless told otherwise; the editable grids of Add data have no links)."""
+        from dashboard.pages import PAGES
+
+        paths = [p.PATH for p in PAGES if "<" not in p.PATH] + ["/topics/bills-paid-by-method", "/viewer?doc=FY2024&page=12"]
+
+        def walk(node, found):
+            if isinstance(node, dict):
+                if node.get("type") == "DataTable":
+                    found.append(node.get("props", {}))
+                for value in node.values():
+                    walk(value, found)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value, found)
+            return found
+
+        for path in paths:
+            pathname, _, search = path.partition("?")
+            out = _fire(self.clients["root"], self.deps, "_pages_content", {
+                ("_pages_location", "pathname"): pathname, ("_pages_location", "search"): "?" + search if search else ""}).get_json()
+            self.assertNotIn("_blank", json.dumps(out), path)
+            tables = walk(out, [])
+            for props in tables:
+                if not props.get("editable"):
+                    self.assertEqual((props.get("markdown_options") or {}).get("link_target"), "_self", f"{path}: {props.get('id')}")
+        self.assertTrue(any(walk(_fire(self.clients["root"], self.deps, "_pages_content", {
+            ("_pages_location", "pathname"): "/trends", ("_pages_location", "search"): ""}).get_json(), [])))  # the walk finds tables
 
     def test_pdfjs_is_served_with_scripting_off_and_only_framed_by_the_dashboard(self):
         viewer = self.clients["viewer"].get("/pdfjs/web/viewer.html")

@@ -16,13 +16,17 @@ follows one table, column and set of rows, picked once on the Over time tab:
   and, with Forecast on, the forecast values, how each formula did on recent years and the full working.
 - Category tracker: every row of one of the table's row groups forecast and ranked by projected change; clicking a row
   opens it on Over time with Forecast on.
+- As printed (dashboard/printed_tables.py, the old Table Explorer): one report's printing of a table, cells exactly as
+  printed, with its graphs. It opens on the newest printing of the Over time pick and follows it; its own picker reaches
+  any other printing or table.
 - About.
 
 Formulas live in `models.forecast` and their explanations in `dashboard/forecast_explain.py`; this page picks the
 series, runs them and draws the results. The old Compare Across Years (/compare) and Future Insights (/insights) pages
 were merged into this one: their addresses redirect here (`MOVED_FROM`, `moved_to`, installed by the app factory).
 
-Callbacks (Input -> what changes): the Insights tab's (see dashboard/insights_view.py); filters/refresh -> the table list; table -> its columns, rows and start years; any
+Callbacks (Input -> what changes): the Insights tab's (see dashboard/insights_view.py); the As printed tab's (see
+dashboard/printed_tables.py); filters/refresh -> the table list; table -> its columns, rows and start years; any
 Over time choice -> the graphs (the picked rows' chart and the table's other graphs; a card click swaps one up top) and
 the Values tab (values, sources, method, forecast details); Forecast switch -> the forecast controls and the Values tab's
 forecast section; table and column -> the tracker's categories; tracker choices -> its chart, table and working; tracker
@@ -36,7 +40,7 @@ from urllib.parse import urlencode
 
 import plotly.graph_objects as go
 import polars as pl
-from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash import Dash, Input, Output, State, dcc, html, no_update
 
 from dashboard import command_hub as hub
 from dashboard import forecast_explain, insights_view, printed_tables
@@ -162,6 +166,7 @@ def layout(tab: str = "", pick: str = "", show: str = "", forecast: str = "", me
     over_time = [
         dcc.Store(id="trends-open", data={"pick": str(pick)[:300], "measure": str(measure or "")[:300], "row": str(row or "")[:300]}
                   if isinstance(pick, str) and pick else None),
+        dcc.Store(id="trends-opened"),  # set once the table picker has looked at the address (see table_options)
         tg.gallery("trends", controls=controls, show=show, lead_actions=chart_type_picker("trends-chart-type")),
     ]
     values = [
@@ -346,7 +351,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:  # noqa: C
     """Callbacks for the Insights tab (dashboard/insights_view.py), the pickers, the chart and its numbers, the forecast switch,
     the Graphs tab and the Category tracker."""
     insights_view.register(app, repo)
-    printed_tables.register(app, repo)
+    printed_tables.register(app, repo, TABLE)
     for hub_id in (TABLE, "trends-measure", "trends-rows", "trends-formula", "trends-cat-formula"):
         hub.register(app, hub_id)
     choices = [Input(TABLE, "data"), Input("trends-measure", "data"), Input("trends-rows", "data"), Input("trends-editions", "value"),
@@ -374,19 +379,26 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:  # noqa: C
     @app.callback(
         Output(f"{TABLE}-catalog", "data"),
         Output(TABLE, "data"),
+        Output("trends-opened", "data"),
         *STATE_INPUTS,
         State(TABLE, "data"),
         State("trends-open", "data"),
+        State("tables-open", "data"),
+        State("trends-opened", "data"),
     )
-    def table_options(filter_state, _refresh, current, opened):
-        """Filters -> every table with a history (keeping the current pick if it's still there; on first load, a table named
-        in the address by an assistant button)."""
+    def table_options(filter_state, _refresh, current, opened, printed, done):
+        """Filters -> every table with a history (keeping the current pick if it's still there). The first call opens a table
+        named in the address by an assistant button or an insight card (?pick=, or the title of the As printed tab's ?table=,
+        so both tabs agree). "First" is the trends-opened marker, not an empty trigger: on a full page load the shell's
+        refresh can arrive first, and the address must still win then."""
         tables = repo.get_trend_tables(HdsFilters.from_state(filter_state), min_years=fc.MIN_POINTS)
         keys = tables["title_key"].to_list()
         wanted = opened.get("pick") if isinstance(opened, dict) else None
-        if ctx.triggered_id is None and wanted in keys:
+        if not wanted and isinstance(printed, str) and printed:
+            wanted = (repo.get_table(printed) or {}).get("title_key")
+        if done is not True and wanted in keys:
             current = wanted
-        return topic_catalog(tables, _table_badges), current if current in keys else (keys[0] if keys else None)
+        return topic_catalog(tables, _table_badges), current if current in keys else (keys[0] if keys else None), True
 
     @app.callback(
         Output("trends-measure-catalog", "data"),

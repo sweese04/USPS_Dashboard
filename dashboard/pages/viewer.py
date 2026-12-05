@@ -8,7 +8,7 @@
 
 Links to the viewer open in the same tab. Its Back button returns to wherever the person came from (browser history; the
 fixed page named on the button when the viewer was opened directly), and Full screen fills the screen with the PDF
-(dashboard/assets/viewer.js; Esc or the button leaves it). PDFs open fitted to the page width.
+(dashboard/assets/viewer.js; Esc or the button leaves it). PDFs open at 100% zoom; PDF.js's toolbar zooms in or out.
 
 Every value in the address comes from the browser, so each is checked here before anything is shown: the source report
 must be one the library knows, a My files item must be the signed-in user's own (LibraryStore), a library report must
@@ -52,11 +52,11 @@ def _page(value) -> int:
 
 
 def _pdf_frame(pdf_url: str, page: int, title: str) -> html.Div:
-    """PDF.js showing `pdf_url` at `page` (the browser's own viewer, in a new tab, if PDF.js isn't installed)."""
+    """PDF.js showing `pdf_url` at `page` (a link to the browser's own viewer, in this tab, if PDF.js isn't installed)."""
     if not viewer_route.installed():
         return callout(["The in-dashboard viewer isn't installed on this server (run scripts/fetch_pdfjs.py). ",
-                        html.A("Open the PDF in your browser instead", href=f"{pdf_url}#page={page}", target="_blank", rel="noopener")])
-    src = f"{viewer_route.VIEWER}?file={quote(pdf_url, safe='')}#page={page}&zoom=page-width"
+                        html.A("Open the PDF in your browser instead", href=f"{pdf_url}#page={page}")])
+    src = f"{viewer_route.VIEWER}?file={quote(pdf_url, safe='')}#page={page}&zoom=100"
     leave = html.Button("✕ Exit full screen", className="btn btn-primary viewer-exit-full", type="button", title="Leave full screen (Esc)")
     return html.Div([leave, html.Iframe(src=src, title=title, className="pdf-frame", allow="fullscreen")], className="pdf-stage card")
 

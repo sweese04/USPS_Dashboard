@@ -417,6 +417,22 @@ class AnalyticsRepository:
         )
         return df.row(0, named=True) if df.height else {"title": title_key, "table_number": None, "units": None, "report_id": None}
 
+    def get_newest_printing(self, title_key: str) -> Optional[str]:
+        """The table_id of the newest report's printing of this title (its first part, the one `get_title_info` describes),
+        for Trends' As printed tab; None when no report printed it."""
+        df = self.db.query(
+            """
+            SELECT table_id
+            FROM hds_tables
+            JOIN hds_reports USING (report_id)
+            WHERE title_key = ?
+            ORDER BY fiscal_year DESC, page_start, table_id
+            LIMIT 1
+            """,
+            [title_key],
+        )
+        return df["table_id"][0] if df.height else None
+
     # -- future insights ------------------------------------------------------
 
     def get_category_groups(self, title_key: str, measure: str, filters: HdsFilters = NO_FILTERS) -> list[str]:

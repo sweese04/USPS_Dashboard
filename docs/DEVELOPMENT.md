@@ -373,7 +373,8 @@ Any view that shows table data shows its sources (a rule in `CLAUDE.md`):
    `stitched_sources(repo, df)` for a Topics graph (`iv.compute` already fills `view.sources`), `table_source(repo, table_id)` for one table.
 2. Render them with `dashboard.sources_view`: `sources_list(sources, available)` (newest first, long lists fold) on the numbers
    tab, `source_line(sources, available, "<where the list is>")` under the chart, `markdown_pdf_link(...)` for a DataTable cell
-   (give the table `markdown_options={"link_target": "_blank", "html": False}`). `available = source_library().available()`.
+   (`components.data_table` already gives every table `markdown_options={"link_target": "_self", "html": False}`, so the
+   link stays in this tab; a table built another way needs the same). `available = source_library().available()`.
 3. Links go to `pdf_href(report_id, page)` (opens at the page) or `pdf_href(report_id, download=True)`; never build a file path.
 4. Page numbers are positions in the PDF file (1-based), as recorded at extraction (`hds_tables.page_start`/`page_end`), which is
    what `#page=N` opens; they're not the page numbers printed on the paper.
@@ -593,6 +594,11 @@ Update `utils/mock_data.py` so mock mode has it too.
   under the lock (`tests/test_table_links.py: test_many_threads_opening_cursors_at_once`). Register anything new the same way.
 - **Hidden tabs still run their callbacks** (their components are in the page): a heavy callback on a rarely used tab costs
   the same as before the tabs existed.
+- **"First load" isn't `ctx.triggered_id is None`.** On a full page load the shell's `refresh` callback (it writes
+  `REFRESH_STORE`) can reach a page callback before that callback's own initial call, so the first call arrives with a trigger.
+  Anything that must happen once per page load, such as opening a table named in the address, keeps a memory `dcc.Store`
+  marker that the callback sets on its first call (Trends: `trends-opened` in `table_options`; As printed: `tables-followed`
+  in `printed_tables.table_catalog`). `scripts/printed_follow_check.py` checks this in Chrome.
 - **Dash logs "Circular Dependencies"** in the browser console on every page. It predates the tabs (checked against commit
   180697d) and nothing breaks; `scripts/subpages_check.py` ignores exactly that message.
 - **Windows venv from WSL:** call `.venv/Scripts/python.exe`; paths in output are Windows paths.

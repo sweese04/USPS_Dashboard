@@ -2,11 +2,17 @@
 
 `content(pick, show)` is the tab: the report-and-table picker, the table's facts (its PDF pages, units, how it was read),
 its cells as printed, the table drawn as graphs (dashboard/table_graphs.py), and what the table measures. `register(app,
-repo)` adds its callbacks through Trends' gated app. This is the place to check a number against the original page: nothing
-here is joined, converted or corrected.
+repo, follow)` adds its callbacks through Trends' gated app. This is the place to check a number against the original page:
+nothing here is joined, converted or corrected.
 
-Callbacks (Input -> what changes): refresh or a report opened in the picker -> the picker's tables (and, on first load, a
-table named in the address); a table picked (or refresh) -> its facts, what it measures and its cells; the table -> its graphs.
+Over time follows a table *title* across every report that printed it; this tab shows one report's printing of a table.
+It opens on the newest printing of the table picked on Over time (the `follow` store) and moves with that pick whenever it
+changes; a table picked here (any report, any table) stays until it does. A table named in the address (?table=) wins on
+first load.
+
+Callbacks (Input -> what changes): refresh, a report opened in the picker, or the Over time pick -> the picker's tables and
+the table shown (on first load, a table named in the address); a table picked (or refresh) -> its facts, what it measures and
+its cells; the table -> its graphs.
 """
 from __future__ import annotations
 
@@ -28,11 +34,13 @@ from models.sources import Source, table_source
 from models.table_shape import from_cells
 
 HUB = "tables-table"
+SEEN = "tables-followed"   # the Over time pick this tab last reacted to ({"key": title_key}); None until the first look
 
 HOW = ("The As printed tab", [
     PICK_ONE, CTRL_K,
-    "Open any table from any report, exactly as it was printed: the picker lists the reports down the left (newest first); click "
-    "one, then pick a table, or search by title or number. Under the picker: the table's facts (its PDF pages, with links to open "
+    "Open any table from any report, exactly as it was printed. The tab opens on the newest report's printing of the table picked on "
+    "the Over time tab, and follows it when you pick another there. To see a different printing or table, use the picker: it lists "
+    "the reports down the left (newest first); click one, then pick a table, or search by title or number. Under the picker: the table's facts (its PDF pages, with links to open "
     "the report there, its units and source note, and whether it was read from ruled lines or from the spacing of the text), its "
     "cells as printed, the table drawn as graphs, and what the table measures and how it changed over the years.",
     "Nothing here is joined, converted or corrected, so this is the place to check a number against the original page. To propose a "
@@ -64,7 +72,8 @@ def content(pick: str = "", show: str = "") -> list:
     guide = [html.Div(id="tables-guide")]
     return [
         *table,
-        html.Div([dcc.Store(id="tables-open", data=pick if isinstance(pick, str) else None), tg.gallery("tables", show=show)]),
+        html.Div([dcc.Store(id="tables-open", data=pick if isinstance(pick, str) else None), dcc.Store(id=SEEN),
+                  tg.gallery("tables", show=show)]),
         *guide,
     ]
 
@@ -74,8 +83,9 @@ def how() -> tuple:
     return HOW
 
 
-def register(app: Dash, repo: AnalyticsRepository) -> None:
-    """Callbacks for the lazy report/table catalog, showing a table, and its Graphs tab."""
+def register(app: Dash, repo: AnalyticsRepository, follow: str) -> None:
+    """Callbacks for the lazy report/table catalog, showing a table, and its graphs. `follow` is the id of the store holding
+    the title_key picked on Over time (Trends' table picker), which this tab follows."""
     hub.register(app, HUB)
 
     def graphs_for(table_id, _filter_state):
@@ -94,25 +104,35 @@ def register(app: Dash, repo: AnalyticsRepository) -> None:
     @app.callback(
         Output(f"{HUB}-catalog", "data"),
         Output(HUB, "data"),
+        Output(SEEN, "data"),
         Input(REFRESH_STORE, "data"),
         Input(f"{HUB}-browse", "data"),
+        Input(follow, "data"),
         State(HUB, "data"),
         State("tables-open", "data"),
+        State(SEEN, "data"),
     )
-    def table_catalog(_refresh, browse, current, opened):
-        """Reports down the side; the open report's tables in the grid (one report at a time). On first load, a table named in
-        the address (?pick=, from an assistant button) is opened if it exists."""
+    def table_catalog(_refresh, browse, followed, current, opened, seen):
+        """Reports down the side; the open report's tables in the grid (one report at a time). The table shown follows the
+        Over time pick: on the first look and whenever that pick changes, its newest printing (unless the table shown is
+        already a printing of it); a refresh keeps the table picked here. On first load, a table named in the address
+        (?table=, from an assistant button or an old Table Explorer link) is opened instead, if it exists. Browsing a
+        report only lists its tables. Every value is from the browser: checked before use."""
         reports = repo.get_filter_options()["reports"]
-        if ctx.triggered_id is None and isinstance(opened, str) and opened and repo.get_table(opened):
-            current = opened
         if ctx.triggered_id == f"{HUB}-browse" and browse in reports:
-            return _catalog(repo, reports, browse), no_update
-        table = repo.get_table(current) if current else None
+            return _catalog(repo, reports, browse), no_update, no_update
+        key = followed if isinstance(followed, str) and followed else None
+        first = not isinstance(seen, dict)
+        if first and isinstance(opened, str) and opened and repo.get_table(opened):
+            current = opened
+        elif first or key != seen.get("key"):
+            current = _follow(repo, key, current)
+        table = repo.get_table(current) if isinstance(current, str) and current else None
         report_id = table["report_id"] if table else (reports[-1] if reports else None)
         catalog = _catalog(repo, reports, report_id)
         if table is None:
             current = catalog["items"][0]["value"] if catalog["items"] else None  # first table of the newest report
-        return catalog, current
+        return catalog, current, {"key": key}
 
     @app.callback(
         Output("tables-meta", "children"),
@@ -135,6 +155,17 @@ def register(app: Dash, repo: AnalyticsRepository) -> None:
         columns = [{"name": name.strip(), "id": name} for name in grid.columns]
         meta = _meta(table, table_source(repo, table_id), source_library().available())
         return meta, _guide(table, repo.get_table_context(table_id)), grid.to_dicts(), columns
+
+
+def _follow(repo: AnalyticsRepository, title_key: Optional[str], current) -> Optional[str]:
+    """The table to show for the Over time pick `title_key`: `current` when it's already a printing of that title (an older
+    edition picked here, or one named in the address), otherwise the newest printing; `current` when there's nothing to follow."""
+    if not title_key:
+        return current
+    table = repo.get_table(current) if isinstance(current, str) and current else None
+    if table is not None and table.get("title_key") == title_key:
+        return current
+    return repo.get_newest_printing(title_key) or current
 
 
 def _catalog(repo: AnalyticsRepository, reports: list[str], report_id) -> dict:

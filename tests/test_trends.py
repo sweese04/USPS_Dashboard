@@ -139,6 +139,54 @@ class TrendsPageTest(unittest.TestCase):
         again = self.graphs(order=swapped["trends-tg-order"]["data"], rows=["Periodicals", "Marketing Mail"])
         self.assertEqual(again["trends-tg-order"]["data"][0], "lead")       # changing a choice brings your rows back up top
 
+    def printed(self, followed, current, seen, opened=None, changed="trends-table.data"):
+        """Fire the As printed picker as if `changed` triggered it; returns (the table it shows, what it remembers following)."""
+        out = self.fire("tables-table-catalog.data", {("trends-table", "data"): followed, ("tables-table", "data"): current,
+                                                      ("tables-followed", "data"): seen, ("tables-open", "data"): opened}, changed)
+        return out.get("tables-table", {}).get("data"), out.get("tables-followed", {}).get("data")
+
+    def test_as_printed_follows_the_table_picked_on_over_time(self):
+        repo = self.app.repo
+        newest = repo.get_newest_printing(TABLE)
+        self.assertEqual(repo.get_table(newest)["title_key"], TABLE)
+        ids = repo.get_all_tables()["table_id"].to_list()
+        other = next(t for t in ids if repo.get_table(t)["title_key"] != TABLE)
+        older = [t for t in ids if t != newest and repo.get_table(t)["title_key"] == TABLE]
+        self.assertTrue(older, "the mock data prints this title in more than one report")
+        # the reported bug: Over time on one table, As printed still on another
+        self.assertEqual(self.printed(TABLE, other, {"key": "some other title"}), (newest, {"key": TABLE}))
+        self.assertEqual(self.printed(TABLE, other, None)[0], newest)                                   # the first look follows too
+        self.assertEqual(self.printed(TABLE, other, {"key": TABLE}, changed="refresh-token.data")[0], other)  # a refresh keeps a pick made here
+        self.assertEqual(self.printed(TABLE, older[0], {"key": "some other title"})[0], older[0])     # an older printing of it stays
+        self.assertEqual(self.printed(TABLE, other, None, opened=other)[0], other)                      # ?table= wins on the first look
+        self.assertEqual(self.printed(TABLE, other, {"key": TABLE}, opened=newest)[0], other)           # ...and only then
+        shown, seen = self.printed(["<x>"], {"a": 1}, "junk")                                         # untrusted values
+        self.assertIsNotNone(repo.get_table(shown))
+        self.assertEqual(seen, {"key": None})
+
+    def test_a_table_named_for_as_printed_opens_its_title_on_over_time(self):
+        from models.forecast import MIN_POINTS
+        newest = self.app.repo.get_newest_printing(TABLE)
+        other = next(k for k in self.app.repo.get_trend_tables(min_years=MIN_POINTS)["title_key"].to_list() if k != TABLE)
+        dep = next(d for d in self.deps if "trends-table-catalog.data" in d["output"])
+        values = {("filter-state", "data"): {}, ("refresh-token", "data"): 0, ("trends-table", "data"): other, ("tables-open", "data"): newest}
+        prop = lambda i: {"id": i["id"], "property": i["property"], "value": values.get((i["id"], i["property"]))}  # noqa: E731
+        outputs = [{"id": p.rsplit(".", 1)[0], "property": p.rsplit(".", 1)[1]} for p in dep["output"].strip(".").split("...")]
+        payload = {"output": dep["output"], "outputs": outputs, "inputs": [prop(i) for i in dep["inputs"]],
+                   "state": [prop(i) for i in dep["state"]], "changedPropIds": []}                    # first load
+        out = self.client.post("/_dash-update-component", data=json.dumps(payload), content_type="application/json").get_json()
+        self.assertEqual(out["response"]["trends-table"]["data"], TABLE)
+
+    def test_the_address_wins_even_when_the_shells_refresh_arrives_first(self):
+        """On a full page load the shell's refresh can be the picker's first trigger: ?pick= must still open, and only once."""
+        from models.forecast import MIN_POINTS
+        other = next(k for k in self.app.repo.get_trend_tables(min_years=MIN_POINTS)["title_key"].to_list() if k != TABLE)
+        values = {("trends-table", "data"): other, ("trends-open", "data"): {"pick": TABLE, "measure": "", "row": ""}}
+        out = self.fire("trends-table-catalog.data", values, changed="refresh-token.data")
+        self.assertEqual((out["trends-table"]["data"], out["trends-opened"]["data"]), (TABLE, True))
+        out = self.fire("trends-table-catalog.data", {**values, ("trends-opened", "data"): True}, changed="refresh-token.data")
+        self.assertEqual(out["trends-table"]["data"], other)                          # later refreshes keep the person's own pick
+
     def test_viewers_cant_use_it(self):
         resp = _fire(signed_in_client(self.app, "viewer"), self.deps, "trends-values.data",
                      {("trends-table", "data"): TABLE, ("trends-measure", "data"): "Value", ("trends-rows", "data"): ["Periodicals"]})

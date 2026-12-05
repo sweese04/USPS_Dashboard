@@ -277,8 +277,16 @@ class RenderTest(unittest.TestCase):
     def test_viewer_links_open_in_the_same_tab(self):
         link = ai_chat._link({"href": "/viewer?doc=FY2015&page=4", "label": "Open"})
         self.assertEqual(type(link).__name__, "Link")
-        download = ai_chat._link({"href": "/files/item/3/download", "label": "Download"})
-        self.assertEqual(download.target, "_blank")
+        download = ai_chat._link({"href": "/files/item/3/download", "label": "Download"}).to_plotly_json()
+        self.assertEqual((download["type"], download["props"].get("download")), ("A", ""))  # downloads; the page stays put
+        self.assertNotIn("target", download["props"])
+        for href, viewer in (("/source-pdf/FY2015#page=4", "/viewer?doc=FY2015&page=4"), ("/source-pdf/FY2015", "/viewer?doc=FY2015"),
+                             ("/files/item/3/download?inline=1", "/viewer?file=3")):       # PDFs to read open in the viewer, here
+            link = ai_chat._link({"href": href, "label": "Open"})
+            self.assertEqual((type(link).__name__, link.href), ("Link", viewer), href)
+        pdf = ai_chat._link({"href": "/source-pdf/FY2015?download=1", "label": "Download"}).to_plotly_json()
+        self.assertEqual(pdf["props"]["href"], "/source-pdf/FY2015?download=1")
+        self.assertNotIn("target", pdf["props"])
 
     def test_a_running_task_shows_its_partial_answer_and_stop(self):
         live = {"running": True, "steps": [], "partial": "Banks fell", "status": ""}

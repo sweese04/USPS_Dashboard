@@ -41,14 +41,15 @@ from dash import ALL, ClientsideFunction, Input, Output, State, ctx, dcc, html, 
 from ai import agent, guard, providers, verify, writer
 from dashboard import assistant as tools
 from dashboard.components import brand_logo, callout
+from dashboard.sources_view import viewer_href
 
 CHAT, MESSAGES, PENDING, RUN, LIVE, POLL = "ai-chat", "ai-messages", "ai-pending", "ai-run", "ai-live", "ai-poll"
 POLL_MS = 1000
 MAX_RUNS_PER_USER = int(os.getenv("AI_MAX_RUNS_PER_USER") or 2)   # tasks one person can have going at once
 EXPLAIN_PER_HOUR = int(os.getenv("AI_EXPLAIN_PER_HOUR") or 20)     # questions an explain-only account may ask in an hour
 # Addresses served by Flask rather than Dash: a report PDF, the viewer, or a My files download. Links come back from the
-# browser's session storage with the conversation, so only exactly these shapes become plain links (a new tab); anything
-# else must be an in-app path, followed with dcc.Link.
+# browser's session storage with the conversation, so only exactly these shapes become links (see `_link`: every one stays
+# in this tab); anything else must be an in-app path, followed with dcc.Link.
 PDF_LINK = re.compile(r"/source-pdf/[A-Za-z0-9_.-]{1,64}(\?download=1)?(#page=\d{1,5})?|/files/item/\d{1,12}/download(\?inline=1)?"
                       r"|/viewer\?(doc=[A-Za-z0-9_.-]{1,64}|file=\d{1,12}|pub=\d{1,12})(&page=\d{1,5})?")
 # The in-dashboard viewer (a Dash page): followed in the same tab, as everywhere else (its Back button returns here).
@@ -590,17 +591,32 @@ def _proposal_card(p: dict, where: str, index: int, step: int) -> html.Div:
 
 
 def _link(link: Any):
-    """A step's link: the viewer and in-app paths in the same tab; a download in a new tab; anything else dropped."""
+    """A step's link, always in this tab (the conversation lives in the shell, so it survives moving between pages): the
+    viewer and in-app paths as dcc.Links; a report PDF or a My files PDF to read becomes the dashboard's viewer at that page;
+    a download is a plain download link (the page stays where it is). Anything else is dropped."""
     if not isinstance(link, dict):
         return None
     href, label = str(link.get("href", "")), str(link.get("label", ""))
     if VIEWER_LINK.fullmatch(href):
         return dcc.Link(label + " →", href=href, className="ai-link")
     if PDF_LINK.fullmatch(href):
-        return html.A(label + " ↗", href=href, target="_blank", rel="noopener", className="ai-link")
+        viewer = _as_viewer(href)
+        if viewer:
+            return dcc.Link(label + " →", href=viewer, className="ai-link")
+        return html.A(label + " ⤓", href=href, download="", className="ai-link")
     if href.startswith("/") and not href.startswith("//"):
         return dcc.Link(label + " →", href=href, className="ai-link")
     return None
+
+
+def _as_viewer(href: str) -> Optional[str]:
+    """The viewer's address for a PDF meant to be read (`/source-pdf/<key>#page=N`, `/files/item/<id>/download?inline=1`);
+    None for a download. `href` has already matched PDF_LINK."""
+    found = re.fullmatch(r"/source-pdf/([A-Za-z0-9_.-]{1,64})(?:#page=(\d{1,5}))?", href)
+    if found:
+        return viewer_href(doc=found.group(1), page=int(found.group(2)) if found.group(2) else None)
+    found = re.fullmatch(r"/files/item/(\d{1,12})/download\?inline=1", href)
+    return viewer_href(file=int(found.group(1))) if found else None
 
 
 # --- the pop-up on every page ---------------------------------------------------------------------------------------------
