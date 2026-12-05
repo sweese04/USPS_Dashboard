@@ -17,7 +17,7 @@ from dashboard.components import (
     table_columns,
 )
 from dashboard.sources_view import markdown_pdf_link, source_library
-from dashboard.state import STATE_INPUTS
+from dashboard.state import STATE_INPUTS, as_strings
 from models import table_links
 from models.repository import AnalyticsRepository, HdsFilters
 
@@ -174,7 +174,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
     )
     def update_issues(kinds, filter_state, _refresh):
         """Types picked and filters -> the matching issues, each linked to its page of the report's PDF."""
-        issues = repo.get_issues(HdsFilters.from_state(filter_state), tuple(kinds or ()))
+        issues = repo.get_issues(HdsFilters.from_state(filter_state), tuple(as_strings(kinds)))
         available = source_library().available()
         rows = [{**r, "pdf": markdown_pdf_link(r["report"], r["page"], r["report"] in available, f"Open page {r['page']}") if r.get("page") else ""}
                 for r in issues.to_dicts()]
@@ -211,7 +211,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         if picked:
             found = found.filter(pl.col("new_report").is_in(picked))
         small = found.filter(pl.col("rounding")).height
-        if "on" not in (rounding or []):
+        if "on" not in as_strings(rounding):
             found = found.filter(~pl.col("rounding"))
         available = source_library().available()
 
@@ -231,6 +231,6 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                    {"name": "Printed in", "id": "new_from", "presentation": "markdown"},
                    {"name": "Older number", "id": "old", "type": "numeric"}, {"name": "Printed in ", "id": "old_from", "presentation": "markdown"},
                    {"name": "Change (%)", "id": "pct", "type": "numeric"}, {"name": "Carried over", "id": "how"}]
-        hidden = "" if "on" in (rounding or []) else f" {small:,} rounding-sized changes are hidden."
+        hidden = "" if "on" in as_strings(rounding) else f" {small:,} rounding-sized changes are hidden."
         summary = callout(f"{len(rows):,} numbers changed by {', '.join(picked) if picked else 'any report'}.{hidden}")
         return rows, columns if rows else [], summary

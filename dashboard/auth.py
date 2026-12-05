@@ -20,13 +20,16 @@ written to the activity log (auth/audit.py).
 from __future__ import annotations
 
 import functools
+import hashlib
 import hmac
 import json
 import logging
 import os
 import secrets
+import sqlite3
 import threading
 import time
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from typing import Callable, Optional
@@ -213,7 +216,9 @@ def init_app(app: Dash, cfg: Settings, store: UserStore, audit_store: AuditLog) 
     )
     # Brute force (MITRE ATT&CK T1110): one name from one place, one name from anywhere (distributed guessing),
     # and one place trying many names (password spraying).
-    per_pair, per_name, per_client = _Throttle(5, 300.0), _Throttle(20, 900.0), _Throttle(30, 900.0)
+    # Counted in the users database, so every server process sharing it counts together (and a restart starts afresh).
+    failures = _Failures(cfg.users_db_path, server.secret_key)
+    per_pair, per_name, per_client = _Throttle(failures, "pair", 5, 300.0), _Throttle(failures, "name", 20, 900.0), _Throttle(failures, "client", 30, 900.0)
     ui_seen = _Recent(1.5)
 
     @server.before_request
@@ -469,37 +474,66 @@ def _stored_secret(path: Path) -> str:
     return key
 
 
+class _Failures:
+    """Failed sign-ins, kept in the users database (table `sign_in_failures`) so that every server process using it counts
+    them together. A key is stored only as an HMAC under the app's secret, never as the typed name or the address, and
+    rows go once they're older than the longest window. Emptied when the app starts (as in-memory counters were)."""
+
+    KEEP_SECONDS = 900.0  # the longest throttle window
+
+    def __init__(self, path: str | Path, secret: str):
+        self.path, self._secret = Path(path), (secret or "").encode()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as con, con:
+            con.execute("CREATE TABLE IF NOT EXISTS sign_in_failures (scope TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL)")
+            con.execute("CREATE INDEX IF NOT EXISTS sign_in_failures_key ON sign_in_failures (scope, key, at)")
+            con.execute("DELETE FROM sign_in_failures")
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=10)
+
+    def key(self, key) -> str:
+        """`key` (a name, an address, or both) as the stored HMAC."""
+        text = "\x1f".join(map(str, key)) if isinstance(key, tuple) else str(key)
+        return hmac.new(self._secret, text.encode(), hashlib.sha256).hexdigest()
+
+    def count(self, scope: str, key, since: float) -> int:
+        """Failures for `key` in `scope` after `since` (a time.time())."""
+        with closing(self._connect()) as con:
+            return con.execute("SELECT COUNT(*) FROM sign_in_failures WHERE scope = ? AND key = ? AND at > ?",
+                               (scope, self.key(key), since)).fetchone()[0]
+
+    def add(self, scope: str, key) -> None:
+        """Record one failure now (and drop every row past KEEP_SECONDS)."""
+        now = time.time()
+        with closing(self._connect()) as con, con:
+            con.execute("DELETE FROM sign_in_failures WHERE at <= ?", (now - self.KEEP_SECONDS,))
+            con.execute("INSERT INTO sign_in_failures (scope, key, at) VALUES (?, ?, ?)", (scope, self.key(key), now))
+
+    def clear(self, scope: str, key) -> None:
+        """Forget `key`'s failures in `scope`."""
+        with closing(self._connect()) as con, con:
+            con.execute("DELETE FROM sign_in_failures WHERE scope = ? AND key = ?", (scope, self.key(key)))
+
+
 class _Throttle:
-    """Locks a key (a client, a username, or both) out for a while after `limit` failures within `window` seconds."""
+    """Locks a key (a client, a username, or both) out for a while after `limit` failures within `window` seconds. The
+    failures are counted in `_Failures`, shared by every process; rows expire, so a spray of random names can't grow it."""
 
-    def __init__(self, limit: int = 5, window: float = 300.0):
-        self.limit, self.window = limit, window
-        self._fails: dict = {}
-        self._lock = threading.Lock()
-
-    def _recent(self, key) -> list[float]:
-        cutoff = time.monotonic() - self.window
-        fails = [t for t in self._fails.get(key, []) if t > cutoff]
-        if fails:
-            self._fails[key] = fails
-        else:
-            self._fails.pop(key, None)  # don't grow without bound under a spray of random names
-        return fails
+    def __init__(self, failures: _Failures, scope: str, limit: int = 5, window: float = 300.0):
+        self.failures, self.scope, self.limit, self.window = failures, scope, limit, window
 
     def locked(self, key) -> bool:
         """Whether `key` has reached the failure limit within the window."""
-        with self._lock:
-            return len(self._recent(key)) >= self.limit
+        return self.failures.count(self.scope, key, time.time() - self.window) >= self.limit
 
     def fail(self, key) -> None:
         """Count one failure for `key`."""
-        with self._lock:
-            self._fails[key] = self._recent(key) + [time.monotonic()]
+        self.failures.add(self.scope, key)
 
     def clear(self, key) -> None:
         """Forget `key`'s failures (after a successful sign-in)."""
-        with self._lock:
-            self._fails.pop(key, None)
+        self.failures.clear(self.scope, key)
 
 
 class _Recent:

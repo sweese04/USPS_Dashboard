@@ -19,6 +19,7 @@ from auth.audit import CATEGORIES, OUTCOMES, Filters
 from auth.users import ROLE_LABELS, assignable_roles
 from dashboard.auth import audit, audit_log, current_user, user_store
 from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, kpi_card, page_header, panel, subpages
+from dashboard.state import as_text, bump
 
 PATH = "/audit"
 NAME = "Activity log"
@@ -221,7 +222,7 @@ def register_callbacks(app: Dash, repo) -> None:
         """Filters, refresh or the 30 s poll -> matching events and the period's KPIs."""
         log = audit_log()
         rows = log.query(_filters(period, user, category, outcome, text, SHOWN))
-        stats = log.stats(_since(period) or "")
+        stats = log.stats(_since(period if isinstance(period, str) else None) or "")
         count = f"{len(rows):,} event{'s' if len(rows) != 1 else ''}" + (f" (the newest {SHOWN:,}; export for more)" if len(rows) >= SHOWN else "")
         users = [{"label": u, "value": u} for u in log.usernames()]
         return ([_row(r) for r in rows], COLUMNS, count, users,
@@ -300,18 +301,20 @@ def register_callbacks(app: Dash, repo) -> None:
         store, me = user_store(), current_user()
         target = next((s for s in store.sessions() if s.ref == ref), None)
         if target is None:
-            return callout("That session has already ended, so there is nothing to do.", tone="info"), (changed or 0) + 1
+            return callout("That session has already ended, so there is nothing to do.", tone="info"), bump(changed)
         if target.role not in assignable_roles(me) or ref == _session_ref():
             audit("end session", category="security", target=target.username, outcome="denied", detail={"session": ref, "role": target.role})
             return callout("Only root can end administrator and root sessions. To end your own session, use Sign out in the account menu.", tone="warn"), no_update
         store.end_session(target.id, f"ended by {me.username}")
         audit("end session", category="admin", target=target.username, detail={"session": ref, "ip": target.ip})
-        return callout(f"Ended {target.username}'s session. That browser will be signed out on its next click.", tone="good"), (changed or 0) + 1
+        return callout(f"Ended {target.username}'s session. That browser will be signed out on its next click.", tone="good"), bump(changed)
 
 
 def _filters(period, user, category, outcome, text, limit) -> Filters:
-    return Filters(since=_since(period), username=user or None, category=category or None, outcome=outcome or None,
-                   text=(text or "").strip()[:100] or None, limit=limit)
+    """The log filters from the page's controls (each from the browser: anything of the wrong type means "any")."""
+    return Filters(since=_since(period if isinstance(period, str) else None), username=as_text(user, 64) or None,
+                   category=as_text(category, 32) or None, outcome=as_text(outcome, 32) or None,
+                   text=as_text(text).strip()[:100] or None, limit=limit)  # the limit is the page's own
 
 
 def _since(period: Optional[str]) -> Optional[str]:

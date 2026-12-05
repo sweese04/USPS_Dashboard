@@ -26,7 +26,7 @@ from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 from dashboard.auth import audit, current_user
 from dashboard.components import OPEN_PAGE, SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
 from dashboard.sources_view import source_library, viewer_href
-from dashboard.state import current_repo, data_service, documents, library
+from dashboard.state import as_text, bump, current_repo, data_service, documents, library, picked_row
 from models import indicators as ind
 from models.documents import DocumentError
 from models.library import LibraryError
@@ -360,9 +360,8 @@ def register_callbacks(app: Dash, repo) -> None:
                   prevent_initial_call=True)
     def select(active, rows):
         """User reports row clicked -> that report is selected."""
-        if not active or not rows or active.get("row") is None or active["row"] >= len(rows):
-            return no_update
-        return rows[active["row"]].get("id")
+        row = picked_row(active, rows)
+        return row.get("id") if row else no_update
 
     @app.callback(
         Output("lib-detail", "children"), Output("lib-mark", "hidden"), Output("lib-remove-wrap", "hidden"),
@@ -409,7 +408,7 @@ def register_callbacks(app: Dash, repo) -> None:
 
         def picked(cell, rows):
             """The id of the row selected in a table (None when nothing is)."""
-            return rows[cell["row"]].get("id") if cell and rows and cell.get("row") is not None and cell["row"] < len(rows) else None
+            return picked_row(cell, rows).get("id")
 
         messages = {"lib-action-msg": no_update, "lib-review-msg": no_update, "lib-removed-msg": no_update}
         where = {"lib-mark": "lib-action-msg", "lib-remove": "lib-action-msg", "lib-delete": "lib-action-msg",
@@ -431,7 +430,7 @@ def register_callbacks(app: Dash, repo) -> None:
         except DocumentError as exc:
             messages[where] = callout(str(exc), tone="warn")
             return no_update, *messages.values()
-        return (changed or 0) + 1, *messages.values()
+        return bump(changed), *messages.values()
 
     @app.callback(Output("lib-publish-file-wrap", "hidden"), Output("lib-publish-upload-wrap", "hidden"), Input("lib-publish-source", "value"))
     def publish_source(source):
@@ -476,7 +475,7 @@ def register_callbacks(app: Dash, repo) -> None:
             return callout(str(exc), tone="warn"), no_update
         return (html.Div([callout(f"“{doc.title}” is published in User reports, marked ★ Unreviewed until a reviewer reads it.", tone="good"),
                           dcc.Link("Open it in the viewer", href=viewer_href(pub=doc.id), className="source-link")],
-                         className="stack-sm"), (changed or 0) + 1)
+                         className="stack-sm"), bump(changed))
 
     @app.callback(
         Output("lib-annual-msg", "children"), Output("lib-changed", "data", allow_duplicate=True),
@@ -489,7 +488,8 @@ def register_callbacks(app: Dash, repo) -> None:
         """Add to the annual reports (root) -> the PDF joins Annual reports, ready for its tables to be extracted."""
         if not n:
             return no_update, no_update
-        if (report_id or "").strip().upper().startswith(USER_REPORT_PREFIX):
+        report_id, title = as_text(report_id, 40), as_text(title, 200)  # text boxes; anything else came from elsewhere
+        if report_id.strip().upper().startswith(USER_REPORT_PREFIX):
             return callout(f"Edition ids starting with {USER_REPORT_PREFIX} are kept for user reports. Use one such as FY2026.", tone="warn"), no_update
         if (report_id or "").strip() in {d.report_id for d in source_library().documents(verify=False) if d.report_id}:
             return callout(f"The edition {report_id} is already in the data. Use a new id.", tone="warn"), no_update
@@ -502,7 +502,7 @@ def register_callbacks(app: Dash, repo) -> None:
         except DocumentError as exc:
             return callout(str(exc), tone="warn"), no_update
         return callout(f"{doc.report_id} is in Annual reports. Next, extract its tables so a reviewer can approve them into the data.",
-                       tone="good"), (changed or 0) + 1
+                       tone="good"), bump(changed)
 
     @app.callback(
         Output("lib-import-job", "data"), Output("lib-import-poll", "disabled"), Output("lib-import-status", "children"),
@@ -534,9 +534,12 @@ def register_callbacks(app: Dash, repo) -> None:
             return no_update, True, callout("The report's PDF is missing from storage.", tone="warn")
         report_id = doc.report_id if doc.category == "annual" else f"{USER_REPORT_PREFIX}{doc.id}"
         year = doc.fiscal_year or int(doc.published_at[:4])
-        job = jobs.submit(run_import, doc=doc, path=path, report_id=report_id, fiscal_year=year, user=user,
-                          imports_dir=current_app_imports(), repo=current_repo(), requests=data_service().requests, documents=store,
-                          owner=user.id)
+        try:
+            job = jobs.submit(run_import, doc=doc, path=path, report_id=report_id, fiscal_year=year, user=user,
+                              imports_dir=current_app_imports(), repo=current_repo(), requests=data_service().requests, documents=store,
+                              owner=user.id)
+        except jobs.Busy as exc:
+            return no_update, True, callout(str(exc), tone="warn")
         audit("extract report tables", category="data", target=f"{doc.category} {doc.id}: {doc.title}", detail={"report_id": report_id})
         return ({"id": job, "title": doc.title}, False,
                 callout(f"Reading the tables of “{doc.title}”. A long report takes a few minutes; you can keep working.", tone="info"))
@@ -565,9 +568,9 @@ def register_callbacks(app: Dash, repo) -> None:
                                       f"change request #{r['request_id']}: open it, check it against the PDF, and submit it for review.", tone="good"),
                               *flags,
                               dcc.Link(f"Open request #{r['request_id']} →", href=f"/requests?id={r['request_id']}", className="text-link")],
-                             className="stack-sm"), True, (changed or 0) + 1)
+                             className="stack-sm"), True, bump(changed))
         if state["state"] == "failed":
-            return callout(f"The tables couldn't be read: {state.get('error', 'unknown error')}", tone="warn"), True, (changed or 0) + 1
+            return callout(f"The tables couldn't be read: {state.get('error', 'unknown error')}", tone="warn"), True, bump(changed)
         return callout("That extraction is no longer running.", tone="warn"), True, no_update
 
 
@@ -604,7 +607,10 @@ def register_template_callbacks(app: Dash) -> None:
                 _item, data = library().read_bytes(user, file_id)  # only your own files
         except (ValueError, LibraryError) as exc:
             return None, True, callout(str(exc), tone="warn")
-        job = jobs.submit(check_bytes, data, owner=user.id)
+        try:
+            job = jobs.submit(check_bytes, data, owner=user.id)
+        except jobs.Busy as exc:
+            return None, True, callout(str(exc), tone="warn")
         audit("check report against template", category="report", target=str(file_id if source != "upload" else "upload"),
               detail={"bytes": len(data)})
         return {"id": job}, False, callout("Reading the PDF… a long report takes a minute or two.", tone="info")

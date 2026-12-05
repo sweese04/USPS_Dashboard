@@ -135,7 +135,7 @@ Set on every response by `security.headers`:
 
 | Header | Value | Defends against |
 |---|---|---|
-| `Content-Security-Policy` (HTML only) | `default-src 'self'`; `script-src 'self' 'unsafe-eval'` plus a `sha256` hash for each inline script **in that response**; `style-src 'self' 'unsafe-inline'`; `font-src 'self' data:` (fonts are self-hosted, so no other site is named); `img-src 'self' data: blob:`; `connect-src 'self'`; `worker-src 'self' blob:`; `object-src 'none'`; `base-uri 'self'`; `form-action 'self'`; `frame-ancestors 'none'` | XSS (an injected `<script>` or `onclick` won't run), data exfiltration (`connect-src`, `form-action`), clickjacking |
+| `Content-Security-Policy` (HTML only) | `default-src 'self'`; `script-src 'self' 'unsafe-eval'` plus a `sha256` hash for each inline script in that response **that Dash's own page also has**; `style-src 'self' 'unsafe-inline'`; `font-src 'self' data:` (fonts are self-hosted, so no other site is named); `img-src 'self' data: blob:`; `connect-src 'self'`; `worker-src 'self' blob:`; `object-src 'none'`; `base-uri 'self'`; `form-action 'self'`; `frame-ancestors 'none'` | XSS (an injected `<script>` or `onclick` won't run), data exfiltration (`connect-src`, `form-action`), clickjacking |
 | `X-Frame-Options` | `DENY`; `SAMEORIGIN` only for `/pdfjs/` (the PDF viewer the dashboard's own /viewer page frames) | Clickjacking in older browsers |
 | CSP `frame-ancestors` | `'none'`; `'self'` only for `/pdfjs/` pages | Other sites framing any page; only the viewer can be framed, only by the dashboard |
 | `X-Content-Type-Options` | `nosniff` | MIME sniffing of uploads or downloads |
@@ -148,9 +148,12 @@ Set on every response by `security.headers`:
 | `Server` | none: removed by the app, and waitress runs with `ident=""` so it doesn't add `Server: waitress` (`app.py:SERVER_IDENT`) | Fingerprinting |
 | `Clear-Site-Data` | `"cache", "storage"` on `/logout` only | The next person at a shared computer reading what the last one left (section 12.2) |
 
-**How the CSP hash works.** The hash list is computed per response from the inline `<script>` blocks the server itself
-rendered (Dash's start-up config). Everything in those blocks comes from the server's template, so hashing them
-allows exactly those scripts and nothing an attacker injected later. **Rule:** never add inline scripts or `on*=`
+**How the CSP hash works.** The trusted scripts are those of Dash's own page (its start-up script, its JSON config and the
+inline clientside callbacks), worked out by rendering that page from the server's code (`security.trust_scripts_from(server,
+app.index)`), never from a request. Each HTML response gets hashes only for the inline scripts it shares with that page, so a
+script that reached a response any other way (a future page echoing what someone typed, say) gets no hash, doesn't run, and
+is logged. The list is re-read when a response carries a script it lacks (Dash adds module-level clientside callbacks on its
+first request); if the page can't be built, no inline script is allowed. **Rule:** never add inline scripts or `on*=`
 handlers to Dash output; put JavaScript in `dashboard/assets/*.js`. `scripts/csp_check.py` opens every page in headless
 Chrome and reports violations.
 
@@ -167,13 +170,16 @@ Chrome and reports violations.
 2. **`AUTH_MODE=google`:** a crafted password POST is refused and logged; the form isn't shown.
 3. **CSRF token.** The form carries a random token kept in the session; it's compared with `hmac.compare_digest`. A stale
    or missing token gives "The form expired" and a logged failure.
-4. **Three throttles (brute force, ATT&CK T1110)**, in memory (`_Throttle`):
+4. **Three throttles (brute force, ATT&CK T1110)**, counted in `data/users.db` (`_Throttle` over `_Failures`), so every server
+   process sharing it counts together:
    - 5 failures per (address, username) per 5 minutes;
    - 20 failures per username per 15 minutes, from anywhere (distributed guessing);
    - 30 failures per address per 15 minutes, across names (password spraying).
 
    A locked-out attempt is refused **before** the password is checked, and logged `security / locked out`. A success
-   clears only the (address, name) counter. Expired entries are dropped, so a spray of random names can't grow memory.
+   clears only the (address, name) counter. Each failure is stored as a keyed hash (HMAC-SHA256 under the app's secret) of
+   the name and/or address with its time, never the typed name or the address itself; rows older than 15 minutes are deleted
+   on every failure (so a spray of random names can't grow the table), and the table is emptied when the app starts.
 5. **Password check** (`UserStore.authenticate`): Werkzeug salted hash. An unknown username is checked against a dummy
    hash, so a miss takes as long as a hit (no username discovery by timing). Disabled and locked accounts never pass.
 6. **Same message for every failure** ("That username and password don't match an enabled account"), except: an account
@@ -300,7 +306,7 @@ Callbacks can be fired directly over HTTP, so a disabled button is never the pro
 |---|---|---|
 | AI write-up on a Topic page or in Reports | `can("ai")` inside the callback (the pages are `explore`) | `pages/topic_detail.py:draft`, `pages/reports.py` |
 | Approve or reject | `can_review`: needs `review`, request must be `submitted`, and **not the author's own** unless the reviewer has `manage_admins` (root) | `models/requests.py:can_review`, `RequestStore._reviewable` |
-| Submit, withdraw, delete a request | Only the author; only in the right state (delete: drafts and rejected only) | `RequestStore._own`, `delete` |
+| Submit, withdraw, delete a request | Only the author; only in the right state (delete: drafts and rejected only); submitting also needs `contribute` (an analyst since made an administrator can't submit old drafts). Each change of status is conditional on the status it expects and takes `RequestStore.lock` (section 6) | `RequestStore._own`, `submit`, `delete`, `_move` |
 | Create any request | `contribute`, plus no blocking problems to submit | `RequestStore.create` |
 | Roll back | `rollback`, re-checked in the service | `DataService.rollback` |
 | Manage accounts | `assignable_roles`: root any role, admins only viewer/analyst/reviewer; can't act on own account from Users (use My account); the last active root can't be demoted, disabled or deleted | `pages/users.py:manage`, `UserStore.update/delete` |
@@ -313,7 +319,8 @@ Callbacks can be fired directly over HTTP, so a disabled button is never the pro
 | Make a graph | The page needs `contribute`; Let the AI pick also `can("ai")`; pasted and uploaded data (5 MB, read by `models/tabular.py` as in Add data) stay in the browser's memory and are rebuilt by `builder.frame` (known columns and types, at most 5,000 cells) on every use; nothing is published from it; Propose as a Topics graph only for a published table, its column and rows checked against the table's own, and only as a **draft** change request | `dashboard/pages/builder.py` |
 | Retire a Topics graph | `can("contribute")` inside the callback (topic pages are `explore`; the panel is only drawn for accounts that may use it); only a **draft** `remove_indicator` request, reviewed like any data change | `pages/topic_detail.py:_register_retire` |
 | Trends → Insights | Gated by Trends' own `workspace` permission (its callbacks, and absent from other roles' callback map); controls checked against fixed lists; the scan runs on the server's own data in a background thread and is written only to `<data>/insights/` (no user input reaches it); the Dashboard's insights card links table series only for accounts that can open Trends | `dashboard/insights_view.py`, `models/insights.py`, `dashboard/dashboard_cards.py` |
-| Background job results | Only the job's `owner` can read it; anyone else gets `unknown` | `utils/jobs.py:status` |
+| Background job results | Only the job's `owner` can read it; anyone else gets `unknown`. A failed job's error is shown only when it was written for people (a `ValueError`, or an app-defined `RuntimeError` such as `AIError`); anything else is logged with its traceback and shown as a plain sentence | `utils/jobs.py:status`, `jobs.shown` |
+| Background job queue | At most `JOBS_PER_PERSON` (3) jobs waiting or running per person (AI sheet scans and graph picks, What if, report checks and extractions); the page says to wait (`jobs.Busy`). The two workers are shared, so without it one person could hold up everyone | `utils/jobs.py:submit` |
 | Assistant runs | Polling checks `run.owner == current_user().id`; at most `AI_MAX_RUNS_PER_USER` (2) going per person | `ai_chat.poll_run`, `ai_chat.start` |
 | Pop-up chat | Each callback checks `ai` (full assistant) or `explain` (no tools) itself; explain answers only on a Topics graph's page, the Dashboard (Outlook, Topics and My dashboard tabs) or a report page in the viewer, from what the server reads (the report must be one the library knows or a published library report), `AI_EXPLAIN_PER_HOUR` per account | `dashboard/ai_chat.py` |
 | Chat buttons (Stop, 👍 / 👎, Save as draft / Submit for review) | Shell callbacks with pattern ids; each checks the account's mode itself. Stop acts only on the user's own run; a rating only on an assistant message in the user's own conversation; Save / Submit only with the user's own unexpired proposal token, `contribute`, and the request store's own checks | `ai_chat.register`, `assistant.ProposalStore` |
@@ -352,7 +359,12 @@ The data works like a git repository, and **the served database is never written
 4. **Publish** (`DataService.approve` → `DataVersions.publish`): under a lock, the live file is **copied**, the operations
    are applied to the copy (cell corrections record the old value in `hds_value_history` and fail with `ChangeConflict` if
    the cell changed since the request was written), the change is recorded in `hds_changes`, and only then does
-   `CURRENT` move. A failure leaves the live data untouched and is logged.
+   `CURRENT` move. A failure leaves the live data untouched and is logged. Approving holds `RequestStore.lock` for the
+   whole publish, and every change of a request's status takes the same lock and only applies from the status it expects
+   (`UPDATE ... WHERE status = 'submitted'`), so a second reviewer's Reject (or the author's Withdraw) can't land part-way
+   through and leave a request saying "rejected" while its change is live; whoever is second is told it moved on. Across
+   processes a lock file serialises publishes; a live one is waited for (60 s, then the publish fails cleanly), never taken,
+   and only one left by a process that died (over ten minutes old) is taken over.
 5. **Rollback** (root only) points `CURRENT` at an older file. Nothing is deleted, so a rollback can itself be undone.
    Every publish and rollback is appended to `data/versions/log.jsonl` and the activity log.
 6. **Multiple processes** pick up a new `CURRENT` within 2 s (`DataService.sync`).
@@ -430,11 +442,15 @@ Full detail in `docs/AI_ASSISTANT.md`. In short, the assistant (`/assistant` and
 5. **Decides what may change in code, from the user's own words** (`guard.Intent`, `_Tools._require`): each change tool
    needs matching verbs in the user's message, said without a negation in the same clause ("don't submit it" doesn't ask
    to submit); submitting needs "submit" / "send for review"; withdraw and delete need a request number the user named.
-   Refusals are logged.
+   Refusals are logged. A short "yes" confirms only the chat's previous turn **as the server kept it** (`guard.TurnLog`:
+   the user's own message and, written by code, each action the tools refused for want of their say-so, such as "submit
+   request #12 for review"), never the model's reply or the history held in the browser.
 5a. **Never saves a new request itself.** Change tools only *prepare* a request (`assistant.ProposalStore`, server memory,
    owner-only, 12 hours); the user's Save as draft / Submit for review button makes it, as the signed-in user, with the
    checks run again (`ProposalStore.confirm`). A double click can't make two requests; someone else's click is refused.
-6. **Cleans replies** so nothing it writes can make the browser contact another site (`guard.clean_reply`).
+6. **Cleans replies** so nothing it writes can make the browser contact another site (`guard.clean_reply`): images go, and
+   a link stays only if its target is a path on this site with no backslash (browsers read `/\host` as `//host`). Every
+   `](target)` is checked again on its own, so link text with brackets inside it (`[a [b] c](https://...)`) can't slip past.
 7. **Logs** every prompt (first 2,000 characters), attachment (with SHA-256) and tool call (arguments clipped to 300 characters).
 8. **The conversation is cleared from the browser at sign-out** (it lives in the tab's session storage; section 12.2).
 9. **Checks the numbers in its replies** against what its tools returned (`ai/verify.py`), and a cited value against the
@@ -448,6 +464,11 @@ Full detail in `docs/AI_ASSISTANT.md`. In short, the assistant (`/assistant` and
     it. The 25 real report PDFs (6,872 pages) match no pattern (`scripts/scan_report_text.py`).
 13. **Streams only cleaned text.** The answer in progress is passed through `guard.clean_reply` before the chat draws it.
 14. **Can be stopped** by its owner (Stop): nothing runs after the current model call or tool.
+15. **Has a budget.** Past `AI_MAX_STEPS` steps, `AI_MAX_MINUTES` or `AI_MAX_TOKENS` tokens (defaults 40, 20 and 1,000,000 for
+    providers billed by the token; none for a local Ollama model) the next call must answer, and the chat says which limit.
+16. **Write-ups and sheet scans** send their data fenced and screened too (`ai/writer.py`, `ai/sheet_scan.py`); a match
+    only warns (the log for write-ups, a callout on Add data for scans), since neither can act. Write-ups run as background
+    jobs, never in a web request thread.
 
 **Explain** (`explain`, every account) has no tools at all: the server reads what's on screen (a Topics graph's numbers, the
 Dashboard's Outlook projections, cards or list of graphs, or the text of a report page open in the viewer) and the model may only explain it (same
@@ -515,10 +536,12 @@ The HDS figures are aggregate survey data. The personal data in the system is ab
 |---|---|---|---|
 | Account: username, display name, email, role, password hash, last sign-in, Google id | `data/users.db` | Until the account is deleted | Sign-in and permissions |
 | Sessions: IP address, browser, start and last use | `data/users.db` | 30 days after the session ends (`UserStore.prune_sessions`, at start-up and when sessions are listed) | Session security, ending sessions |
+| Failed sign-ins: time, and an HMAC of the username tried and of the address (neither readable) | `data/users.db` (`sign_in_failures`) | 15 minutes; emptied at start-up | The sign-in throttles (section 4) |
 | Activity: sign-ins, page visits, controls used (names only, never typed values), with IP, browser, session | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` (365) | Security and accountability |
 | AI prompts (first 2,000 characters; explain questions 500; What if questions and Make a graph wishes included), attachment names and SHA-256, the page asked from (page, tab, table, graph id or report page; never values), tool arguments, Stop, prepared changes saved or submitted (which request) | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Trace AI actions to requests; injection evidence |
 | AI answer ratings (👍 / 👎): the rating, conversation id, which answer, tools used, how many numbers were flagged; never the answer's text | `data/audit.db` + `logs/audit.log` | `AUDIT_RETENTION_DAYS` | Improving the assistant (`scripts/ai_feedback.py`) |
 | Changes the assistant prepared, not yet saved | Server memory (`ProposalStore`) | 12 hours, or until a restart | Saved only by the owner's button |
+| Each AI chat's last turn: the user's message and code-written summaries of actions refused for want of their say-so | Server memory (`guard.TurnLog`, keyed by user and chat id; at most 5,000 turns) | 12 hours, or until a restart | A short "yes" confirms only these (section 9) |
 | AI-lock evidence | `data/users.db` | Until unlocked | Administrator review |
 | Upload copies (Add data) and AI attachments | `data/uploads/`, `data/uploads/assistant/<user>/` | Until an administrator or root deletes them (`UPLOADS_RETENTION_DAYS` = 0 by default; set days to prune at start-up) | Request provenance; the assistant reads them |
 | Published reports: the PDF, title, summary, author's username | `data/uploads/published/`, `data/workspace.db` | Until an administrator or root deletes them (the author can only hide one) | Shared reading |
@@ -579,10 +602,11 @@ Before anyone other than the developer uses it:
 - [ ] **Ship `logs/audit.log`** to a separate system if the audit trail must survive a server compromise.
 - [ ] **Privacy:** set `PRIVACY_CONTACT`; replace the sign-in notice with your organization's official wording (`SIGNIN_NOTICE`) if one is required (for a federal system, the NIST SP 800-53 AC-8 system-use notification); check `/privacy` reads correctly; review `AUDIT_RETENTION_DAYS` and `UPLOADS_RETENTION_DAYS` against your records policy.
 - [ ] **Shared computers:** leave `SESSION_REMEMBER=false`; serve over HTTPS so `Clear-Site-Data` is honoured everywhere.
-- [ ] **AI provider:** decide whether an external API may receive HDS data, user names and uploads (section 12). Set `AI_MAX_STEPS` with a paid API (section 14).
+- [ ] **AI provider:** decide whether an external API may receive HDS data, user names and uploads (section 12). Review the AI budget (`AI_MAX_STEPS`, `AI_MAX_MINUTES`, `AI_MAX_TOKENS`) for a paid API.
 - [ ] **Google:** set `GOOGLE_ALLOWED_DOMAINS` and `GOOGLE_REDIRECT_BASE` if enabled; leave `GOOGLE_SIGNUP_ROLE` empty unless self-sign-up is wanted.
 - [ ] **Dependencies:** `pip install pip-audit && pip-audit -r requirements.txt`, and keep Chrome patched.
-- [ ] **Several processes:** sign-in throttles and the job pool are per process (section 14).
+- [ ] **Several processes:** sign-in throttles are shared through `data/users.db`; each process has its own two job workers
+  (and its own per-person job limit), and assistant tasks and proposals live in the process that started them.
 
 ---
 
@@ -595,15 +619,32 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 
 | # | Item | Severity | Status | Notes / suggested fix |
 |---|---|---|---|---|
-| 1 | **One user can occupy the AI workers.** The "already running" check in `pages/assistant.py:send` reads `ai-run` from the browser's own store, so clearing it (or opening several tabs) starts more runs. Runs, AI sheet scans and anything else on `utils/jobs.py` share **2 workers**, so one user can block AI for everyone | Medium (availability) | open | Track active runs per user on the server (e.g. a dict in `ai/agent.py` keyed by owner) and refuse a second run; consider a separate pool for assistant runs |
-| 2 | **No step or cost cap by default.** `AI_MAX_STEPS` is unset, so a run continues until the model replies or repeats a call twice. With a paid API a confused model can spend a lot | Medium (cost) | open | Default `AI_MAX_STEPS` (e.g. 40) for `anthropic`/`openai`, and/or a per-run token or time budget |
-| 3 | **AI write-ups run inside web request threads.** `pages/topic_detail.py:draft` and `pages/reports.py` call the model synchronously; waitress has 8 threads and the model can take minutes, so a few concurrent write-ups can stall the whole server | Low–Medium (availability) | open | Move write-ups onto `utils/jobs.py` with polling, as Add data's AI scan does |
-| 4 | **Confirmations widen intent from client-held history.** A short "yes" pulls the previous user message **and the assistant's last reply** (from session storage) into `guard.Intent`. That reply may have been shaped by data, so injected text could get the model to *ask* for an action the user then confirms. Since 2026-11-25 a new request also needs the user's Save / Submit button, so this only reaches submit, withdraw and delete of existing requests | Low | open (narrowed 2026-11-25) | Build the confirmation context from a server-side copy of the last turn, and only from the user's own earlier message plus an action summary generated in code |
-| 5 | **Write-ups and AI scans skip the injection screen.** `ai/writer.py` and `ai/sheet_scan.py` send data (graph titles, line names, sheet cells) to the model without `guard.fence`/`screen`. Neither can act (numbers are checked, scanned values flagged), so the impact is misleading text | Low | open | Fence and screen their inputs too (warn-only) |
-| 6 | **Upstream error text reaches users.** Provider errors include up to 300 characters of the HTTP response body and the server address; the agent shows `Something went wrong: {exc}` for unexpected errors (CWE-209) | Low | open | Show a generic message; log the detail server-side |
-| 7 | **Prompt size isn't capped.** A prompt can be up to `MAX_REQUEST_MB`; it is logged clipped but sent to the model in full | Low | open | Cap the prompt (e.g. 20,000 characters) in `send` |
+| 1 | **One user can occupy the AI workers.** The "already running" check in `pages/assistant.py:send` reads `ai-run` from the browser's own store, so clearing it (or opening several tabs) starts more runs. Runs, AI sheet scans and anything else on `utils/jobs.py` share **2 workers**, so one user can block AI for everyone | Medium (availability) | **fixed** | Assistant runs per person on the server (`AI_MAX_RUNS_PER_USER`, 2026-11-24); every other background job per person too (`JOBS_PER_PERSON`, 2026-12-05). Still possible: a separate pool for assistant runs |
+| 2 | **No step or cost cap by default.** `AI_MAX_STEPS` is unset, so a run continues until the model replies or repeats a call twice. With a paid API a confused model can spend a lot | Medium (cost) | **fixed** | 2026-12-05: a run budget (`agent.Budget`): 40 steps, 20 minutes and 1,000,000 tokens by default for Claude and OpenAI-compatible servers (tokens as each answer reports them), none for a local Ollama model unless set; past it the next call must answer and the chat says so |
+| 3 | **AI write-ups run inside web request threads.** `pages/topic_detail.py:draft` and `pages/reports.py` call the model synchronously; waitress has 8 threads and the model can take minutes, so a few concurrent write-ups can stall the whole server | Low–Medium (availability) | **fixed** | 2026-12-05: the topic page's Draft and Reports' AI write-ups run on `utils/jobs.py` with a poll; the PDF is built from the job's own result |
+| 4 | **Confirmations widen intent from client-held history.** A short "yes" pulls the previous user message **and the assistant's last reply** (from session storage) into `guard.Intent`. That reply may have been shaped by data, so injected text could get the model to *ask* for an action the user then confirms. Since 2026-11-25 a new request also needs the user's Save / Submit button, so this only reaches submit, withdraw and delete of existing requests | Low | **fixed** | 2026-12-05: confirmations read the chat's previous turn from `guard.TurnLog` (server memory, keyed by user and chat): the user's own message plus code-written summaries of refused actions; the model's reply no longer counts |
+| 5 | **Write-ups and AI scans skip the injection screen.** `ai/writer.py` and `ai/sheet_scan.py` send data (graph titles, line names, sheet cells) to the model without `guard.fence`/`screen`. Neither can act (numbers are checked, scanned values flagged), so the impact is misleading text | Low | **fixed** | 2026-12-05: fenced (`guard.fence`) and screened (`guard.screen`), warn only |
+| 6 | **Upstream error text reaches users.** Provider errors include up to 300 characters of the HTTP response body and the server address; the agent shows `Something went wrong: {exc}` for unexpected errors (CWE-209) | Low | **fixed** | 2026-12-05: users see a plain message (`AIError`'s text, by HTTP status); the body, address and network error go to `AIError.detail`, which is logged; unexpected errors and tool failures are logged with their traceback and shown generically |
+| 7 | **Prompt size isn't capped.** A prompt can be up to `MAX_REQUEST_MB`; it is logged clipped but sent to the model in full | Low | **fixed** | Both send boxes (page and pop-up) cut the prompt to 4,000 characters on the server (found already in place in the 2026-12-05 review) |
 | 8 | **`/logout` is a GET.** A link on another site can sign a user out (a nuisance, not a takeover: `SameSite=Lax` stops it from image or script tags) | Low | accepted | Make it a POST with the CSRF token if this matters |
 | 9 | **Assistant prompts are kept in the activity log** (first 2,000 characters), so anything pasted into a prompt is readable by administrators for `AUDIT_RETENTION_DAYS` | Info | accepted | Needed as evidence for AI actions and locks; tell users |
+
+### From the 2026-12-05 review
+
+| # | Item | Severity | Status | Notes / suggested fix |
+|---|---|---|---|---|
+| 35 | **AI replies could still link off-site.** `clean_reply` kept `[x](/\host)` (browsers read `/\` as `//`) and links whose text had brackets inside it (`[a [b] c](https://host)`), so text injected into data could steer the model into a link that leaves with data in its address (needs a click; the CSP's `img-src 'self'` already blocked such images) | Medium | **fixed** | `_internal` refuses backslashes; every `](target)` is re-checked on its own; any `![` left becomes text |
+| 36 | **Review race.** Reject, withdraw and delete didn't take the publishing lock and changed status unconditionally, so a reject arriving during a publish could leave a request "rejected" while its change was live | Medium (integrity) | **fixed** | `RequestStore.lock` held by `approve`; status changes conditional on the expected status (`MOVED_ON`) |
+| 37 | **Old drafts after a role change.** Submitting checked only authorship, so an analyst made an administrator (who doesn't propose changes) could still submit their old drafts | Low | **fixed** | `submit` needs `contribute` |
+| 38 | **Background jobs per person.** Report extractions and template checks had no limit; any number could be queued onto the two shared workers | Low (availability) | **fixed** | `JOBS_PER_PERSON` (item 1) |
+| 39 | **Publish lock taken after 60 s.** `_FileLock` deleted another process's live lock after waiting 60 s (stale is 10 minutes), so a slow publish could run alongside another | Low (integrity, several processes only) | **fixed** | A live lock is never taken; the waiting publish fails cleanly |
+| 40 | **Throttle memory.** Expired keys were only dropped when the same key came back, contrary to section 4 | Low | **fixed** | Sweep at 10,000 keys |
+| 41 | **Chat ids with a trailing newline**, and Windows device names (`NUL.csv`, `CON`) as attachment names | Low | **fixed** | `fullmatch`; `safe_name` prefixes device names |
+| 42 | **The CSP trusts every inline `<script>` in an HTML response** (it hashes whatever is there). Safe today: no HTML response carries unescaped user text (Dash escapes, the sign-in and privacy pages autoescape, `report_pdf.py` escapes, Plotly's JSON escapes `<`), but a future page that echoed raw input would get its script allowed | Info | **fixed** | 2026-12-05: only scripts that Dash's own page (rendered from code) also has are hashed (`security._allowed_hashes`); others are logged |
+| 43 | **Crafted callback values give 500s.** Many callbacks assume the type the widget sends (`int(...)` on a picker value, `.strip()` on a text box); a hand-made request gets "callback error" and a server traceback (no data leaks, nothing changes). My files' Move and folder path and Versions' rollback were fixed | Info | **fixed** | 2026-12-05: `scripts/callback_fuzz.py` sends every callback junk of each type as root, a viewer and an analyst; the 42 that crashed now validate their inputs (helpers in `dashboard/state.py`; ids also checked in `UserStore`, `RequestStore`, `LibraryStore` and the repository), and Dash's page router gets only what an address bar can send (`factory.install_router_check`). `tests/test_security.py:CallbackFuzzTest` runs a quick sweep |
+
+| 44 | **My files quota race.** The quota was checked before the write, so saves at the same moment could all pass it and go over together | Low | **fixed** | 2026-12-05: checked again inside the write transaction (`LibraryStore._reserve`, `BEGIN IMMEDIATE`) |
+| 45 | **Background job errors reached users.** A failed job's exception text (paths, database errors) was shown as is | Low | **fixed** | 2026-12-05: `jobs.shown` (see section 5) |
 
 ### From the 2026-11-23 cookies, browser and privacy review
 
@@ -633,7 +674,7 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 |---|---|---|---|---|
 | 10 | Root can approve its own requests (no two-person rule for root) | Info | accepted | Needed for single-person installs; every approval is logged |
 | 11 | CSP needs `'unsafe-eval'` (Plotly) and inline styles (dropdowns) | Low | accepted | Scripts are still restricted to this server and per-response hashes |
-| 12 | Sign-in throttles are in memory and per process | Low | accepted | Reset on restart; use a shared store (Redis) if scaled out |
+| 12 | Sign-in throttles are in memory and per process | Low | **fixed** | 2026-12-05: counted in `data/users.db` as keyed hashes (`_Failures`), shared by every process; emptied at start-up |
 | 13 | No multi-factor sign-in | Medium | open | Use Google sign-in with Workspace MFA (`AUTH_MODE=google`), or add TOTP for admin and root |
 | 14 | No breached-password check | Low | open | Only a short common-password list |
 | 15 | Dependency vulnerability scan not automated | Medium | open | Run `pip-audit` in CI or before each release |
@@ -645,21 +686,22 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 ## 15. How it's tested
 
 ```bash
-.venv/Scripts/python.exe -m unittest discover -s tests     # whole suite (about 40 s), must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests     # whole suite (a few minutes), must stay green
 .venv/Scripts/python.exe scripts/serve_check.py            # mock data and throwaway accounts on :8061; then, in another terminal:
 .venv/Scripts/python.exe scripts/csp_check.py              # every page in headless Chrome: CSP violations, rendering, charts
+.venv/Scripts/python.exe scripts/callback_fuzz.py          # every callback sent junk of each type as root, a viewer and an analyst: none may 500
 ```
 
 | Area | Tests |
 |---|---|
-| Headers, CSP hashes, cross-site refusal, size limit, `/setup` behind a proxy, spraying, sessions, log integrity, log forgery, admin rules, `/healthz`, job ownership, decompression bombs | `tests/test_security.py` |
+| Headers, CSP hashes (only Dash's own inline scripts), cross-site refusal, size limit, `/setup` behind a proxy, spraying, throttles shared between processes (no names stored), sessions, log integrity, log forgery, admin rules, `/healthz`, job ownership and safe job errors, decompression bombs, no callback crashing on junk input | `tests/test_security.py` |
 | Password hashing and rules, permissions, role ceilings, last root, sign-in/out, `next=`, throttles, page and callback role checks, AI write-up refusal for viewers, `/setup` locality | `tests/test_auth.py` |
 | Google: state, nonce, PKCE, signatures, claims, domains, account matching, Drive tokens | `tests/test_google.py` (fake Google, real RSA signatures) |
-| Prompt-injection patterns, fencing, intent, reply cleaning | `tests/test_guard.py` |
+| Prompt-injection patterns, fencing, intent (confirmations from the server's record of the turn), reply cleaning | `tests/test_guard.py`, `tests/test_assistant.py` |
 | Assistant permissions, can't approve, injection can't trigger actions, request numbers, chat ids, viewers refused | `tests/test_assistant.py` |
 | Prepared changes saved only by the owner's button (someone else's click, bad tokens, double clicks), negation-aware intent, Stop owner-only, ratings logged without text, safe source links, explain only on known report pages, a hostile user report warns but never locks | `tests/test_ai_features.py` |
 | Lock on injection, locked sign-in, admin review and unlock, role ceilings for unlock, own words never lock | `tests/test_ai_lock.py` |
-| My files owner isolation, quota | `tests/test_library.py` |
+| My files owner isolation, quota (also for saves at the same moment) | `tests/test_library.py` |
 | Report Library store and roles, annual root-only, PDF validation, remove/restore/delete rules, file stored once; extraction → draft request with pages, tampered extraction refused at approval, imported tables' sources and PDF; library lists by role and the reviewers' alert; publishing only your own files; the viewer's access checks; PDF.js served with scripting off and framed only by the dashboard; GraveYard transfer, admin-only access, system-account rules | `tests/test_report_library.py`, `tests/test_privacy.py` |
 | Cookie lifetime and `__Host-` name, `Clear-Site-Data` and storage clearing, monitoring notice, `/privacy` content and escaping, no third-party requests, trimmed callback map, audit text log appended across restarts, account clean-up, upload and session retention, no `Server` header | `tests/test_privacy.py` |
 | Change requests: author/reviewer rules, conflicts, publish and rollback | `tests/test_changes.py` |
@@ -675,6 +717,8 @@ Newest first. One line per change to how security is handled: date, what changed
 
 | Date | Change | Where |
 |---|---|---|
+| 2026-12-05 | Review follow-ups (section 14, items 2, 3, 4, 5, 12, 42–45): AI run budget (steps, minutes, tokens; defaults for paid providers); AI write-ups as background jobs; confirmations from a server-side record of the last turn (`guard.TurnLog`); write-up and sheet-scan inputs fenced and screened; sign-in throttles shared through `data/users.db` as keyed hashes; the privacy notice and §12.1 list the failed sign-ins and the AI turn record (server memory, 12 hours); the CSP allows only Dash's own inline scripts; every callback validated against junk input (`scripts/callback_fuzz.py`) and Dash's router checked; the My files quota checked inside the write; failed jobs show only messages meant for people | `ai/agent.py`, `ai/providers.py`, `ai/guard.py`, `ai/writer.py`, `ai/sheet_scan.py`, `dashboard/auth.py`, `dashboard/security.py`, `dashboard/factory.py`, `dashboard/state.py`, `dashboard/privacy.py`, `dashboard/pages/*`, `models/library.py`, `models/requests.py`, `models/repository.py`, `auth/users.py`, `utils/jobs.py` |
+| 2026-12-05 | Code review (section 14, items 35–43): AI reply links that only looked internal (`/\host`) or hid behind bracketed text removed; request status changes conditional and serialised with publishing (`RequestStore.lock`), submit needs `contribute`; AI provider errors shown generically with details logged (item 6); per-person background job limit (`JOBS_PER_PERSON`, item 1); the publish lock file never taken while live; throttle sweep; chat ids `fullmatch`; device names refused as attachment names; What if CSV also guards tab/CR; My files refuses crafted folder ids and Versions crafted version numbers | `ai/guard.py`, `models/requests.py`, `models/publishing.py`, `ai/providers.py`, `ai/agent.py`, `utils/jobs.py`, `utils/versions.py`, `dashboard/auth.py`, `dashboard/assistant.py`, `dashboard/whatif_view.py`, `dashboard/pages/files.py`, `dashboard/pages/versions.py` |
 | 2026-12-05 | Nothing opens a new tab any more except links to other sites (Google Drive, links printed inside a PDF): every DataTable's markdown links stay in this tab (`components.data_table` default), and the AI chat's PDF links open the dashboard's viewer (downloads are plain download links). The accepted link shapes are unchanged | `dashboard/components.py`, `dashboard/ai_chat.py`, `tests/test_report_library.py:test_no_page_opens_a_new_tab` |
 | 2026-11-26 | Dashboard consolidation: Topics folded into the Dashboard (a tab), Table Explorer into Trends (As printed tab), Overview into the Report Library; old addresses redirect. New **Outlook** tab (`explore`; reads the insights scan; AI summary written in the background from facts, number-checked). New **What if** tab: `ai` checked in every callback, `AI_WHATIF_PER_HOUR`, AI output rebuilt from known drivers and ranges, story number-checked, owner-only jobs, CSV cells can't start a formula, questions logged (privacy notice updated). **Make a graph** replaces the Graph builder (`contribute`; pasted/uploaded data rebuilt from the browser on every use, never published; proposals only as drafts from published tables); Topics graphs are retired from their own page by a draft request (`contribute` checked in the callback) instead of edited | `dashboard/pages/dashboard.py`, `dashboard/outlook_view.py`, `dashboard/whatif_view.py`, `models/outlook.py`, `models/scenarios.py`, `dashboard/pages/builder.py`, `dashboard/pages/topic_detail.py`, `dashboard/printed_tables.py`, `dashboard/ai_chat.py`, `dashboard/privacy.py` |
 | 2026-11-25 | New home page, the **Dashboard** (`/dashboard`, `explore`, read-only, built from the published Topics graphs). `auth.HOME` is now `/dashboard`. The pop-up's explain mode also answers on the Dashboard, from its own numbers as a facts sheet (no tools). The "As of year" value from the browser is only used when it's one of the printed years; a class clicked in the mix only when it's one of the chart's classes | `dashboard/pages/dashboard.py`, `models/dashboard_metrics.py`, `dashboard/auth.py`, `dashboard/ai_chat.py` |

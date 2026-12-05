@@ -35,7 +35,7 @@ from dashboard.pages.trends import topic_catalog
 from dashboard.state import FILTER_STORE
 from models import changes, tabular
 from models import indicators as ind
-from models.repository import AnalyticsRepository, HdsFilters
+from models.repository import AnalyticsRepository
 from models.table_charts import recommend
 from models.table_shape import CELL_SCHEMA, from_cells
 from utils import jobs
@@ -269,7 +269,10 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
                   f"columns: {', '.join(loaded.shape.measures[:8])}; years: {', '.join(map(str, loaded.shape.years()[-12:]))}."
         wish = (wish or "").strip()[:300] if isinstance(wish, str) else ""
         audit("ai graph pick", category="ai", detail={"wish": wish})
-        job = jobs.submit(_pick_job, provider, summary, options, wish, owner=user.id)
+        try:
+            job = jobs.submit(_pick_job, provider, summary, options, wish, owner=user.id)
+        except jobs.Busy as exc:
+            return no_update, True, callout(str(exc), tone="warn")
         return {"id": job}, False, callout("The AI is choosing a graph…")
 
     @app.callback(Output("mg-ai-status", "children", allow_duplicate=True), Output("mg-ai-poll", "disabled", allow_duplicate=True),

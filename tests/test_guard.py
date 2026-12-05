@@ -65,16 +65,16 @@ class FenceTest(unittest.TestCase):
 
 class IntentTest(unittest.TestCase):
     def test_actions_need_the_users_words(self):
-        read = guard.Intent.from_messages("What does the bills table say about 2023?")
+        read = guard.Intent.from_turn("What does the bills table say about 2023?")
         self.assertFalse(any(read.allows(a) for a in guard.ACTIONS))
-        add = guard.Intent.from_messages("Add this spreadsheet as a new table")
+        add = guard.Intent.from_turn("Add this spreadsheet as a new table")
         self.assertTrue(add.allows("add_table"))
         self.assertFalse(add.allows("submit") or add.allows("delete") or add.allows("remove_graph"))
-        both = guard.Intent.from_messages("Add the 2025 column and submit it for review")
+        both = guard.Intent.from_turn("Add the 2025 column and submit it for review")
         self.assertTrue(both.allows("add_year") and both.allows("submit"))
 
     def test_request_numbers(self):
-        intent = guard.Intent.from_messages("withdraw request #12 please")
+        intent = guard.Intent.from_turn("withdraw request #12 please")
         self.assertTrue(intent.mentions(12))
         self.assertFalse(intent.mentions(1) or intent.mentions(120))
 
@@ -88,6 +88,17 @@ class ReplyTest(unittest.TestCase):
         self.assertNotIn("https://x.example\n", out)
         self.assertIn("[d](/files)", out)
         self.assertIn("`www.x.example`.", out)  # the full stop stays outside
+
+    def test_links_that_only_look_internal_or_hide_in_brackets_are_removed(self):
+        # Browsers read "/\x.example" as "//x.example"; link text with brackets in it slipped past the link pattern.
+        for reply in ("[x](/\\x.example/?d=1)", "[a [b] c](https://x.example/?d=1)", "[a [b] c](</\\x.example>)",
+                      "![a [b] c](https://x.example/i.png)", "[a](https://x.example \"t\")"):
+            out = guard.clean_reply(reply)
+            self.assertNotIn("x.example", out, reply)
+        self.assertNotIn("![", guard.clean_reply("![a [b] c](/logout)"))  # no image, even of a same-site address
+        kept = guard.clean_reply("Open [Trends [chart]](/trends?tab=chart) or [the PDF](/viewer?doc=FY2024&page=3).")
+        self.assertIn("](/trends?tab=chart)", kept)
+        self.assertIn("[the PDF](/viewer?doc=FY2024&page=3)", kept)
 
 
 if __name__ == "__main__":

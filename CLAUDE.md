@@ -24,6 +24,7 @@ WSL's own `python3` doesn't have the dependencies.
 USE_MOCK_DB=true .venv/Scripts/python.exe app.py           # synthetic data, http://localhost:8050
 .venv/Scripts/python.exe scripts/serve_check.py            # mock data + throwaway accounts (password check-pass-1) on :8061
 .venv/Scripts/python.exe scripts/docstring_check.py        # public code without a docstring
+.venv/Scripts/python.exe scripts/callback_fuzz.py          # every callback sent junk input as root/viewer/analyst; none may 500 (~3 min)
 ```
 
 Tests build the app with `tests/support.py:MOCK` (mock data, temp users/audit DBs) and
@@ -100,6 +101,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   (session storage is client-editable), slider values, upload contents and file names.
   Validate types and ranges where a value sizes work (see `forecast()` clamping
   `horizon`) and re-check limits that widgets only enforce in the browser (upload size).
+  Any input can arrive as the wrong type (a dict where a dropdown sends text): read it through `dashboard/state.py`'s
+  `as_text` / `as_int` / `as_strings` / `as_dict` / `picked_row`, and rerun `scripts/callback_fuzz.py` after adding callbacks.
 - **SQL**: bind values with `?`. Only fixed fragments may be formatted into SQL.
 - **Never write to the database being served.** It's opened read-only. Data changes are
   change requests (`models/changes.py` operations) that a reviewer approves;

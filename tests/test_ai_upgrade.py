@@ -167,6 +167,48 @@ class NativeLoopTest(unittest.TestCase):
         self.assertEqual(run.snapshot()[0][-1].text, "Hello there, here's the answer.")
 
 
+class BudgetTest(unittest.TestCase):
+    """A run past its budget answers with what it has, and the chat says which limit it reached (docs: AI_MAX_*)."""
+
+    def run_with(self, budget, turns):
+        provider = NativeScripted(turns)
+        run = agent.Run(provider, [echo_tool()], "rules", [], "Bank values?", budget=budget)
+        with mock.patch.dict(os.environ, {"AI_THINK": "off"}), self.assertLogs("ai.agent", "INFO"):
+            run.execute()
+        return run, provider, run.snapshot()[0]
+
+    def looks(self, n):
+        return [providers.Turn("", [providers.ToolCall("lookup", {"query": f"bank {i}"})], tokens=400) for i in range(n)]
+
+    def test_tokens(self):
+        run, provider, events = self.run_with(agent.Budget(tokens=1000), self.looks(10) + [providers.Turn("Banks: 1.06 in 1987.")])
+        self.assertEqual(sum(e.tool == "lookup" for e in events), 3)        # 400 + 400 + 400 tokens, then it must answer
+        self.assertIsNone(provider.sent[-1]["tools"])                        # the last call was offered no tools
+        limit = [e for e in events if e.tool == "limit"]
+        self.assertEqual(len(limit), 1)
+        self.assertIn("1,000 tokens", limit[0].summary)
+        self.assertEqual(events[-1].kind, "reply")
+        self.assertGreaterEqual(run.tokens, 1200)
+
+    def test_time(self):
+        clock = iter([0.0] + [3600.0] * 50)  # the start, then an hour later at every check
+        with mock.patch.object(agent.time, "monotonic", lambda: next(clock)):
+            _run, _provider, events = self.run_with(agent.Budget(seconds=60), self.looks(10) + [providers.Turn("Banks: 1.06 in 1987.")])
+        self.assertFalse([e for e in events if e.tool == "lookup"])
+        self.assertIn("time limit (1 minute)", next(e.summary for e in events if e.tool == "limit"))
+        self.assertEqual(events[-1].kind, "reply")
+
+    def test_providers_report_tokens(self):
+        server = FakeServer({("POST", "/api/chat"): lambda body: (200, {"message": {"content": "hi"}, "prompt_eval_count": 30, "eval_count": 12}),
+                             ("POST", "/chat/completions"): lambda body: (200, {"choices": [{"message": {"content": "hi"}}],
+                                                                              "usage": {"total_tokens": 77}})})
+        try:
+            self.assertEqual(providers.OllamaProvider("m", server.url, timeout=5).chat("s", [{"role": "user", "content": "x"}]).tokens, 42)
+            self.assertEqual(providers.OpenAICompatibleProvider("m", server.url, timeout=5).chat("s", [{"role": "user", "content": "x"}]).tokens, 77)
+        finally:
+            server.close()
+
+
 class ProviderChatTest(unittest.TestCase):
     def test_ollama_chat_sends_tools_and_reads_calls(self):
         server = FakeServer({
@@ -194,6 +236,41 @@ class ProviderChatTest(unittest.TestCase):
                 providers.OllamaProvider("llama3", server.url, timeout=5).chat("sys", [{"role": "user", "content": "hi"}], [{"name": "x", "description": "", "parameters": {}}])
         finally:
             server.close()
+
+    def test_upstream_error_text_and_addresses_stay_out_of_what_users_see(self):
+        """The AI server's own error text and address go to the server log (AIError.detail), not into the chat (CWE-209)."""
+        server = FakeServer({("POST", "/chat/completions"): lambda body: (500, {"error": "db password=hunter2 at 10.1.2.3"})})
+        try:
+            with self.assertLogs("ai.providers", "WARNING") as logged, self.assertRaises(providers.AIError) as caught:
+                providers.OpenAICompatibleProvider("m", server.url, timeout=5).chat("sys", [{"role": "user", "content": "hi"}])
+            shown = str(caught.exception)
+            self.assertNotIn("hunter2", shown)
+            self.assertNotIn(server.url, shown)
+            self.assertIn("HTTP 500", shown)
+            self.assertIn("hunter2", caught.exception.detail)
+            self.assertIn("hunter2", "".join(logged.output))
+        finally:
+            server.close()
+        down = providers.OpenAICompatibleProvider("m", "http://127.0.0.1:9", timeout=2)  # nothing listens on port 9
+        with self.assertLogs("ai.providers", "WARNING"), self.assertRaises(providers.AIError) as caught:
+            down.chat("sys", [{"role": "user", "content": "hi"}])
+        self.assertNotIn("127.0.0.1", str(caught.exception))
+
+    def test_an_unexpected_failure_shows_a_plain_message_not_the_exception(self):
+        class Broken:
+            """A provider that fails in a way nobody planned for."""
+            supports_tools, compact, label = True, False, "test"
+
+            def chat(self, *_a, **_k):
+                """Fail with an internal-looking error."""
+                raise RuntimeError(r"C:\\secret\\path\\db.duckdb is locked")
+
+        run = agent.Run(Broken(), [], "sys", [], "hi")
+        with self.assertLogs("ai.agent", "ERROR"):
+            run.execute()
+        errors = [e.text for e in run.snapshot()[0] if e.kind == "error"]
+        self.assertTrue(errors)
+        self.assertNotIn("secret", errors[-1])
 
     def test_openai_chat_round_trip(self):
         server = FakeServer({("POST", "/chat/completions"): lambda body: (200, {"choices": [{"message": {"content": None, "tool_calls": [

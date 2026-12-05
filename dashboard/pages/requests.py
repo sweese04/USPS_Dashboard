@@ -12,7 +12,7 @@ from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 from dashboard import change_view as cv
 from dashboard.auth import current_user
 from dashboard.components import SORT_TABLE, SUBPAGE_TAB, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
-from dashboard.state import data_service
+from dashboard.state import bump, data_service, picked_row
 from models.publishing import PublishError
 from models.requests import RequestError
 
@@ -204,9 +204,8 @@ def register_callbacks(app: Dash, repo) -> None:
     )
     def select(active, rows):
         """Row clicked -> select that request."""
-        if not active or not rows or active["row"] >= len(rows):
-            return no_update
-        return rows[active["row"]]["id"]
+        row = picked_row(active, rows)
+        return row.get("id") if row else no_update
 
     @app.callback(
         Output("req-detail", "children"),
@@ -285,5 +284,5 @@ def register_callbacks(app: Dash, repo) -> None:
                 data.requests.delete(selected, user)
                 msg = callout("The request has been deleted.", tone="good")
         except (RequestError, PublishError) as exc:
-            return callout(str(exc), tone="warn"), (changed or 0) + 1, no_update
-        return msg, (changed or 0) + 1, ""
+            return callout(str(exc), tone="warn"), bump(changed), no_update
+        return msg, bump(changed), ""

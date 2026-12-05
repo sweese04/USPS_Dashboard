@@ -18,7 +18,7 @@ from auth.users import MIN_PASSWORD, ROLE_HINTS, ROLE_LABELS, ROLES, User, UserE
 from dashboard import google_auth
 from dashboard.auth import audit, current_user, user_store
 from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
-from dashboard.state import layouts, library, uploads_dir
+from dashboard.state import bump, layouts, library, picked_row, uploads_dir
 from models import retention
 from models.library import LibraryError
 
@@ -241,17 +241,18 @@ def register_callbacks(app: Dash, repo) -> None:
         """Delete permanently -> the selected GraveYard file, or folder with everything in it (administrators and root)."""
         if not n:
             return no_update, no_update
-        if not cell or not rows or cell.get("row") is None or cell["row"] >= len(rows):
+        row = picked_row(cell, rows)
+        if not row:
             return callout("Select a file or folder in the list first.", tone="warn"), no_update
         try:
             grave = library().as_graveyard(current_user(), user_store().graveyard())
-            removed = library().delete(grave, rows[cell["row"]]["id"])
+            removed = library().delete(grave, row.get("id"))
         except LibraryError as exc:
-            audit("delete GraveYard file", category="security", target=str(rows[cell["row"]].get("id")), outcome="denied", detail={"reason": str(exc)})
+            audit("delete GraveYard file", category="security", target=str(row.get("id")), outcome="denied", detail={"reason": str(exc)})
             return callout(str(exc), tone="warn"), no_update
-        audit("delete GraveYard file", category="files", target=f"{rows[cell['row']].get('kind')} {rows[cell['row']].get('id')}: "
-              f"{rows[cell['row']].get('name')}", detail={"items": removed, "folder": rows[cell["row"]].get("where")})
-        return callout(f"Deleted permanently ({removed} item{'s' if removed != 1 else ''}).", tone="good"), (changed or 0) + 1
+        audit("delete GraveYard file", category="files", target=f"{row.get('kind')} {row.get('id')}: {row.get('name')}",
+              detail={"items": removed, "folder": row.get("where")})
+        return callout(f"Deleted permanently ({removed} item{'s' if removed != 1 else ''}).", tone="good"), bump(changed)
 
     @app.callback(Output("users-badge-locked", "children"), Output("users-badge-locked", "className"), Input("users-table", "data"))
     def locked_count(_rows):

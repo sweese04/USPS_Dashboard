@@ -109,6 +109,8 @@ PAGE = """<!doctype html>
               <td>To sign you in and decide which pages you can use.</td><td>Until your account is deleted.</td></tr>
           <tr><td>Your sign-ins: network (IP) address, browser, and when each session started and was last used.</td>
               <td>To keep sessions secure, end them on request, and spot misuse.</td><td>30 days after the session ends.</td></tr>
+          <tr><td>Failed sign-in attempts: when each happened, with a scrambled fingerprint of the username tried and of the network address (the fingerprint can't be turned back into either).</td>
+              <td>To stop password guessing: after too many failures, signing in is paused for a few minutes.</td><td>15 minutes, and cleared whenever the dashboard restarts.</td></tr>
           <tr><td>An activity record: each sign-in (and failed attempt), page you open, and control you use, with your network address and browser. Only <strong>which</strong> button or box you used is recorded, never what you type into it.</td>
               <td>Security and accountability: administrators review it to investigate problems, and it shows who proposed and approved every change to the data.</td>
               <td>{{ audit_days }}{% if text_log %}, in the dashboard and in a copy kept as a text file on the server{% endif %}.</td></tr>
@@ -118,6 +120,9 @@ PAGE = """<!doctype html>
               <td>So that anything the assistant does can be traced to what was asked, and to investigate attempts to misuse it.</td><td>{{ audit_days }}.</td></tr>
           <tr><td>Your 👍 / 👎 rating of an AI answer: the rating, which conversation and answer it was, which tools the assistant used and whether it flagged any numbers. Never the answer's text.</td>
               <td>So the dashboard's administrators can see which answers go wrong and improve the assistant (they can match a rating to the request it answered, which is logged as above).</td><td>{{ audit_days }}.</td></tr>
+          <tr><td>Your latest message in each AI conversation, and any change the assistant held back until you said so (such as "submit request #12 for review"); also changes it has prepared for you to save.</td>
+              <td>So that a short "yes" confirms only what you were actually asked, never something the AI suggested on its own, and so your Save button can make the change it prepared.</td>
+              <td>In the server's memory only: 12 hours, or until the dashboard restarts.</td></tr>
           <tr><td>Files you upload to propose data, and files you attach to the AI assistant.</td>
               <td>So reviewers can check where proposed data came from, and so the assistant can read them.</td><td>{{ uploads_days }}.</td></tr>
           <tr><td>Your saved files (My files): reports, charts, graph drafts and spreadsheets.</td>

@@ -16,7 +16,7 @@ import base64
 import hashlib
 import uuid
 
-from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash import Dash, Input, Output, State, dcc, html, no_update
 
 from ai import agent, providers
 from dashboard import ai_chat
@@ -25,7 +25,7 @@ from dashboard.ai_chat import CHAT, LIVE, MESSAGES, PENDING, RUN
 from dashboard.auth import audit, audit_log, current_origin, current_user, user_store
 from dashboard.components import brand_logo
 from dashboard.sources_view import source_library
-from dashboard.state import current_repo, data_service, documents, library, proposals, uploads_dir
+from dashboard.state import as_strings, as_text, current_repo, data_service, documents, library, proposals, turn_log, uploads_dir
 
 PATH = "/assistant"
 NAME = "AI assistant"
@@ -99,11 +99,11 @@ def register_callbacks(app: Dash, repo) -> None:
         """Files attached -> saved into this user's chat folder (type- and size-checked on the server)."""
         if not contents:
             return no_update, no_update, no_update
-        chat_id = chat_id if isinstance(chat_id, str) and tools.CHAT_ID_RE.match(chat_id) else uuid.uuid4().hex
+        chat_id = chat_id if isinstance(chat_id, str) and tools.CHAT_ID_RE.fullmatch(chat_id) else uuid.uuid4().hex
         folder = tools.chat_folder(uploads_dir(), current_user(), chat_id)
         folder.mkdir(parents=True, exist_ok=True)
-        saved, refused = [p for p in (pending or []) if isinstance(p, str)], []
-        for content, name in zip(contents, names or []):
+        saved, refused = as_strings(pending), []
+        for content, name in zip(contents if isinstance(contents, list) else [], names if isinstance(names, list) else []):
             name = tools.safe_name(name)
             data = _decode(content) if name.lower().endswith(tools.ALLOWED_SUFFIXES) else b""
             if not data or len(data) > MAX_UPLOAD:  # the widget's limit only runs in the browser
@@ -120,7 +120,7 @@ def register_callbacks(app: Dash, repo) -> None:
     @app.callback(Output("ai-chips", "children"), Input(PENDING, "data"))
     def chips(pending):
         """Pending attachments -> chips above the input."""
-        return [html.Span(["📄 ", str(name)], className="ai-chip") for name in pending or []]
+        return [html.Span(["📄 ", name], className="ai-chip") for name in as_strings(pending, 50)]
 
     @app.callback(
         Output(MESSAGES, "data", allow_duplicate=True),
@@ -139,13 +139,14 @@ def register_callbacks(app: Dash, repo) -> None:
     )
     def send(n, text, messages, chat_id, pending, running):
         """Send -> start an agent run in the background as this user (the shell polls it)."""
-        text = (text or "").strip()[:4000]
+        text = as_text(text).strip()[:4000]
         busy = agent.get(running) if isinstance(running, str) else None
         if not n or not text or (busy is not None and not busy.done):
             return (no_update,) * 6
         started = ai_chat.start(current_user(), text, messages, chat_id, pending, ai_chat.PageContext(), mode="full", repo=current_repo(),
                                 data=data_service(), uploads=uploads_dir(), audit_log=audit_log(), origin=current_origin(), library=library(),
-                                users=user_store(), audit=audit, proposals=proposals(), sources=source_library(), documents=documents())
+                                users=user_store(), audit=audit, proposals=proposals(), sources=source_library(), documents=documents(),
+                                turns=turn_log())
         return started.messages, started.chat_id, [], "", started.run_id, started.live
 
     @app.callback(

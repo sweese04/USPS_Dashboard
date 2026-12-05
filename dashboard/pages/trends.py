@@ -413,7 +413,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:  # noqa: C
     def series_options(title_key, filter_state, opened):
         """Table picked -> its columns and rows (first column, first few rows chosen; or the column and row an insight card
         named in the address, when they're this table's) and the years a forecast can learn from."""
-        if not title_key:
+        if not title_key or not isinstance(title_key, str):
             return [], None, [], [], []
         filters = HdsFilters.from_state(filter_state)
         options = repo.get_compare_options(title_key, filters)
@@ -498,7 +498,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:  # noqa: C
     )
     def category_groups(title_key, measure, filter_state, current):
         """Table and column -> the row groups with two or more rows (keeping the current one if it's still there)."""
-        if not (title_key and measure):
+        if not (title_key and measure and isinstance(title_key, str) and isinstance(measure, str)):
             return [], None
         groups = repo.get_category_groups(title_key, measure, HdsFilters.from_state(filter_state))
         return groups, current if current in groups else (groups[0] if groups else None)
@@ -519,7 +519,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:  # noqa: C
     )
     def update_tracker(title_key, measure, group, formula, horizon, filter_state, _refresh):
         """Tracker choices -> projected change per row: chart, tracker table, working, sources and source line."""
-        if not (title_key and measure and group):
+        if not (title_key and measure and group and all(isinstance(v, str) for v in (title_key, measure, group))):
             message = "Pick a table and column on the Over time tab, and a category here, to rank its rows."
             return empty_figure(message), [], [], None, None, None
         filters = HdsFilters.from_state(filter_state)

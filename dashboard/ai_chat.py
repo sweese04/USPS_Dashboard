@@ -58,7 +58,7 @@ REPORT_PAGE_CHARS = 6000  # text of the report page explain mode reads
 TOOL_ICONS = {"read_file": "📄", "list_files": "📁", "search_tables": "🔎", "table_details": "📋", "get_values": "🔢", "chart_data": "📈",
               "chart_file": "📈", "suggest_matches": "🧩", "list_graphs": "🗂", "draft_graph": "📝", "draft_table": "📝",
               "table_cells": "🔢", "graph_values": "🔢", "show_graph": "📈", "forecast": "✦", "track_category": "📊", "data_quality": "◎",
-              "list_my_files": "🗀", "save_chart": "🗀", "open_my_file": "🗀", "build_report": "⎙", "remove_graph": "📝",
+              "list_my_files": "🗀", "save_chart": "🗀", "open_my_file": "🗀", "build_report": "⎙", "remove_graph": "📝", "limit": "⏱",
               "draft_typed_table": "📝", "add_year": "📝", "correct_cells": "📝", "my_requests": "⇄", "submit_request": "⇄",
               "withdraw_request": "⇄", "delete_request": "⇄", "calculate": "🧮", "open_view": "↗", "list_reports": "❏", "read_report": "❏"}
 # Session-storage keys of the pickers whose choice the pop-up sends with a question (command_hub stores).
@@ -286,7 +286,7 @@ class Started:
 
 def start(user, text: str, messages: list, chat_id: Optional[str], pending: list, page: PageContext, *, mode: str,
           repo, data, uploads, audit_log=None, origin=None, library=None, users=None, audit=None, proposals=None, sources=None,
-          documents=None) -> Started:
+          documents=None, turns=None) -> Started:
     """Start the assistant on `text` as `user` (in the background), or answer at once when it can't start."""
     messages = [m for m in (messages or []) if isinstance(m, dict)]
     chat_id = chat_id if isinstance(chat_id, str) and re.fullmatch(r"[0-9a-f]{32}", chat_id) else uuid.uuid4().hex
@@ -324,8 +324,10 @@ def start(user, text: str, messages: list, chat_id: Optional[str], pending: list
 
     context = tools.Context(user=user, repo=repo, data=data, folder=tools.chat_folder(uploads, user, chat_id), audit=audit_log,
                             origin=origin or tools.Origin(), library=library,
-                            # What the tools may change is decided from the user's own words here, never by the model or the page.
-                            intent=guard.Intent.from_messages(text, messages),
+                            # What the tools may change is decided from the user's own words here, never by the model or the page;
+                            # a "yes" confirms the chat's previous turn as the server kept it (guard.TurnLog), not the browser's history.
+                            intent=guard.Intent.from_turn(text, turns.begin(user.id, chat_id, text) if turns is not None else None),
+                            turns=turns, chat_id=chat_id,
                             shown=tools.COMPACT_SHOWN if provider.compact else tools.FULL_SHOWN, users=users,
                             sources=sources, documents=documents, **({"proposals": proposals} if proposals is not None else {}))
     if audit:
@@ -333,7 +335,7 @@ def start(user, text: str, messages: list, chat_id: Optional[str], pending: list
     toolset = tools.build_tools(context)
     run = agent.Run(provider, toolset, tools.system_prompt(context, toolset), messages,
                     text + (f"\n(Just attached: {', '.join(pending)})" if pending else ""), owner=user.id,
-                    max_steps=agent.max_steps_from_env(), fence_id=context.fence_id, context=page.summary, finish=tools.finish_reply(context))
+                    budget=agent.budget_for(provider), fence_id=context.fence_id, context=page.summary, finish=tools.finish_reply(context))
     return Started(messages + [user_msg], chat_id, agent.start(run), {"steps": [], "running": True})
 
 
@@ -489,7 +491,7 @@ def render(messages: list, live: Optional[dict], *, compact: bool = False) -> li
     """The conversation (and the task in progress) as chat bubbles. Everything comes from session storage, so it's
     rendered defensively: links only of known shapes, and buttons that carry message positions the server re-checks."""
     where = "aio" if compact else "page"
-    messages = [m for m in (messages or []) if isinstance(m, dict)]
+    messages = [m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
     running = isinstance(live, dict) and live.get("running")
     last = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=-1)
     items = [_bubble(m, compact=compact, where=where, index=i, last=(i == last and not running)) for i, m in enumerate(messages)]
@@ -687,7 +689,7 @@ def register(app) -> None:
     """The shell's chat callbacks: polling the task, resuming it after a refresh, and the pop-up. Each checks the account."""
     from dashboard.auth import audit, audit_log, current_origin, current_user, user_store
     from dashboard.sources_view import source_library
-    from dashboard.state import current_repo, data_service, documents, library, proposals, uploads_dir
+    from dashboard.state import current_repo, data_service, documents, library, proposals, turn_log, uploads_dir
 
     @app.callback(Output(POLL, "disabled"), Input(RUN, "data"))
     def poll_switch(run_id):
@@ -743,7 +745,7 @@ def register(app) -> None:
         page = read_context(request, user, current_repo())
         started = start(user, text, messages, chat_id, [], page, mode=mode, repo=current_repo(), data=data_service(), uploads=uploads_dir(),
                         audit_log=audit_log(), origin=current_origin(), library=library(), users=user_store(), audit=audit,
-                        proposals=proposals(), sources=source_library(), documents=documents())
+                        proposals=proposals(), sources=source_library(), documents=documents(), turns=turn_log())
         return started.messages, started.chat_id, started.run_id, started.live, ""
 
     @app.callback(

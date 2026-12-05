@@ -198,7 +198,10 @@ class AnalyticsRepository:
         return dict(df.iter_rows())
 
     def get_table(self, table_id: str) -> Optional[Dict[str, Any]]:
-        """One hds_tables row as a dict, or None."""
+        """One hds_tables row as a dict, or None (also for an id that isn't text)."""
+        table_id = _table_id(table_id)
+        if table_id is None:
+            return None
         df = self.db.query("SELECT * FROM hds_tables WHERE table_id = ?", [table_id])
         return df.row(0, named=True) if df.height else None
 
@@ -837,7 +840,8 @@ class AnalyticsRepository:
         )
 
     def get_table_cells(self, table_id: str) -> pl.DataFrame:
-        """A table's cells in long form, in printed order."""
+        """A table's cells in long form, in printed order (none for an id that isn't text)."""
+        table_id = _table_id(table_id)
         return self.db.query(
             """
             SELECT row_idx, col_idx, row_group, row_label, column_label, column_group, period_year, raw_text, value
@@ -886,6 +890,12 @@ class AnalyticsRepository:
 
 def _row_key(group: Optional[str], label: str) -> str:
     return label if group is None else f"{group} › {label}"
+
+
+def _table_id(value: Any) -> Optional[str]:
+    """A table id ("FY2024:1.1") as text, or None for anything else: ids reach the repository from the browser, and a dict or
+    list bound into the query would be a database error rather than "no such table"."""
+    return value if isinstance(value, str) and 0 < len(value) <= 100 else None
 
 
 def _int(value: Any) -> Optional[int]:

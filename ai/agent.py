@@ -21,7 +21,10 @@ Either way:
   chat shows as links under the reply.
 - The answer streams (`partial`) while the model writes it, when the provider can stream (AI_STREAM).
 - `cancel()` stops a run between steps (the Stop button): no further model call or tool runs once the current one ends.
-- There is no step limit unless AI_MAX_STEPS sets one; a model that repeats the same call is made to answer.
+- A run has a budget (`Budget`): steps, minutes and tokens. On a provider billed by the token (Claude, an OpenAI-compatible
+  server) it defaults to 40 steps, 20 minutes and 1,000,000 tokens; a local Ollama model has no limit unless set
+  (AI_MAX_STEPS, AI_MAX_MINUTES, AI_MAX_TOKENS; 0 turns one off). Past a limit the next call must answer with what it has,
+  and the chat says which limit it reached. A model that repeats the same call twice is made to answer too.
 
 How much the model sees (`Limits`) follows the provider: an enterprise model (Claude, an OpenAI-compatible server) gets
 whole tool results and a long history; a small local model (Ollama) gets compact ones. AI_RESULT_CHARS and
@@ -37,15 +40,20 @@ live while the model works; `started` stays False while it waits for a free work
 from __future__ import annotations
 
 import json
+import logging
+import math
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional
 
 from ai import guard, verify
 from ai.providers import AIError, Provider, ToolCall, ToolsUnsupported, think_setting
 from utils import jobs
+
+logger = logging.getLogger(__name__)
 
 MAX_CALLS_PER_TURN = 6  # tool calls run from one native turn; more are answered "run it again on its own"
 
@@ -74,14 +82,37 @@ def limits_for(provider: Provider, env: Optional[dict] = None) -> Limits:
     return Limits(pick("AI_RESULT_CHARS", base.result_chars), pick("AI_HISTORY_CHARS", base.history_chars))
 
 
-def max_steps_from_env(env: Optional[dict] = None) -> Optional[int]:
-    """AI_MAX_STEPS as a number, or None (no limit) when it's unset, 0 or not a number."""
+@dataclass(frozen=True)
+class Budget:
+    """When a run stops working and must answer with what it has: after `steps` steps, `seconds` since it started, or `tokens`
+    tokens used (as the provider reports them; counted for tool-calling steps). None: no limit."""
+    steps: Optional[int] = None
+    seconds: Optional[float] = None
+    tokens: Optional[int] = None
+
+
+PAID = Budget(steps=40, seconds=20 * 60, tokens=1_000_000)  # the default where every token costs money
+UNLIMITED = Budget()
+
+
+def budget_for(provider: Provider, env: Optional[dict] = None) -> Budget:
+    """The run budget: AI_MAX_STEPS, AI_MAX_MINUTES and AI_MAX_TOKENS, each defaulting to PAID's value for providers billed by
+    the token (everything but a local Ollama model, which has no default limit). 0 turns a limit off; anything that isn't a
+    number keeps the default."""
     env = os.environ if env is None else env
-    try:
-        steps = int(env.get("AI_MAX_STEPS") or 0)
-    except ValueError:
-        return None
-    return steps if steps > 0 else None
+    base = UNLIMITED if getattr(provider, "compact", False) or getattr(provider, "name", "") in ("ollama", "none") else PAID
+
+    def pick(key: str, default, scale: float = 1, kind: type = int):
+        """The setting `key` times `scale` as `kind`, None for 0 (no limit), or `default` when it's unset or not a number."""
+        try:
+            value = float(str(env.get(key) or "").strip() or "nan")
+        except ValueError:
+            return default
+        if not math.isfinite(value):
+            return default
+        return None if value <= 0 else kind(value * scale)
+    return Budget(steps=pick("AI_MAX_STEPS", base.steps), seconds=pick("AI_MAX_MINUTES", base.seconds, 60, float),
+                  tokens=pick("AI_MAX_TOKENS", base.tokens))
 
 
 class ToolError(ValueError):
@@ -276,9 +307,15 @@ class Run:
     """One request to the assistant: the loop of model steps and tool calls, run on a background thread."""
     def __init__(self, provider: Provider, tools: list[Tool], system: str, history: list[dict], request: str,
                  owner: Any = None, max_steps: Optional[int] = None, limits: Optional[Limits] = None, fence_id: Optional[str] = None,
-                 context: str = "", known: Iterable[float] = (), finish: Optional[Callable[[str], str]] = None):
+                 context: str = "", known: Iterable[float] = (), finish: Optional[Callable[[str], str]] = None,
+                 budget: Optional[Budget] = None):
         self.provider, self.tools, self.system = provider, {t.name: t for t in tools}, system
-        self.history, self.request, self.owner, self.max_steps = history, request, owner, max_steps  # max_steps None: no limit
+        self.history, self.request, self.owner = history, request, owner
+        self.budget = budget or Budget(steps=max_steps)  # max_steps alone (tests, older callers): steps only; None: no limit
+        self.max_steps = self.budget.steps
+        self.tokens = 0          # used so far, as the provider reports them
+        self._began: Optional[float] = None  # time.monotonic() when a worker picked the run up (the budget's clock)
+        self._reached = ""       # the limit it reached, once it has
         self.context = context or ""  # what the user is looking at (dashboard/ai_chat.py), fenced as data
         self.finish = finish  # a last word from code on the reply (dashboard/assistant.py:finish_reply), or None
         self.limits = limits or limits_for(provider)
@@ -339,6 +376,7 @@ class Run:
     def execute(self) -> None:
         """Run the loop to the end; errors become an error event so the chat never waits forever."""
         self.started = True
+        self._began = time.monotonic()  # waiting for a worker doesn't count against the time limit
         self.think = think_setting()  # read when the task starts (the setting can change while the app runs)
         try:
             self._check()  # stopped while it waited for a worker: don't start
@@ -349,8 +387,10 @@ class Run:
             self._add(Event("error", text=str(exc)))
         except AIError as exc:
             self._add(Event("error", text=str(exc)))
-        except Exception as exc:  # never leave the chat waiting forever
-            self._add(Event("error", text=f"Something went wrong: {exc}"))
+        except Exception:  # never leave the chat waiting forever; the details go to the server log, not the chat (CWE-209)
+            logger.exception("Assistant task failed")
+            self._add(Event("error", text="Something went wrong while working on this, so it stopped. Please try again; if it keeps "
+                                          "happening, tell an administrator (the details are in the server log)."))
         finally:
             with self._lock:
                 self.done = True
@@ -375,8 +415,11 @@ class Run:
         self._check()
         self._live(partial="")
         if getattr(self.provider, "streams", False):
-            return self.provider.chat(self.system, messages, specs, think=think, on_text=self._stream_piece)
-        return self.provider.chat(self.system, messages, specs, think=think)
+            turn = self.provider.chat(self.system, messages, specs, think=think, on_text=self._stream_piece)
+        else:
+            turn = self.provider.chat(self.system, messages, specs, think=think)
+        self.tokens += int(getattr(turn, "tokens", 0) or 0)
+        return turn
 
     def _rethink(self, text: str, problems: list[str]) -> bool:
         """Whether to write the final answer again with thinking on (AI_THINK=final): not for a short answer whose numbers
@@ -395,8 +438,27 @@ class Run:
         wrong = [n for n in verify.misplaced(text, self._cites, sorted(self._free)) if n.split(" (")[0] not in unknown]
         return unknown + wrong
 
+    def _over_budget(self, n: int) -> str:
+        """The limit the run has reached after `n` steps, in words ("" while it's within them all)."""
+        b = self.budget
+        if b.steps is not None and n >= b.steps:
+            return f"the limit of {b.steps} steps"
+        if b.seconds is not None and self._began is not None and time.monotonic() - self._began >= b.seconds:
+            minutes = b.seconds / 60
+            return f"the time limit ({minutes:g} minute{'s' if minutes != 1 else ''})"
+        if b.tokens is not None and self.tokens >= b.tokens:
+            return f"the limit of {b.tokens:,} tokens"
+        return ""
+
     def _must_answer(self, n: int, repeats: int) -> bool:
-        return (self.max_steps is not None and n >= self.max_steps) or repeats >= 2  # a set limit, or going in circles
+        """Whether this call must be the answer: a budget reached (the chat is told which, once), or going in circles."""
+        reached = self._over_budget(n)
+        if reached and not self._reached:
+            self._reached = reached
+            logger.info("Assistant task reached %s (%s steps, %s tokens)", reached, n, self.tokens)
+            self._add(Event("step", tool="limit", summary=f"Reached {reached} for one task, so it's answering with what it has. "
+                                                          "Ask again to carry on."))
+        return bool(reached) or repeats >= 2
 
     def _opening(self) -> str:
         earlier = transcript(self.history, self.limits.history_chars)
@@ -433,8 +495,10 @@ class Run:
             raise
         except (ToolError, json.JSONDecodeError) as exc:
             result = ToolResult(text=f"Error: {exc}", summary=f"Couldn't: {exc}", error=True)
-        except Exception as exc:  # a tool bug: tell the model and the user, keep going
-            result = ToolResult(text=f"Error: {exc}", summary=f"Failed: {exc}", error=True)
+        except Exception as exc:  # a tool bug: tell the model (so it can try another way) and the user, keep going
+            logger.exception("Assistant tool %s failed", name)
+            result = ToolResult(text=f"Error: {type(exc).__name__}: {str(exc)[:200]}", summary="Failed: this tool hit an error (logged for an "
+                                                                                                "administrator)", error=True)
         if not result.error:
             self._known |= set(verify.pool([result.text]))
             self._cites += result.cites

@@ -31,7 +31,7 @@ from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from dashboard import sparkline
 from dashboard.auth import audit, can, current_user
-from dashboard.components import callout, panel
+from dashboard.components import callout
 from dashboard.insights_view import COLOURS
 from dashboard.state import insights, library
 from models import scenarios
@@ -110,9 +110,10 @@ def _years(scan_) -> tuple[int, int]:
 
 def _assumptions(values, ai, first: int, last: int) -> list[dict]:
     """The assumptions the sliders say (any that isn't at zero), keeping the AI's year and reason for its drivers."""
-    by_driver = {a["driver"]: a for a in ((ai or {}).get("assumptions") or []) if isinstance(a, dict)}
+    found = ai.get("assumptions") if isinstance(ai, dict) else None  # the whatif-ai store is the browser's: anything else means none
+    by_driver = {a.get("driver"): a for a in (found if isinstance(found, list) else []) if isinstance(a, dict) and isinstance(a.get("driver"), str)}
     raw = []
-    for key, value in zip(scenarios.DRIVERS, values or []):
+    for key, value in zip(scenarios.DRIVERS, values if isinstance(values, list) else []):
         if isinstance(value, (int, float)) and value != 0:
             prior = by_driver.get(key, {})
             raw.append({"driver": key, "change_pct": value, "by_year": prior.get("by_year", last), "why": prior.get("why", "")})
@@ -170,7 +171,7 @@ def csv_text(result: dict) -> str:
     writer.writerow(["Series", "Table", "Moves with"] + [f"{y} own forecast" for y in years] + [f"{y} scenario" for y in years])
     for r in sorted(result["rows"], key=lambda r: -abs(r["effect_pct"])):
         cells = [r["series"], r["title"], scenarios.DRIVERS[r["driver"]].label] + [round(v, 2) for v in r["base_path"]] + [round(v, 2) for v in r["path"]]
-        writer.writerow(["'" + c if isinstance(c, str) and c[:1] in "=+-@" else c for c in cells])  # no spreadsheet formulas
+        writer.writerow(["'" + c if isinstance(c, str) and c[:1] in "=+-@\t\r" else c for c in cells])  # no spreadsheet formulas
     return out.getvalue()
 
 
@@ -202,13 +203,19 @@ def register(app: Dash, repo) -> None:
             if not assumptions:
                 return no_update, True, callout("Move a slider (or build a scenario) first.")
             audit("what-if story", category="ai", detail={"assumptions": [a["driver"] for a in assumptions]})
-            job = jobs.submit(_run_story, provider, found.rows, assumptions, owner=user.id)
+            try:
+                job = jobs.submit(_run_story, provider, found.rows, assumptions, owner=user.id)
+            except jobs.Busy as exc:
+                return no_update, True, callout(str(exc), tone="warn")
             return {"id": job, "kind": "story"}, False, callout("Writing the story…")
         question = (question or "").strip()[:1000] if isinstance(question, str) else ""
         if not question:
             return no_update, True, callout("Describe the future you want to explore first.")
         audit("what-if scenario", category="ai", detail={"question": question[:2000]})
-        job = jobs.submit(_run_parse, provider, question, found.rows, first, last, owner=user.id)
+        try:
+            job = jobs.submit(_run_parse, provider, question, found.rows, first, last, owner=user.id)
+        except jobs.Busy as exc:
+            return no_update, True, callout(str(exc), tone="warn")
         return {"id": job, "kind": "parse"}, False, callout("The AI is turning your question into assumptions (about a minute on this server)…")
 
     @app.callback(Output("whatif-ai", "data"), Output("whatif-poll", "disabled", allow_duplicate=True),

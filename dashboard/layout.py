@@ -12,7 +12,7 @@ from dashboard import ai_chat, auth
 from dashboard.components import SUBPAGE_GOTO, SUBPAGE_PANEL, SUBPAGE_TAB, brand_logo
 from dashboard.config import Settings
 from dashboard.pages import PAGES, SECTIONS, in_nav, page_for, required_permission, section
-from dashboard.state import FILTER_STORE, REFRESH_STORE, VERSION_STORE, data_service
+from dashboard.state import FILTER_STORE, REFRESH_STORE, VERSION_STORE, bump, data_service
 from models.repository import AnalyticsRepository
 
 
@@ -198,7 +198,7 @@ def register_shell_callbacks(app: Dash, data, repo: AnalyticsRepository) -> None
         """Like a pull: every page recomputes against the newest published version."""
         data.sync(force=True)
         version = data.version
-        return (token or 0) + 1, f"Updated {datetime.now():%H:%M:%S}", version, f"Data v{version}"
+        return bump(token), f"Updated {datetime.now():%H:%M:%S}", version, f"Data v{version}"
 
     @app.callback(
         Output("review-alert", "children"),

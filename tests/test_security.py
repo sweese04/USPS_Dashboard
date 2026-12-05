@@ -170,6 +170,22 @@ class HardeningTest(unittest.TestCase):
             digest = base64.b64encode(hashlib.sha256(script).digest()).decode()
             self.assertIn(f"'sha256-{digest}'", resp.headers["Content-Security-Policy"])
 
+    def test_csp_allows_only_the_apps_own_inline_scripts(self):
+        """A script that reached a page some other way (a page echoing what someone typed) gets no hash, so it doesn't run."""
+        from dashboard import security
+
+        page = signed_in_client(self.app, "viewer").get("/dashboard").get_data()
+        evil = b"fetch('/x?c=' + document.cookie)"
+        injected = page.replace(b"</body>", b"<script>" + evil + b"</script></body>")
+        evil_hash = "'sha256-" + base64.b64encode(hashlib.sha256(evil).digest()).decode() + "'"
+        with self.app.server.test_request_context("/echo"):
+            own = security._allowed_hashes(self.app.server, page)
+            with self.assertLogs("dashboard.security", "WARNING"):
+                allowed = security._allowed_hashes(self.app.server, injected)
+        self.assertEqual(len(own), 4)          # Dash's own: the start-up and clientside scripts, and its JSON config
+        self.assertEqual(allowed, own)
+        self.assertNotIn(evil_hash, allowed)
+
     def test_cross_site_posts_are_refused(self):
         client = self.app.server.test_client()
         token = _csrf(client)
@@ -289,6 +305,57 @@ class HardeningTest(unittest.TestCase):
         self.assertIn("database", signed_in_client(self.app, "admin").get("/healthz").get_json())
 
 
+class CallbackFuzzTest(unittest.TestCase):
+    """No callback crashes on a value of the wrong type (a hand-made request can send any JSON): scripts/callback_fuzz.py
+    runs the full sweep (every role, more kinds of junk); this runs the quick one."""
+
+    def test_no_callback_crashes_on_junk_input(self):
+        import sys
+        from unittest import mock
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import callback_fuzz
+
+        app, client = callback_fuzz.build("root")
+        try:
+            with mock.patch.dict(callback_fuzz.JUNK, clear=True, values={"dict": {"x": 1}, "huge": 10 ** 18}):
+                crashed = callback_fuzz.sweep(app, client)
+        finally:
+            app.db.close()
+        self.assertEqual(crashed, [], "\n".join(f"{o}: {k}: {e}" for o, k, e in crashed))
+
+
+class ThrottleTest(unittest.TestCase):
+    def test_every_process_counts_failures_together_and_names_arent_stored(self):
+        import sqlite3
+        from contextlib import closing
+        from unittest import mock
+
+        from dashboard.auth import _Failures, _Throttle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "users.db"
+            one = _Throttle(_Failures(db, "s3cret"), "name", 5, 900.0)       # two server processes on one users database
+            two = _Throttle(_Failures(db, "s3cret"), "name", 5, 900.0)
+            for throttle in (one, two, one, two, one):
+                throttle.fail("alice")
+            self.assertTrue(two.locked("alice") and one.locked("alice"))
+            self.assertFalse(one.locked("bob"))
+            with closing(sqlite3.connect(db)) as con:
+                keys = [k for (k,) in con.execute("SELECT key FROM sign_in_failures")]
+            self.assertEqual(len(keys), 5)
+            self.assertFalse([k for k in keys if "alice" in k])                # only an HMAC of the name is kept
+            one.clear("alice")
+            self.assertFalse(two.locked("alice"))
+            later = time.time() + 3600                                         # an hour on, a spray of names leaves nothing behind
+            for i in range(50):
+                one.fail(f"name{i}")
+            with mock.patch("dashboard.auth.time.time", lambda: later):
+                one.fail("last")
+            with closing(sqlite3.connect(db)) as con:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM sign_in_failures").fetchone()[0], 1)
+
+
 class JobsTest(unittest.TestCase):
     def test_only_the_owner_sees_a_job(self):
         job = jobs.submit(lambda: "secret result", owner=1)
@@ -296,6 +363,45 @@ class JobsTest(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(jobs.status(job, owner=1)["result"], "secret result")
         self.assertEqual(jobs.status(job, owner=2), {"state": "unknown"})
+
+    def test_a_failed_jobs_error_shows_only_messages_meant_for_people(self):
+        from ai.providers import AIError
+
+        def fail(error):
+            """Raise `error` in the background."""
+            raise error
+
+        cases = [(OSError(r"[Errno 13] Permission denied: 'C:\\data\\versions\\v7.duckdb'"), False),
+                 (KeyError("internal_key"), False), (RuntimeError("raw runtime error"), False),
+                 (ValueError("Please upload a PDF."), True), (AIError("The AI model is busy."), True)]
+        with self.assertLogs("utils.jobs", "INFO") as logged:
+            for error, meant in cases:
+                job = jobs.submit(fail, error, owner="me")
+                while jobs.status(job, owner="me")["state"] == "running":
+                    time.sleep(0.01)
+                state = jobs.status(job, owner="me")
+                self.assertEqual(state["state"], "failed")
+                self.assertEqual(state["error"], str(error) if meant else jobs.UNEXPECTED, error)
+            time.sleep(0.05)  # the log line is written as the job ends
+        self.assertIn("Permission denied", "\n".join(logged.output))  # the details are kept for an administrator
+        self.assertIn("Traceback", "\n".join(logged.output))
+
+    def test_one_person_cant_fill_the_shared_workers(self):
+        import threading
+
+        release = threading.Event()
+        held = [jobs.submit(release.wait, 10, owner="greedy") for _ in range(jobs.MAX_PER_OWNER)]
+        try:
+            with self.assertRaises(jobs.Busy):
+                jobs.submit(release.wait, 10, owner="greedy")
+            other = jobs.submit(lambda: "fine", owner="someone else")  # everyone else still gets in line
+        finally:
+            release.set()
+        for job in held + [other]:
+            while jobs.status(job, owner="greedy" if job in held else "someone else")["state"] == "running":
+                time.sleep(0.01)
+        self.assertEqual(jobs.status(other, owner="someone else")["result"], "fine")
+        jobs.status(jobs.submit(lambda: None, owner="greedy"), owner="greedy")  # finished jobs don't count
 
 
 class UploadTest(unittest.TestCase):

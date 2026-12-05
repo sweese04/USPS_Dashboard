@@ -95,6 +95,9 @@ def clean_name(name: Optional[str], fallback: str = "Untitled") -> str:
     return text or fallback
 
 
+QUOTA_FULL = ("That would go over your {mb} MB of storage space. Please delete some files you no longer need, then try again.")
+
+
 class LibraryStore:
     """Every user's files. Thread-safe by construction: each call opens its own short-lived connection."""
 
@@ -134,6 +137,8 @@ class LibraryStore:
 
     def recent(self, user: User, kind: Optional[str] = None, limit: int = 50) -> list[Item]:
         """The user's files (not folders) anywhere, most recently changed first; optionally of one kind."""
+        if (kind is not None and not isinstance(kind, str)) or type(limit) is not int:  # a page passed a browser value through
+            return []
         sql = "SELECT * FROM library_items WHERE owner_id = ? AND kind != 'folder'"
         params: list[Any] = [user.id]
         if kind:
@@ -245,6 +250,7 @@ class LibraryStore:
             raise LibraryError(f"That is too large to save, because it is over {MAX_JSON // 2**20} MB.")
         self._check_quota(user, len(text) - item.size)
         with closing(self._connect()) as con, con:
+            self._reserve(con, user, len(text) - item.size)
             con.execute("UPDATE library_items SET payload = ?, size = ?, name = ?, updated_at = ? WHERE id = ? AND owner_id = ?",
                         (text, len(text), clean_name(name) if name is not None else item.name, _now(), item.id, user.id))
         updated = self.get(user, item.id)
@@ -349,6 +355,7 @@ class LibraryStore:
             self._folder(user, parent_id)
         now = _now()
         with closing(self._connect()) as con, con:
+            self._reserve(con, user, size)
             new_id = con.execute(
                 "INSERT INTO library_items (owner_id, parent_id, kind, name, payload, blob, size, meta, created_at, updated_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -389,10 +396,22 @@ class LibraryStore:
         return depth
 
     def _check_quota(self, user: User, adding: int) -> None:
+        """Refuse early (before a file is written) when `adding` bytes would go over the quota. Only a first check: two saves
+        at once could both pass it, so `_reserve` checks again inside the write itself."""
         if is_system(user):  # the GraveYard holds every deleted account's files: no quota
             return
         if self.quota and self.usage(user) + adding > self.quota:
-            raise LibraryError(f"That would go over your {self.quota // 2**20} MB of storage space. Please delete some files you no longer need, then try again.")
+            raise LibraryError(QUOTA_FULL.format(mb=self.quota // 2**20))
+
+    def _reserve(self, con: sqlite3.Connection, user: User, adding: int) -> None:
+        """Start the write transaction (BEGIN IMMEDIATE takes SQLite's write lock, which every process shares), then check the
+        quota inside it: no other save can land between this check and the caller's INSERT or UPDATE."""
+        con.execute("BEGIN IMMEDIATE")
+        if is_system(user) or not self.quota or adding <= 0:
+            return
+        used = con.execute("SELECT COALESCE(SUM(size), 0) FROM library_items WHERE owner_id = ?", (user.id,)).fetchone()[0]
+        if used + adding > self.quota:
+            raise LibraryError(QUOTA_FULL.format(mb=self.quota // 2**20))
 
     def _blob_path(self, owner_id: int, blob: str) -> Path:
         return self.files_dir / str(int(owner_id)) / Path(blob).name

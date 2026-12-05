@@ -32,8 +32,8 @@ from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_
 from dashboard.sources_view import viewer_href
 from dashboard.google_auth import drive_tokens
 from dashboard.library_view import clean_figure
-from dashboard.state import library
-from models.library import KIND_LABELS, MAX_FILE, Item, LibraryError
+from dashboard.state import bump, library, picked_row
+from models.library import MAX_FILE, Item, LibraryError
 
 PATH = "/files"
 NAME = "My files"
@@ -177,7 +177,8 @@ def register_callbacks(app: Dash, repo) -> None:
         """Folder, view or a change -> the items to list, the folder path and the storage used."""
         store, user = library(), current_user()
         try:
-            if view and view != "browse":
+            view = view if isinstance(view, str) and view in VIEW_NAMES else "browse"  # the view picker's value; anything else came from elsewhere
+            if view != "browse":
                 items, crumbs = store.recent(user, kind=view, limit=500), [html.Span(f"All your {VIEW_NAMES.get(view, 'files').lower()}", className="files-crumb-here")]
             else:
                 chain = store.breadcrumbs(user, folder_id)
@@ -204,13 +205,17 @@ def register_callbacks(app: Dash, repo) -> None:
             if not any(crumb_clicks or []):
                 return no_update, no_update, no_update
             index = trigger["index"]
-            return (None if index == TOP else int(index)), None, None
-        if not active or not rows or active.get("row") is None or active["row"] >= len(rows):
+            if index == TOP:
+                return None, None, None
+            if not (isinstance(index, str) and index.isdigit()):  # a folder id as a string (see _crumbs); anything else came from elsewhere
+                return no_update, no_update, no_update
+            return int(index), None, None
+        row = picked_row(active, rows)
+        if not row:
             return no_update, no_update, no_update
-        row = rows[active["row"]]
-        if row["_kind"] == "folder":
-            return row["_id"], None, None
-        return no_update, row["_id"], None
+        if row.get("_kind") == "folder":
+            return row.get("_id"), None, None
+        return no_update, row.get("_id"), None
 
     @app.callback(
         Output("files-msg", "children"),
@@ -251,7 +256,9 @@ def register_callbacks(app: Dash, repo) -> None:
                 item = store.rename(user, selected, rename_to or "")
                 msg = callout(f"The item has been renamed to “{item.name}”.", tone="good")
             elif trigger == "files-move":
-                item = store.move(user, selected, None if move_to in (None, TOP) else int(move_to))
+                if move_to not in (None, TOP) and not isinstance(move_to, int):
+                    raise LibraryError("Please pick a folder to move it to.")  # the picker only offers folder ids; anything else came from elsewhere
+                item = store.move(user, selected, None if move_to in (None, TOP) else move_to)
                 msg = callout(f"“{item.name}” has been moved.", tone="good")
             else:
                 item = store.get(user, selected)
@@ -260,7 +267,7 @@ def register_callbacks(app: Dash, repo) -> None:
                 keep_selected = None
         except LibraryError as exc:
             return callout(str(exc), tone="warn"), no_update, no_update, no_update
-        return msg, (changed or 0) + 1, clear_name, keep_selected
+        return msg, bump(changed), clear_name, keep_selected
 
     @app.callback(
         Output("files-detail", "children"),

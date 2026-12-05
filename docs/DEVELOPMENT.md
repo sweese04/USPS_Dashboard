@@ -46,6 +46,7 @@ USE_MOCK_DB=true .venv/Scripts/python.exe app.py            # synthetic data, ht
 # Check
 .venv/Scripts/python.exe -m unittest discover -s tests      # 450+ tests, ~2.5 min, must stay green
 .venv/Scripts/python.exe scripts/docstring_check.py         # public code without a docstring
+.venv/Scripts/python.exe scripts/callback_fuzz.py 2>/dev/null  # every callback sent junk of each type (root, viewer, analyst): none may 500
 .venv/Scripts/python.exe scripts/csp_check.py               # with serve_check running: CSP, fonts, third-party requests, storage cleared at sign-out
 .venv/Scripts/python.exe scripts/browser_exposure_check.py  # what a browser receives: the decoded cookie, headers, the callback map
 .venv/Scripts/python.exe scripts/subpages_check.py --flows  # every page's tabs in Chrome, plus the tab-linked interactions
@@ -111,8 +112,8 @@ cache warm-up. Read its docstring before reordering anything.
 | Dev tools | `scripts/` | anything | Ship in the app | Screenshots, seeding, inventories, checks |
 
 **Server-side state** lives on objects in `app.server.extensions` (`cx_data`, `cx_repo`, `cx_users`, `cx_audit`,
-`cx_library`, `cx_uploads`, `cx_settings`, `cx_google`, `cx_drive`), never in module globals. Documented exceptions: the
-sign-in throttles, `_page_opened` (audit noise filter), the job pool (`utils/jobs.py`), assistant runs (`ai/agent.py:_runs`),
+`cx_library`, `cx_uploads`, `cx_settings`, `cx_google`, `cx_drive`, `cx_turns`), never in module globals. The sign-in
+throttles count in `data/users.db` (`auth._Failures`), so every process shares them. Documented exceptions: `_page_opened` (audit noise filter), the job pool (`utils/jobs.py`), assistant runs (`ai/agent.py:_runs`),
 the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 
 ---
@@ -430,7 +431,9 @@ in `FORMULAS`, and add the key to `_PREFERENCE` (simpler formulas first, they wi
 ### 5.5 Add an AI provider or assistant tool
 
 See `docs/AI_ASSISTANT.md` §10. A tool that changes anything needs an action in `guard.ACTIONS` and `self._require(...)`, and makes
-requests only through `_save`, which prepares them for the user's Save / Submit button (never create one directly). A tool that reads
+requests only through `_save`. `_require` records a refusal in the chat's turn record (`_asked`, `guard.TurnLog`), so the user's
+"yes" can confirm it; a refusal of your own (as `_request_action` does for an unnamed request number) should call `self._asked(what)`
+with a plain description written by code (never the model's words) for the same reason. Requests go through `_save`, which prepares them for the user's Save / Submit button (never create one directly). A tool that reads
 published values should return `cites` (`verify.cite`), so the year/row check and the "Printed in:" links cover it.
 
 Gotcha: the chat log is drawn twice (the AI assistant page and the pop-up), so any button inside it needs a pattern id with
@@ -483,8 +486,8 @@ Update `utils/mock_data.py` so mock mode has it too.
 | `ai/guard.py:ACTIONS` | Which assistant actions the user's words unlock | Tests in `test_guard.py`, `test_assistant.py` |
 | `dashboard/assistant.py:system_prompt` | Model behaviour | Enforce anything important in code too |
 | `auth/audit.py` fields or signing | Every existing entry's HMAC | Changing `FIELDS` or `_sign` breaks verification of old entries |
-| `utils/jobs.py` | AI scans, assistant runs | Keep owner checks |
-| `STATE_INPUTS` / `dashboard/state.py` store ids | Every data-bound callback | |
+| `utils/jobs.py` | AI scans and write-ups, What if, report checks, assistant runs | Keep owner checks and `jobs.shown` for errors |
+| `STATE_INPUTS` / `dashboard/state.py` store ids and input helpers | Every data-bound callback, every callback that reads a browser value | Keep the helpers total: junk in, a safe empty value out |
 | `requirements.txt` | Install, security posture | Pin exact versions; run `pip-audit` |
 | What's logged or stored about people, retention periods, or a new external service | The privacy notice and `docs/SECURITY_MODEL.md` §12 | Update `dashboard/privacy.py` in the same change: the notice must stay true |
 | Registering a page callback on the real `Dash` app instead of the `app` the page is given | It runs without the page's permission check **and** shows in every role's callback map | Always use the `app` passed to `register_callbacks` |
@@ -547,6 +550,9 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **AI:** script a provider that returns predetermined steps (`tests/test_assistant.py`); never call a real model in tests.
 - **Google:** swap `auth.google.transport` for the fake in `tests/test_google.py`.
 - **Browser checks:** `scripts/serve_check.py` + `scripts/csp_check.py` / `scripts/screenshots.py`.
+- **Junk input:** `scripts/callback_fuzz.py` fires every callback with a value of each wrong type (text, dict, list, huge and
+  negative numbers) in every input and state, as root, a viewer and an analyst, and lists any that answer 500.
+  `tests/test_security.py:CallbackFuzzTest` runs a quicker sweep (root, two kinds). Rerun the script after adding callbacks.
 
 | Test file | Area |
 |---|---|
@@ -571,7 +577,11 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **Renaming an `Indicator` field hides published graphs** (§6).
 - **Callbacks are public endpoints** for any signed-in user: a disabled button protects nothing. Check permissions server-side.
 - **`dcc.Store` contents are client-editable** (session storage): validate types and ranges, and never trust a stored
-  "already running" or "allowed" flag.
+  "already running" or "allowed" flag. The same goes for every Input and State: a hand-made request can send a dict where a
+  dropdown sends text. `dashboard/state.py` has the helpers: `as_text(v, limit)`, `as_int(v)`, `as_strings(v)`, `as_dict(v)`,
+  `picked_row(active_cell, rows)` (a DataTable's selected row, `{}` if none is valid) and `bump(counter)` (a refresh
+  counter + 1). Stores and the repository also refuse ids that aren't whole numbers (`UserStore.get`, `RequestStore.get`,
+  `repository._table_id`, which wants text), so junk returns "not found" rather than a database error.
 - **Mock mode uses a fresh temp folder per boot**: versions, requests and My files vanish on restart.
 - **Column headers aren't always what they seem.** About 830 tables keep their years inside the header text and about 490
   have cells whose header is a row-group heading. The Graphs tab repairs both when reading (`models/table_shape.py`); the
@@ -579,8 +589,22 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **SQLite WAL files** (`-wal`, `-shm`) appear next to `users.db`, `audit.db`, `workspace.db` (gitignored).
 - **`HOST` defaults to `0.0.0.0`** (shared on the network, by design). `DEBUG=true` is refused unless `HOST` is loopback.
 - **`etl.load_hds` refuses to run** once `data/versions/CURRENT` exists (`--force` overrides; it only rewrites version 0).
-- **Background work** shares a 2-worker pool (`utils/jobs.py`); long tasks there block each other.
-- **AI write-ups block a web thread** for as long as the model takes (waitress has 8).
+- **Background work** shares a 2-worker pool (`utils/jobs.py`); long tasks there block each other. `jobs.submit(..., owner=)`
+  raises `jobs.Busy` once that person has `JOBS_PER_PERSON` (3) jobs waiting or running: catch it where you submit and show
+  its message (`callout(str(exc), tone="warn")`), as every current caller does. A failed job's error reaches the person only
+  if it was written for people (`ValueError`, or an app-defined `RuntimeError` such as `AIError`; `jobs.shown`); anything else
+  is logged with its traceback and shown as `jobs.UNEXPECTED`. Raise `ValueError` with a plain sentence for a refusal you
+  want shown.
+- **A request's status changes only through `RequestStore`**, under `RequestStore.lock` and from the status it expects
+  (`_move`, `MOVED_ON`); `DataService.approve` holds the same lock while it publishes. A new transition follows that pattern,
+  or it can race a publish.
+- **Show `AIError` text, never the exception chain.** `str(AIError)` is written for people; upstream specifics go in its
+  `detail` (logged). Don't put an exception's text in front of users elsewhere either (paths, hosts): log it.
+- **Anything that calls a model runs as a job**, never in the callback: start it with `jobs.submit(..., owner=user.id)`, keep the
+  job id in a `dcc.Store`, poll with a `dcc.Interval` (the topic page's `draft` / `drafted`, Reports' `build` / `drafting` /
+  `finish`). Read the result back on the server with `jobs.status(id, owner=...)`; never trust a result sent from the browser.
+- **The CSP allows only Dash's own inline scripts** (`security.trust_scripts_from(server, app.index)`, wired in `create_app`):
+  a new inline `<script>` in any response gets no hash and doesn't run (a warning is logged). Put JavaScript in `assets/`.
 - **The app holds `data/` files open**: stop it (`.\stop.bat`) before replacing database files.
 - **Logs:** `logs/audit.log` is the activity log's appended text copy (rotated daily); `logs/app.*.log` are console output, overwritten on each start.
 - **Start-up deletes old files:** upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS`, and sessions ended over 30 days ago.
@@ -617,7 +641,7 @@ Update `utils/mock_data.py` so mock mode has it too.
 ### Security review for a change (from `CLAUDE.md`)
 
 - [ ] Every new page has the right `PERMISSION`; any callback needing more checks `can(...)` inside.
-- [ ] Every browser input is validated (types, ranges, sizes); upload limits re-checked on the server.
+- [ ] Every browser input is validated (types, ranges, sizes); upload limits re-checked on the server; `scripts/callback_fuzz.py` finds no crash.
 - [ ] SQL binds values with `?`; only fixed fragments are formatted.
 - [ ] Nothing writes to the served database; data changes are change requests.
 - [ ] Actions and refusals are logged with `audit(...)`, without typed values.

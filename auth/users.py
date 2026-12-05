@@ -261,11 +261,13 @@ class UserStore:
 
     def get(self, user_id: int) -> Optional[User]:
         """The account with this id, or None."""
-        return self._one("SELECT * FROM users WHERE id = ?", user_id)
+        if type(user_id) is not int:  # ids come from sessions and pages; anything else (a hand-made request's junk) is no account
+            user_id = int(user_id) if isinstance(user_id, str) and user_id.isdigit() and len(user_id) < 16 else None
+        return self._one("SELECT * FROM users WHERE id = ?", user_id) if user_id is not None and abs(user_id) < 2**63 else None
 
     def find(self, username: str) -> Optional[User]:
         """The account with this username (case-insensitive), or None."""
-        return self._one("SELECT * FROM users WHERE username = ?", (username or "").strip())
+        return self._one("SELECT * FROM users WHERE username = ?", username.strip()) if isinstance(username, str) else None
 
     def all(self, include_system: bool = False) -> list[User]:
         """Every person's account, by username (`include_system` adds the GraveYard system account)."""
@@ -275,7 +277,7 @@ class UserStore:
 
     def find_by_email(self, email: str) -> Optional[User]:
         """The account linked to this Google email (case-insensitive), or None."""
-        return self._one("SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email or "").strip().lower())
+        return self._one("SELECT * FROM users WHERE email = ? COLLATE NOCASE", email.strip().lower()) if isinstance(email, str) else None
 
     def find_by_google_sub(self, sub: str) -> Optional[User]:
         """The account a Google account (by its stable id) signed in as before, or None."""
@@ -295,9 +297,11 @@ class UserStore:
 
     def verify(self, user_id: int, password: str) -> bool:
         """Whether `password` is this account's, without recording a login."""
+        if type(user_id) is not int or not isinstance(password, str):
+            return False
         with closing(self._connect()) as con:
             row = con.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
-        return bool(row) and check_password_hash(row["password_hash"], password or "")
+        return bool(row) and check_password_hash(row["password_hash"], password)
 
     # --- writes --------------------------------------------------------------
 

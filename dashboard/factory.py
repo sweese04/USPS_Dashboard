@@ -24,8 +24,9 @@ from typing import Optional
 import dash
 import duckdb
 from dash import Dash, html
-from flask import redirect, request
+from flask import Response, redirect, request
 
+from ai import guard
 from auth.audit import AuditLog, attach_text_log
 from auth.users import UserStore
 from dashboard import auth, google_auth, privacy, security, sources_view, theme, viewer_route  # noqa: F401  (theme registers the Plotly template)
@@ -120,6 +121,26 @@ def warm_cache(repo: AnalyticsRepository) -> None:
     logger.info("Cache warmed in %.0f ms", 1000 * (time.perf_counter() - started))
 
 
+def install_router_check(server) -> None:
+    """Answer a hand-made call to Dash's page router (the `_pages_content` callback, Dash's own code) whose address isn't
+    text with "no change", instead of letting Dash fail with a 500: the router only ever gets a pathname starting with "/"
+    and a query string (or nothing) from the browser's address bar."""
+
+    @server.before_request
+    def calm_router():
+        """A router update whose pathname or search isn't what an address bar sends -> 204 (nothing changes)."""
+        if request.method != "POST" or not request.path.endswith("/_dash-update-component"):
+            return None
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not str(body.get("output", "")).startswith(".._pages_content.children"):
+            return None
+        values = {i.get("property"): i.get("value") for i in body.get("inputs") or [] if isinstance(i, dict)}
+        path, search = values.get("pathname"), values.get("search")
+        if isinstance(path, str) and path.startswith("/") and (search is None or isinstance(search, str)):
+            return None
+        return Response(status=204)
+
+
 def install_moved_pages(server) -> None:
     """Redirect the addresses of pages that were merged into another (a page's MOVED_FROM) to their new address
     (`page.moved_to`), so bookmarks and old links keep working. Runs after sign-in is checked: signed out, the visitor
@@ -171,6 +192,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     )
 
     security.init_app(app.server, cfg)  # first, so cross-site and oversized requests are refused before anything else runs
+    security.trust_scripts_from(app.server, app.index)  # the CSP allows only the inline scripts of Dash's own page
     auth.init_app(app, cfg, users, activity)
     google_auth.init_app(app, cfg, users)  # Google sign-in and Drive; inert until GOOGLE_CLIENT_ID/SECRET are set
     privacy.init_app(app, cfg)  # the public privacy notice at /privacy
@@ -178,6 +200,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
     viewer_route.init_app(app)  # /pdfjs/: the PDF.js viewer the /viewer page embeds (sign-in needed)
     app.server.extensions.update(cx_data=data, cx_repo=repo, cx_uploads=paths.uploads, cx_library=library, cx_documents=documents,
                                  cx_imports=paths.uploads / "imports", cx_proposals=ProposalStore(),  # the assistant's prepared changes
+                                 cx_turns=guard.TurnLog(),  # each AI chat's last turn, for confirmations
                                  cx_layouts=layouts, cx_insights=insights)
     app.server.before_request(data.sync)  # pick up versions published or rolled back by another process
     for order, page in enumerate(PAGES):
@@ -188,6 +211,7 @@ def create_app(cfg: Optional[Settings] = None, users: Optional[UserStore] = None
         )
         page.register_callbacks(auth.PermissionGatedApp(app, permission), repo)
     install_moved_pages(app.server)
+    install_router_check(app.server)  # Dash's page router gets only what an address bar can send
 
     dash.register_page(
         "not_found_404",

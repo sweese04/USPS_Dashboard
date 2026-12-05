@@ -59,7 +59,7 @@ class ToolsTest(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "mail.csv").write_bytes(attach)
         return tools.Context(user=user, repo=self.app.repo, data=self.app.data, folder=folder, library=self.app.server.extensions["cx_library"],
-                             intent=guard.Intent.from_messages(request), audit=self.app.server.extensions.get("cx_audit"),
+                             intent=guard.Intent.from_turn(request), audit=self.app.server.extensions.get("cx_audit"),
                              proposals=self.app.server.extensions["cx_proposals"])
 
     def run_agent(self, ctx, steps, history=None, request=None):
@@ -314,12 +314,35 @@ class ToolsTest(unittest.TestCase):
                                      [call("submit_request", request_id=other_id)])
         self.assertIn("submitted for review", provider.prompts[1])
 
-    def test_a_confirmation_carries_the_question_it_answers(self):
-        history = [{"role": "user", "text": "Can you correct the 2024 Periodicals value in FY2024:1.1 to 4.4?"},
-                   {"role": "assistant", "text": "Shall I submit the correction for review?", "steps": []}]
-        intent = guard.Intent.from_messages("yes, go ahead", history)
-        self.assertTrue(intent.allows("correct_cells") and intent.allows("submit"))
-        self.assertFalse(guard.Intent.from_messages("yes, go ahead").allows("submit"))  # nothing to confirm
+    def test_a_confirmation_carries_what_the_server_kept_never_the_models_words(self):
+        turns = guard.TurnLog()
+        self.assertIsNone(turns.begin(1, "c", "Can you correct the 2024 Periodicals value in FY2024:1.1 to 4.4?"))
+        turns.asked(1, "c", "submit request #12 for review")              # a refusal, described by the code
+        intent = guard.Intent.from_turn("yes, go ahead", turns.begin(1, "c", "yes, go ahead"))
+        self.assertTrue(intent.allows("correct_cells") and intent.allows("submit") and intent.mentions(12))
+        self.assertFalse(guard.Intent.from_turn("yes, go ahead").allows("submit"))  # nothing to confirm
+        self.assertIsNone(turns.begin(2, "c", "yes"))                       # another person's chat with the same id shares nothing
+
+    def test_yes_confirms_a_refused_action_but_not_one_the_model_only_proposed(self):
+        """The model's question ("Shall I delete request N?") can be shaped by injected data, so a "yes" to it allows nothing;
+        a "yes" after the code refused an action (and noted it on the server) allows exactly that action."""
+        turns, chat = guard.TurnLog(), "9" * 32
+        made, _ = self.run_agent(self.context(chat="3" * 32), [call(
+            "draft_typed_table", title="Confirm me", report_id="FY2034", fiscal_year=2034, table_number="3.3", columns=["2034"],
+            rows=[{"row": "Letters", "values": [1]}])])
+        draft = self._request(made, 0, submit=False)
+        def ask(text, steps):
+            ctx = self.context(chat=chat, request=text)
+            ctx.turns, ctx.chat_id = turns, chat
+            ctx.intent = guard.Intent.from_turn(text, turns.begin(ctx.user.id, chat, text))
+            return self.run_agent(ctx, steps, request=text)
+        _, provider = ask("What's the status of my drafts?", [call("submit_request", request_id=draft.id),
+                                                               {"tool": "reply", "reply": f"Shall I submit #{draft.id} and delete #1?"}])
+        self.assertIn("Refused", provider.prompts[1])
+        _, provider = ask("yes", [call("delete_request", request_id=1), call("submit_request", request_id=draft.id)])
+        self.assertIn("doesn't ask to delete request #1", provider.prompts[1])  # only proposed in the model's words: refused
+        self.assertIn("submitted for review", provider.prompts[2])              # refused last turn, confirmed now
+        self.assertEqual(self.app.data.requests.get(draft.id).status, "submitted")
 
     def test_replies_cant_carry_images_or_links_out(self):
         _, _ = None, None
@@ -341,15 +364,29 @@ class ToolsTest(unittest.TestCase):
         run.execute()
         events = run.snapshot()[0]
         self.assertEqual(sum(e.kind == "step" for e in events), 20)    # all twenty steps ran
-        self.assertIsNone(agent.max_steps_from_env({}))
-        self.assertEqual(agent.max_steps_from_env({"AI_MAX_STEPS": "30"}), 30)
+        ollama, claude = providers.OllamaProvider(model="m"), providers.AnthropicProvider(model="m")
+        self.assertEqual(agent.budget_for(ollama, {}), agent.UNLIMITED)            # a local model: no limit unless set
+        self.assertEqual(agent.budget_for(ollama, {"AI_MAX_STEPS": "30"}).steps, 30)
+        self.assertEqual(agent.budget_for(claude, {}), agent.PAID)                 # billed by the token: 40 steps, 20 min, 1M tokens
+        self.assertEqual(agent.budget_for(providers.OpenAICompatibleProvider(model="m"), {}), agent.PAID)
+        self.assertEqual(agent.budget_for(claude, {"AI_MAX_STEPS": "0", "AI_MAX_MINUTES": "1.5", "AI_MAX_TOKENS": "5000"}),
+                         agent.Budget(steps=None, seconds=90.0, tokens=5000))
+        for junk in ("many", "inf", "nan", "-"):
+            self.assertEqual(agent.budget_for(claude, {"AI_MAX_STEPS": junk}).steps, 40, junk)
         self.assertEqual(agent.limits_for(providers.AnthropicProvider(model="m"), {}), agent.FULL)
         self.assertEqual(agent.limits_for(providers.OllamaProvider(model="m"), {}), agent.COMPACT)
         self.assertEqual(agent.limits_for(providers.OllamaProvider(model="m"), {"AI_RESULT_CHARS": "50000"}).result_chars, 50000)
 
     def test_chat_folder_rejects_bad_ids(self):
-        with self.assertRaises(ValueError):
-            tools.chat_folder(self.app.server.extensions["cx_uploads"], account(self.app, "analyst"), "../x")
+        for bad in ("../x", "a" * 32 + "\n", None, ["a" * 32]):  # "$" in a plain match let a trailing newline through
+            with self.assertRaises(ValueError):
+                tools.chat_folder(self.app.server.extensions["cx_uploads"], account(self.app, "analyst"), bad)
+
+    def test_attachment_names_are_never_windows_device_names(self):
+        for name, safe in (("NUL.csv", "_NUL.csv"), ("con", "_con"), ("Com1.xlsx", "_Com1.xlsx"), ("lpt9 .csv", "_lpt9 .csv"),
+                           ("console.csv", "console.csv"), ("../../etc/passwd", "passwd"), ("..", "file")):
+            self.assertEqual(tools.safe_name(name), safe, name)
+        self.assertIn(tools.safe_name("a\\b.csv"), ("b.csv", "a_b.csv"))  # a folder on Windows, a character elsewhere: never a path
 
 
 class PageTest(unittest.TestCase):

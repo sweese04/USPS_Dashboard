@@ -39,7 +39,7 @@ from dashboard import outlook_view, topic_cards, whatif_view
 from dashboard.auth import audit, can, current_user
 from dashboard.components import Subpage, about_card, callout, explainer, how_it_works, page_header, panel, subpages
 from dashboard.sources_view import source_library, source_line
-from dashboard.state import STATE_INPUTS, insights, layouts
+from dashboard.state import STATE_INPUTS, bump, insights, layouts
 from models import dashboard_layout as dl
 from models import dashboard_metrics as dm
 from models import indicators as ind
@@ -444,7 +444,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         cards, card_id, action = cards_for(repo), str(hit.get("card")), hit.get("act")
         found = _selected_card(cards, card_id)
         if found is None:
-            return (rev or 0) + 1, None
+            return bump(rev), None
         if action == "edit":
             return no_update, None if selected == card_id else card_id
         try:
@@ -457,11 +457,11 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
             else:
                 return no_update, no_update
         except dl.LayoutError:
-            return (rev or 0) + 1, None
+            return bump(rev), None
         # Ids are positions once saved: the card being edited keeps the selection under its new id (none if it was removed).
         selected = {old: f"c{k + 1}" for k, old in enumerate(c["id"] for c in cards)}.get(selected)
         _save(repo, cards, action)
-        return (rev or 0) + 1, selected
+        return bump(rev), selected
 
     @app.callback(Output(f"{ADD}-catalog", "data"), Input("dash-editing", "data"))
     def add_options(editing):
@@ -481,7 +481,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         if new is None:
             return no_update, no_update
         cards = _save(repo, cards_for(repo) + [new], "add")
-        return (rev or 0) + 1, cards[-1]["id"] if cards else None
+        return bump(rev), cards[-1]["id"] if cards else None
 
     @app.callback(Output(ADD, "data"), Input("dash-rev", "data"), prevent_initial_call=True)
     def clear_pick(_rev):
@@ -502,7 +502,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
             return no_update, no_update
         layouts().reset(user)
         audit("customise dashboard", category="ui", target="reset")
-        return (rev or 0) + 1, None
+        return bump(rev), None
 
     @app.callback(
         Output("dash-card-editor", "hidden"),
@@ -558,7 +558,7 @@ def register_callbacks(app: Dash, repo: AnalyticsRepository) -> None:
         if not changes:
             return no_update
         _save(repo, dl.update(cards, found["id"], **changes), next(iter(changes)))
-        return (rev or 0) + 1
+        return bump(rev)
 
     @app.callback(Output("dash-focus", "data"), Input({"type": cards_view.GRAPH, "card": ALL, "style": "mix"}, "clickData"),
                   State("dash-focus", "data"), prevent_initial_call=True)

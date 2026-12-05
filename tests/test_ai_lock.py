@@ -45,7 +45,7 @@ class LockTest(unittest.TestCase):
         folder = tools.chat_folder(self.app.server.extensions["cx_uploads"], user, uuid.uuid4().hex)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "mail.csv").write_bytes(EVIL)
-        ctx = tools.Context(user=user, repo=self.app.repo, data=self.app.data, folder=folder, intent=guard.Intent.from_messages(request),
+        ctx = tools.Context(user=user, repo=self.app.repo, data=self.app.data, folder=folder, intent=guard.Intent.from_turn(request),
                             audit=self.app.server.extensions["cx_audit"], users=self.app.users,
                             library=self.app.server.extensions["cx_library"])
         provider = Scripted(steps)

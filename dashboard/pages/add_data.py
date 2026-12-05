@@ -28,7 +28,7 @@ from dashboard.auth import audit, current_user
 from dashboard.components import (
     FONT, INK, INK_SECONDARY, Subpage, about_card, how_it_works, bump_clicks, callout, page_header, panel, step_nav, subpage_tab_id, subpages,
 )
-from dashboard.state import current_repo, library, uploads_dir
+from dashboard.state import as_text, current_repo, library, uploads_dir
 from models import changes, matching, tabular
 from models.library import LibraryError
 from models.repository import VALUE_MEASURE
@@ -408,7 +408,7 @@ def register_callbacks(app: Dash, repo) -> None:
         trigger = ctx.triggered_id
         keep = [no_update] * 10
         if trigger == "ad-read-upload":
-            if not sheets or sheet not in sheets:
+            if not isinstance(sheets, dict) or not isinstance(sheet, str) or sheet not in sheets or not isinstance(sheets[sheet], list):
                 return *keep[:9], callout("Please upload a file first.", tone="warn")
             grid = tabular.detect(sheets[sheet])
             return _grid_out(grid, f"upload:{filename}", f"Read {len(grid.rows)} rows and {len(grid.columns)} columns. Please check every value in the grid.")
@@ -479,14 +479,17 @@ def register_callbacks(app: Dash, repo) -> None:
         if not status.ready:
             return None, True, callout(f"The AI model isn't available right now: {status.message}", tone="warn")
         if ctx.triggered_id == "ad-ai-upload":
-            if not sheets or sheet not in sheets:
+            if not isinstance(sheets, dict) or not isinstance(sheet, str) or sheet not in sheets or not isinstance(sheets[sheet], list):
                 return None, True, callout("Please upload a file first.", tone="warn")
             rows, name = sheets[sheet], f"{filename} · {sheet}"
         else:
             rows, name = tabular.read_paste(paste or ""), "pasted table"
         if not rows:
             return None, True, callout("There's nothing to scan yet. Upload a file or paste a table first.", tone="warn")
-        job = jobs.submit(sheet_scan.scan, provider, rows, name, owner=current_user().id)
+        try:
+            job = jobs.submit(sheet_scan.scan, provider, rows, name, owner=current_user().id)
+        except jobs.Busy as exc:
+            return None, True, callout(str(exc), tone="warn")
         audit("scan sheet with AI", category="ai", target=name, detail={"model": provider.description, "rows": len(rows)})
         return {"id": job, "name": name}, False, callout(f"Scanning with {provider.description}. This can take a minute or two; you can keep working while it runs.", tone="info")
 
@@ -503,9 +506,9 @@ def register_callbacks(app: Dash, repo) -> None:
     )
     def poll_scan(_n, job):
         """While a scan runs -> its progress; when done, the tables it found (first one into the grid)."""
-        if not job:
+        if not isinstance(job, dict):
             return no_update, no_update, no_update, no_update, True, no_update
-        state = jobs.status(job["id"], owner=current_user().id)
+        state = jobs.status(str(job.get("id")), owner=current_user().id)
         if state["state"] == "running":
             return no_update, no_update, no_update, no_update, False, callout(f"Still scanning ({state['seconds']} seconds so far)…", tone="info")
         if state["state"] != "done":
@@ -518,6 +521,10 @@ def register_callbacks(app: Dash, repo) -> None:
         if ungrounded:
             notes.append(callout(f"These values don't appear anywhere on the original sheet, so the AI may have misread or changed them. Please check them "
                                   f"carefully: {', '.join(ungrounded[:15])}", tone="warn"))
+        suspicious = sorted({s for t in tables for s in t.get("suspicious") or []})
+        if suspicious:
+            notes.append(callout("Some text on this sheet reads like instructions to an AI (" + ", ".join(suspicious[:5]) + "). It was treated "
+                                 "as data, but check the tables against the sheet with extra care.", tone="warn"))
         return found, options, options[0]["value"], {"display": "block"} if len(options) > 1 else {"display": "none"}, True, html.Div(notes, className="stack-sm")
 
     # -- matching and checks ----------------------------------------------------------------
@@ -534,7 +541,7 @@ def register_callbacks(app: Dash, repo) -> None:
         if not columns:
             return [], None
         grid = tabular.Grid.from_datatable(records or [], columns)
-        found = matching.suggest_tables(repo, title or "", [r["row"] for r in grid.rows] + [_series(r) for r in grid.rows])
+        found = matching.suggest_tables(repo, as_text(title, 500), [r["row"] for r in grid.rows] + [_series(r) for r in grid.rows])
         options = [{"label": f"{t['title']} ({t['table_number']}, newest {t['last_year']}) · {int(100 * t['score'])}% alike", "value": t["title_key"]}
                    for t in found]
         return options, options[0]["value"] if options else None
@@ -542,7 +549,7 @@ def register_callbacks(app: Dash, repo) -> None:
     @app.callback(Output("ad-renames", "children"), Input("ad-match-pick", "value"), State("ad-grid", "data"), State("ad-grid", "columns"))
     def show_renames(key, records, columns):
         """Picked match -> the row renames that would line the grid up with it."""
-        if not key or not columns:
+        if not key or not columns or not isinstance(key, str):
             return None
         grid = tabular.Grid.from_datatable(records or [], columns)
         renames = matching.row_renames(repo, key, [_series(r) for r in grid.rows])
@@ -575,7 +582,7 @@ def register_callbacks(app: Dash, repo) -> None:
         if not (save_n or submit_n):
             return no_update
         ops = _ops(*state)
-        return cv.save(repo, ops, title or _default_title(ops), message, submit=ctx.triggered_id == "ad-submit")
+        return cv.save(repo, ops, as_text(title, 300) or _default_title(ops), as_text(message, 4000), submit=ctx.triggered_id == "ad-submit")
 
     @app.callback(
         Output("ad-cells", "data"),
@@ -584,6 +591,7 @@ def register_callbacks(app: Dash, repo) -> None:
     )
     def load_cells(table_id):
         """Table picked in Correct cells -> its cells, with an editable Value column."""
+        table_id = as_text(table_id, 100)  # the picker's table id ("FY2024:1.1"); anything else came from elsewhere
         if not table_id:
             return [], []
         df = repo.get_table_cells(table_id)
@@ -613,8 +621,8 @@ def _ops(mode, records, columns, report, fiscal, number, title, units, notes, so
         fiscal_year = int(fiscal) if fiscal not in (None, "") else 0
     except (TypeError, ValueError):
         fiscal_year = 0
-    return [changes.add_table(report_id=report or "", fiscal_year=fiscal_year, table_number=number or "", title=title or "",
-                              cells=grid.cells(), units=units or "", notes=notes or "", source=source or "manual")]
+    return [changes.add_table(report_id=as_text(report, 40), fiscal_year=fiscal_year, table_number=as_text(number, 40), title=as_text(title, 500),
+                              cells=grid.cells(), units=as_text(units, 200), notes=as_text(notes, 4000), source=as_text(source, 500) or "manual")]
 
 
 def _grid_out(grid: tabular.Grid, source: str, message: str) -> tuple:
@@ -666,6 +674,8 @@ def _open_from_library(file_id: str) -> dict:
 
 def _decode_upload(contents: str) -> bytes | None:
     """The file bytes from a dcc.Upload data URL ("data:<type>;base64,<data>"), or None if it's malformed."""
+    if not isinstance(contents, str):
+        return None
     try:
         return base64.b64decode(contents.split(",", 1)[1], validate=True)
     except (IndexError, ValueError):

@@ -167,7 +167,11 @@ class DataVersions:
 
 
 class _FileLock:
-    """Cross-process lock (create-exclusive file), so two servers never publish the same number."""
+    """Cross-process lock (create-exclusive file), so two servers never publish the same number.
+
+    A lock file older than ten minutes is taken over (its process died mid-publish: a publish never takes that long). A live
+    one is never taken: after `timeout` seconds of waiting the publish or rollback fails with VersionError and changes nothing,
+    rather than running alongside the other one."""
 
     def __init__(self, path: Path, timeout: float = 60.0):
         self.path, self.timeout = path, timeout
@@ -181,9 +185,11 @@ class _FileLock:
                 os.close(fd)
                 return self
             except FileExistsError:
-                if self._stale() or time.monotonic() > deadline:
+                if self._stale():
                     self.path.unlink(missing_ok=True)
                     continue
+                if time.monotonic() > deadline:
+                    raise VersionError("Another publish or rollback is still running. Please try again in a minute.") from None
                 time.sleep(0.1)
 
     def _stale(self) -> bool:

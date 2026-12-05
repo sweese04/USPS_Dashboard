@@ -56,15 +56,18 @@ class Grid:
         rows = [
             {"group": str(r.get("group") or "").strip(), "row": str(r.get("row") or "").strip(),
              "values": [str(r.get(f"c{j}") if r.get(f"c{j}") is not None else "").strip() for j in range(len(columns))]}
-            for r in records or []
+            for r in (records if isinstance(records, list) else []) if isinstance(r, dict)
         ]
         return cls(columns=list(columns), rows=[r for r in rows if r["row"] or any(r["values"])], **meta)
 
     @classmethod
     def from_datatable(cls, records: list[dict], columns: list[dict], **meta) -> "Grid":
-        """From a DataTable whose columns may have been renamed, deleted or added (ids stay c<n>)."""
-        data_cols = [c for c in columns or [] if c["id"] not in ("group", "row")]
-        renamed = [{"group": r.get("group"), "row": r.get("row"), **{f"c{j}": r.get(c["id"]) for j, c in enumerate(data_cols)}} for r in records or []]
+        """From a DataTable whose columns may have been renamed, deleted or added (ids stay c<n>). Both come from the browser,
+        so anything that isn't a list of dicts (or a column without a text id) is left out."""
+        columns = [c for c in columns if isinstance(c, dict) and isinstance(c.get("id"), str)] if isinstance(columns, list) else []
+        records = [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
+        data_cols = [c for c in columns if c["id"] not in ("group", "row")]
+        renamed = [{"group": r.get("group"), "row": r.get("row"), **{f"c{j}": r.get(c["id"]) for j, c in enumerate(data_cols)}} for r in records]
         return cls.from_records(renamed, [str(c["name"]).strip() or f"Column {j + 1}" for j, c in enumerate(data_cols)], **meta)
 
     def datatable_columns(self) -> list[dict]:

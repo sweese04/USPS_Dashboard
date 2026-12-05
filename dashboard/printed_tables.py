@@ -144,7 +144,7 @@ def register(app: Dash, repo: AnalyticsRepository, follow: str) -> None:
     )
     def show_table(table_id, _refresh):
         """Table picked -> its facts and cells as printed (Table tab), and the About this table guide (its own tab)."""
-        table = repo.get_table(table_id) if table_id else None
+        table = repo.get_table(table_id) if table_id else None  # the store is the browser's: get_table refuses anything but text
         if table is None:
             return callout("No table is selected yet. Pick a report and a table above. If the list is empty, no reports have been "
                            "loaded; an administrator can load them with `python -m etl.load_hds`."), \

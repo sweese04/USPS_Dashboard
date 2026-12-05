@@ -69,6 +69,36 @@ class LibraryStoreTest(unittest.TestCase):
         with self.assertRaises(LibraryError):
             self.store.save_json(self.ada, "report", "wrong kind", {})
 
+    def test_saves_at_the_same_moment_cant_go_over_the_quota_together(self):
+        import threading
+        from unittest import mock
+
+        gate = threading.Barrier(4)
+        early = self.store._check_quota
+
+        def check_then_wait(user, adding):
+            """The early check passes for all four (none is saved yet), then they write at once."""
+            early(user, adding)
+            gate.wait(5)
+
+        saved, refused = [], []
+
+        def save(i):
+            try:
+                saved.append(self.store.save_bytes(self.ada, "sheet", f"part{i}.csv", b"x" * (400 * 1024)))
+            except LibraryError:
+                refused.append(i)
+
+        with mock.patch.object(self.store, "_check_quota", check_then_wait):
+            threads = [threading.Thread(target=save, args=(i,)) for i in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+        self.assertEqual((len(saved), len(refused)), (2, 2))                  # 2 × 400 KB fit in 1 MB; the other two are refused
+        self.assertLessEqual(self.store.usage(self.ada), 1024 * 1024)
+        self.assertEqual(len(list((Path(self.tmp.name) / "files" / str(self.ada.id)).iterdir())), 2)  # refused files aren't left behind
+
     def test_names_are_labels_never_paths(self):
         item = self.store.save_bytes(self.ada, "sheet", "../../etc/passwd\nx", b"a,b\n1,2")
         self.assertEqual(item.name, "../../etc/passwd x")
@@ -115,6 +145,32 @@ class MyFilesPageTest(unittest.TestCase):
         self.assertIn("Not uploaded: fake.pdf", text)  # .pdf without PDF contents is refused
         names = [i.name for i in self.app.library.list(self.user("viewer"))]
         self.assertIn("volumes.csv", names)
+
+    def test_crafted_folder_ids_are_refused_not_crashed_on(self):
+        """The Move picker and the folder path only ever send folder ids; anything else is answered calmly, not with a 500."""
+        user = self.user("viewer")
+        item = self.app.library.save_json(user, "chart", "Movable", FIGURE)
+        folder = self.app.library.create_folder(user, "Keep")
+        move = lambda target: _fire(self.clients["viewer"], self.deps, "files-msg.children", {  # noqa: E731
+            ("files-move", "n_clicks"): 1, ("files-selected", "data"): item.id, ("files-move-to", "value"): target,
+            ("files-view", "value"): "browse", ("files-changed", "data"): 0}, changed="files-move.n_clicks")
+        for bad in ("not-a-folder", "1; DROP TABLE", {"id": 1}):
+            resp = move(bad)
+            self.assertEqual(resp.status_code, 200, bad)
+            self.assertIn("pick a folder", resp.get_data(as_text=True))
+        self.assertIn("has been moved", move(folder.id).get_data(as_text=True))
+        self.assertEqual(self.app.library.get(user, item.id).parent_id, folder.id)
+        dep = next(d for d in self.deps if d["output"].startswith("..files-folder.data"))
+        for index in ("x/../1", "1.5", ["1"]):  # a folder-path button with a made-up id
+            crumb = {"id": {"index": index, "type": "files-crumb"}, "property": "n_clicks", "value": 1}
+            payload = {"output": dep["output"], "outputs": [{"id": "files-folder", "property": "data"}, {"id": "files-selected", "property": "data"},
+                                                            {"id": "files-table", "property": "active_cell"}],
+                       "inputs": [{"id": "files-table", "property": "active_cell", "value": None}, [crumb]],
+                       "state": [{"id": "files-table", "property": "derived_viewport_data", "value": []}],
+                       "changedPropIds": [json.dumps(crumb["id"], separators=(",", ":"), sort_keys=True) + ".n_clicks"]}
+            resp = self.clients["viewer"].post("/_dash-update-component", data=json.dumps(payload), content_type="application/json")
+            self.assertIn(resp.status_code, (200, 204), index)
+            self.assertNotIn('"files-folder"', resp.get_data(as_text=True))  # nothing opened
 
     def test_someone_elses_file_shows_nothing(self):
         item = self.app.library.save_json(self.user("analyst"), "chart", "Analyst's chart", FIGURE)

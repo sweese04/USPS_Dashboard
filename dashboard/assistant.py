@@ -68,7 +68,7 @@ from models.sources import series_sources, table_source
 from models.requests import RequestError
 from utils.chrome_pdf import PdfError
 
-CHAT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+CHAT_ID_RE = re.compile(r"[0-9a-f]{32}")  # always used with fullmatch ("$" in a match would let a trailing newline through)
 # Pages open_view may link to: key -> path. Each is checked against the user's permission before a link is made.
 OPEN_VIEW_PAGES = {"dashboard": "/dashboard", "tables": "/trends", "trends": "/trends", "topics": "/dashboard", "graph": "/topics/",
                    "reports": "/reports", "library": "/library", "files": "/files", "requests": "/requests", "overview": "/library",
@@ -118,6 +118,8 @@ class Context:
     proposals: "ProposalStore" = field(default_factory=lambda: ProposalStore())  # prepared changes awaiting the user's button
     sources: object = None  # models.sources.SourceLibrary: the report PDFs the data came from (read_report)
     documents: object = None  # models.documents.DocumentStore: the Report Library (list_reports, read_report)
+    turns: Optional[guard.TurnLog] = None  # this chat's turn on the server: refused actions are noted there for a "yes" to confirm
+    chat_id: str = ""
 
 
 class ProposalError(ValueError):
@@ -209,14 +211,20 @@ def _proposal_state(p: Proposal) -> str:
 
 def chat_folder(uploads: Path, user: User, chat_id: str) -> Path:
     """This user's folder for one chat. The chat id comes from the browser, so it must be 32 hex characters."""
-    if not CHAT_ID_RE.match(chat_id or ""):
+    if not isinstance(chat_id, str) or not CHAT_ID_RE.fullmatch(chat_id):
         raise ValueError("Bad chat id.")
     return Path(uploads) / "assistant" / str(user.id) / chat_id
 
 
+# Names Windows keeps for devices, with any extension ("NUL.csv" writes nowhere, "CON.csv" to the console): never a file name.
+_DEVICE_NAMES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
+
+
 def safe_name(name: str) -> str:
-    """A file name safe to join onto the chat folder: no directories, no odd characters, at most 100 characters."""
-    return re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(name or "file").name).strip(" .")[:100] or "file"
+    """A file name safe to join onto the chat folder: no directories, no odd characters, not a Windows device name, at most 100
+    characters."""
+    clean = re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(str(name or "file")).name).strip(" .")[:100] or "file"
+    return "_" + clean[:99] if clean.split(".", 1)[0].strip().lower() in _DEVICE_NAMES else clean
 
 
 def system_prompt(ctx: Context, tools: list[Tool]) -> str:
@@ -513,12 +521,20 @@ class _Tools:
         self._sources: dict = {}  # table_id -> models.sources.Source, for this task
 
     def _require(self, action: str, what: str) -> None:
-        """Refuse unless the user's own message asked for `action` (decided in code from their words; see guard.Intent)."""
+        """Refuse unless the user's own message asked for `action` (decided in code from their words; see guard.Intent). A
+        refusal is noted on the chat's turn (`what`, written here in code), so the user's "yes" next time confirms exactly it."""
         if not self.ctx.intent.allows(action):
             if self.ctx.audit is not None:
                 self.ctx.audit.record("AI: action the user didn't ask for", category="security", user=self.ctx.user, origin=self.ctx.origin,
                                       outcome="denied", target=action, detail={"request": self.ctx.intent.text[:300]})
-            raise ToolError(f"Refused: the user's message doesn't ask to {what}. Don't do it; if it seems useful, ask the user first.")
+            self._asked(what)
+            raise ToolError(f"Refused: the user's message doesn't ask to {what}. Don't do it; if it seems useful, ask the user first "
+                            "(if they say yes, call it again).")
+
+    def _asked(self, what: str) -> None:
+        """Note on the chat's server-side turn an action the user would have to confirm (see guard.TurnLog)."""
+        if self.ctx.turns is not None and self.ctx.chat_id:
+            self.ctx.turns.asked(self.ctx.user.id, self.ctx.chat_id, what)
 
     # --- files -------------------------------------------------------------------------
 
@@ -1072,10 +1088,14 @@ class _Tools:
             request_id = int(str(args.get("request_id") or "").lstrip("#"))
         except ValueError:
             raise ToolError("request_id must be a request number, e.g. 12.") from None
-        self._require(action, {"submit": "submit a request for review", "withdraw": "withdraw a request", "delete": "delete a request"}[action])
+        what = {"submit": f"submit request #{request_id} for review", "withdraw": f"withdraw request #{request_id}",
+                "delete": f"delete request #{request_id}"}[action]
+        self._require(action, what)
         # Which request: one the user named, or (when the user spoke of "my drafts") one of their own.
         if not self.ctx.intent.mentions(request_id) and not self.ctx.intent.refers_to_requests():
-            raise ToolError(f"Refused: request #{request_id} wasn't named by the user. Ask the user which request they mean.")
+            self._asked(what)
+            raise ToolError(f"Refused: request #{request_id} wasn't named by the user. Ask the user which request they mean "
+                            "(if they confirm this one, call it again).")
         store = self.ctx.data.requests
         try:  # the store checks the user is the author and the request is in the right state
             if action == "submit":

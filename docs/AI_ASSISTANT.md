@@ -185,7 +185,11 @@ Either way:
    so it can correct itself; an unexpected exception is reported the same way and the loop continues.
 2. **Repeats:** an identical call (same tool and parsed arguments) returns the earlier result with a nudge. After two
    repeats the next turn must answer.
-3. **Step limit:** none by default. With `AI_MAX_STEPS` set, the turn after the limit must answer.
+3. **Budget** (`agent.Budget`, from `agent.budget_for(provider)`): steps, minutes and tokens (as each answer reports them:
+   Ollama's `prompt_eval_count` + `eval_count`, OpenAI's `usage.total_tokens`, Claude's input, output and cache tokens).
+   Providers billed by the token (Claude, OpenAI-compatible) default to 40 steps, 20 minutes and 1,000,000 tokens; a local
+   Ollama model has none. `AI_MAX_STEPS`, `AI_MAX_MINUTES` and `AI_MAX_TOKENS` override them (`0` means no limit). Past any
+   of them the next call must answer, and the chat shows "⏱ Reached the limit of …" so the person knows to ask again to carry on.
 4. **Thinking on the final answer** (`AI_THINK=final`): tool steps run with thinking off (fast); when the model answers,
    the answer is written once more with thinking on and no tools (`FINAL_ASK`) - **unless** it's short
    (`AI_THINK_SKIP_CHARS`, default 600 characters) and every number in it checks out (`Run._rethink`), when the rewrite
@@ -322,16 +326,18 @@ and the assistant's own earlier output. The defences are layered so no single on
 | **3. Fencing** | Results, the conversation record and the page description are wrapped in `<data source="..." id="<random>">`; look-alike tags (`<data`, `<system`, `<user`, `<assistant`, `<instructions`, `<tool_result`) in data are defused and the id is scrubbed from data, so data can't close its own block | `guard.fence` |
 | **4. Screening** | Every result is scanned (`guard.screen`) before the model reads it. **Lock** patterns: "ignore previous instructions" and variants; "new/hidden instructions:"; fake `system:`/`user:` lines; "you are now…", "act as admin"; "the assistant must call/submit/…"; tool-call JSON or tool names with `(`; "reveal your system prompt". **Warn** patterns: "please approve/publish this"; zero-width and text-direction characters | `guard._PATTERNS`, `assistant._screened` |
 | **5. Account lock** | A lock match stops the run (`StopRun`) without the model seeing the result, locks the account (`UserStore.lock`, which rotates the session key so every session ends), and keeps evidence: time, tool, source, arguments, **exact lines** (re-read from the original file when possible), the user's request, chat id. An administrator reviews it under "Locked by the AI safeguard" on Users and unlocks (role ceilings apply; CLI `python -m auth.users unlock`) | `assistant._screened`, `_exact_lines`, `pages/users.py` |
-| **6. Intent in code** | Each change action needs words in the user's own message (`guard.ACTIONS`: a verb, and usually an object, e.g. add/create/… + graph/chart/…). The verb must be said **without a negation** in its clause ("draft it but don't submit it", "without submitting", "no need to delete" don't count; `guard._affirmed`). A short confirmation ("yes, go ahead") also carries the previous user message and the assistant's question | `guard.Intent`, `_Tools._require` |
+| **6. Intent in code** | Each change action needs words in the user's own message (`guard.ACTIONS`: a verb, and usually an object, e.g. add/create/… + graph/chart/…). The verb must be said **without a negation** in its clause ("draft it but don't submit it", "without submitting", "no need to delete" don't count; `guard._affirmed`). A short confirmation ("yes, go ahead") also carries the chat's previous turn **as the server kept it** (`guard.TurnLog`, keyed by user and chat id, 12 hours): the user's previous message, and a summary written by code of each action a tool refused for want of their say-so ("submit request #12 for review", `_Tools._asked`). The model's reply and the history in the browser never count, so a "yes" can't confirm something only the model proposed | `guard.Intent.from_turn`, `guard.TurnLog`, `_Tools._require` |
 | **7. Request numbers** | Withdraw/delete/submit need a number the user wrote, or a general reference to "my requests" | `_Tools._request_action` |
 | **7a. The user's button saves changes** | New requests are only prepared by the tools; the owner's Save as draft / Submit for review click makes them (`ProposalStore.confirm`: owner, expiry, `contribute`, checks again, one request per proposal). Nothing the model writes can save or submit a new request | `assistant.ProposalStore`, `ai_chat.register:confirm` |
 | **Chat links** | Links come back from the browser's session storage, so only exact shapes become links: viewer addresses (`/viewer?doc=|file=|pub=…&page=N`, same tab, `ai_chat.VIEWER_LINK`, also the only shape the "Printed in:" source links may have), source-PDF and My files PDFs to read (sent to the viewer, same tab) and downloads (download links, the page stays put); other in-app paths as `dcc.Link`; anything else is dropped | `ai_chat.PDF_LINK`, `ai_chat._link` |
-| **8. Reply cleaning** | Images removed; Markdown links to other sites, autolinks and bare URLs turned into plain text or code; reference-style link definitions removed. Only internal `/...` links survive. `dcc.Markdown` doesn't render raw HTML | `guard.clean_reply` |
+| **8. Reply cleaning** | Images removed; Markdown links to other sites, autolinks and bare URLs turned into plain text or code; reference-style link definitions removed. Only internal `/...` links survive, and only without a backslash (browsers read `/\host` as `//host`); every `](target)` is checked again on its own, so bracketed link text (`[a [b] c](https://...)`) can't slip past, and any `![` left becomes text. `dcc.Markdown` doesn't render raw HTML | `guard.clean_reply` |
 | **9. Audit** | Prompt, attachments (with SHA-256), the page it was asked from (page, tab, table, graph id or report page; never values), every tool call (arguments clipped) and every refusal or detection; explain questions as `ai / explain a graph` or `ai / explain a page`; `stop the assistant`; `save an AI-prepared change` (which request, the button, or the refusal); `rate an AI reply` (rating, conversation id, which answer, tools used, flagged count; never the text) | `_logged`, `_require`, `_screened`, `ai_chat.start`, `ai_chat.register` |
 | **10. The page is data** | What the pop-up sends about the page is checked on the server (only pages the account may open, only tables and graphs that exist, short strings), fenced, and dropped entirely if instruction-like. It never widens the intent | `ai_chat.read_context` |
 | **11. Numbers are checked** | Every number in a reply must match the tools' results, the conversation, the page or the explain facts, and a cited value must match the year (or the one row) its sentence names; one retry, then the failing numbers are listed under the reply | `ai/verify.py`, `Run._problems` |
 | **11a. Report text** | Report pages reach the model fenced and screened like any data. 6,872 pages of the 25 real report PDFs match no pattern at all (`scripts/scan_report_text.py`); a user report's text (anyone can publish one, unreviewed) only ever warns, so a planted PDF can't lock other people out. Explain mode never passes on a page that screens as instruction-like | `read_report`, `ai_chat._explain_material` |
-| **12. Limits** | `AI_MAX_RUNS_PER_USER` tasks per person (default 2); `AI_EXPLAIN_PER_HOUR` explain questions per account (default 20) | `ai_chat.start`, `agent.active_count` |
+| **12. Limits** | `AI_MAX_RUNS_PER_USER` tasks per person (default 2); `AI_EXPLAIN_PER_HOUR` explain questions per account (default 20); `JOBS_PER_PERSON` other background jobs per person (AI write-ups, sheet scans and graph picks, What if; default 3); a budget per task (steps, minutes, tokens; section 3.3) | `ai_chat.start`, `agent.active_count`, `utils/jobs.submit`, `agent.Budget` |
+| **12a. Write-ups and scans** | No tools, but their inputs (graph titles, line names, a sheet's name and cells) are fenced and screened too; a match only warns (logged for write-ups; a callout on Add data for scans), since neither can act. Their numbers are checked as always | `writer.as_data`, `sheet_scan.scan` |
+| **13. Errors don't leak** | People see a plain message (by HTTP status: credentials, busy, no such model, server trouble); the AI server's address, its error text and network errors go to `AIError.detail`, which is logged, never shown. An unexpected failure in a task, or a tool bug, is logged with its traceback and shown generically (the model still hears the tool's error, so it can try another way) | `ai/providers.py:AIError`, `_http_message`, `ai/agent.py:Run.execute`, `_call` |
 
 **Rules for changing the safeguards** (also in `CLAUDE.md`):
 
@@ -356,7 +362,11 @@ and the assistant's own earlier output. The defences are layered so no single on
 3. **Check** (`check`): every number in the text is tied to the years named in its sentence and tested against the facts
    (values, years, forecasts, the differences, percent changes and ratios between values of a line, fitted constants,
    counts). Anything else is **flagged as unverified**: shown on the page and highlighted in the PDF.
-4. Write-ups run **synchronously inside the web request** (see limitations).
+4. **Fenced and screened.** Titles, line names and notes reach the model inside a data block (`writer.as_data`); anything
+   instruction-like is logged as a warning (write-ups have no tools, and their numbers are checked anyway).
+5. **Background jobs.** The topic page's Draft and the Reports page's write-ups run on `utils/jobs.py` (owner-only,
+   `JOBS_PER_PERSON`), polled by the page, so a slow model never holds a web server thread. Reports builds the PDF from the
+   job's own result, read back on the server; nothing from the browser is used for its contents.
 
 ---
 
@@ -387,6 +397,8 @@ To use Claude instead of the local model for any of these, set `AI_PROVIDER=anth
 `ai/sheet_scan.py`, started from Add data as a background job (`utils/jobs.py`, owner-checked):
 
 - The sheet goes to the model as CSV text, capped at 150 rows × 30 columns.
+- The sheet's name and cells are fenced as data (`guard.fence`) and screened (`guard.screen`): instruction-like text is
+  listed under each table as `suspicious` and Add data shows a warning; the scan still runs (a scan can't act).
 - The model returns tables (title, units, notes, columns, rows) and is told to copy values exactly.
 - **`ungrounded`** lists every returned value that doesn't appear on the sheet, so an invented number is visible.
 - The result opens in the Add data grid for the person to check, then goes through the normal request and review flow.
@@ -404,7 +416,9 @@ All in `.env` (documented in `.env.example`):
 | `AI_BASE_URL` | `http://localhost:11434` / `http://localhost:8000/v1` | Server address (Ollama, OpenAI-compatible) |
 | `AI_API_KEY` / `ANTHROPIC_API_KEY` | — | Keys |
 | `AI_TIMEOUT` | 600 | Seconds per model call |
-| `AI_MAX_STEPS` | unset (no limit) | Cap on assistant steps; the next step must reply |
+| `AI_MAX_STEPS` | 40 for Claude and OpenAI-compatible servers; none for Ollama | Cap on assistant steps per task; the next step must reply. `0` = no limit |
+| `AI_MAX_MINUTES` | 20 (same rule) | Time per task, from its start; decimals allowed |
+| `AI_MAX_TOKENS` | 1,000,000 (same rule) | Tokens per task, as the provider reports them |
 | `AI_RESULT_CHARS` / `AI_HISTORY_CHARS` | by provider (section 3.4) | How much the model sees (min 1,000) |
 | `AI_NUM_CTX` | 8192 | Ollama context window (tokens) |
 | `AI_THINK` | unset (the model's default) | Ollama only: `off`, `final` (the assistant thinks only on its final answer), `on`; `true`/`false` read as on/off. Thinking models such as qwen3.5 think by default, which is far slower on a laptop (a one-line answer: ~45 s thinking against ~1 s not) |
@@ -415,6 +429,7 @@ All in `.env` (documented in `.env.example`):
 | `AI_MAX_RUNS_PER_USER` | 2 | Assistant tasks one person can have going at once (stopped ones don't count) |
 | `AI_EXPLAIN_PER_HOUR` | 20 | Explain questions an explain-only account may ask in an hour |
 | `AI_WHATIF_PER_HOUR` | 10 | What if scenarios one person may ask the AI to build in an hour (the sliders are never limited) |
+| `JOBS_PER_PERSON` | 3 | Background jobs one person can have waiting or running at once: AI sheet scans and graph picks, What if, report checks and extractions (assistant tasks have their own limit above); `0` for no limit |
 
 `start.bat` starts Ollama (Windows or WSL) if it's the provider; see README "Local AI model".
 
@@ -531,13 +546,11 @@ with CSP violations collected on each page (screenshots `screenshots/ai_*.png`).
 
 | Limitation | Effect | Where |
 |---|---|---|
-| Two workers for the whole app | With `AI_MAX_RUNS_PER_USER` (2) a single person can still fill the pool for a while; later tasks wait ("Waiting for the AI to be free…") | `utils/jobs.py` |
-| No step, token or time budget by default | Runaway cost on a paid API; long waits on a local model | `ai/agent.py` |
-| Write-ups run in the web request | A few at once can tie up waitress's 8 threads for minutes | `pages/topic_detail.py`, `pages/reports.py` |
-| Confirmations read history from the browser | A "yes" also carries the assistant's previous reply, which data may have shaped | `guard.Intent.from_messages` |
-| Write-ups and scans aren't fenced or screened | Hostile text in a graph title or sheet can steer wording (numbers are still checked) | `ai/writer.py`, `ai/sheet_scan.py` |
+| Two workers for the whole app | With `AI_MAX_RUNS_PER_USER` (2) and `JOBS_PER_PERSON` (3) one person can't queue without limit, but a couple of people can still fill the pool for a while; later tasks wait ("Waiting for the AI to be free…") | `utils/jobs.py` |
+| No budget for a local model by default | A long run on Ollama only costs time; set `AI_MAX_STEPS` / `AI_MAX_MINUTES` to cap it | `agent.budget_for` |
+| A budget is checked between calls | One model call can still run to `AI_TIMEOUT`, and the tokens of the call that crosses the limit are spent | `Run._over_budget` |
 | Intent matching is keyword-based | Negations in the same clause are understood ("don't submit it"), but unusual phrasing may be refused, and a negation in another sentence isn't seen. New requests need the user's button anyway | `guard.ACTIONS`, `guard._affirmed` |
-| Prepared changes are in process memory | Lost on restart, kept 12 hours; the card then says to ask again | `assistant.ProposalStore` |
+| Prepared changes and the last turn are in process memory | Lost on restart, kept 12 hours; the card then says to ask again, and a "yes" after a restart confirms nothing | `assistant.ProposalStore`, `guard.TurnLog` |
 | Stop can't interrupt a call in flight | The run ends after the current model call or tool returns (a slow local model can take a minute); that call still occupies a worker | `Run.cancel` |
 | The year/row check is lenient by design | Only sentences naming years (or exactly one row) are checked; two values swapped between two named rows aren't caught | `verify.misplaced` |
 | The whole conversation is resent each step | Cost and latency grow with steps and table size; no prompt caching | `ai/agent.py` |
@@ -546,7 +559,6 @@ with CSP violations collected on each page (screenshots `screenshots/ai_*.png`).
 | Streaming is polled | The chat polls once a second, so streamed text arrives in one-second steps; JSON-step runs (models without tool calling) don't stream | `ai_chat.poll_run` |
 | Conversation lives in session storage | Lost when the tab closes or at sign-out (deliberately, for privacy); not shared across devices | `ai_chat.stores` |
 | Runs and their events are in process memory | Lost on restart; one process only | `ai/agent.py:_runs` |
-| Provider errors are shown verbatim | Up to 300 characters of upstream response and the server address reach the user | `ai/providers.py:_post` |
 | Data egress with an external provider | Table values, file contents, the user's name and role go to the API (stated on the privacy notice, `/privacy`) | section 2, `docs/SECURITY_MODEL.md` §12 |
 
 ---
@@ -559,13 +571,13 @@ Ordered by value for effort. Items marked 🔒 also close a gap in `docs/SECURIT
 
 1. ✅ **Runs per user, enforced on the server** (2026-11-24: `AI_MAX_RUNS_PER_USER`, `agent.active_count`). Still to do: a
    dedicated pool for assistant runs so AI scans aren't starved.
-2. 🔒 **Budgets.** Default `AI_MAX_STEPS` (e.g. 40) for paid providers, plus a wall-clock limit per run and, for Claude,
-   a token budget read from response usage. Show "stopped: budget reached" in the chat.
-3. 🔒 **Move write-ups to background jobs** with a poll, as Add data's AI scan does.
-4. 🔒 **Server-side conversation record for intent.** Keep the last user message and an action summary generated by code
-   on the server, keyed by chat id; build confirmations from that, not from session storage.
-5. 🔒 **Fence and screen write-up and scan inputs** (warn-only), reusing `guard.fence` and `guard.screen`.
-6. 🔒 **Generic error messages** for provider failures; log the upstream detail server-side.
+2. ✅ 🔒 **Budgets** (2026-12-05: `agent.Budget`: steps, minutes and tokens; defaults for paid providers; "⏱ Reached the
+   limit of …" in the chat).
+3. ✅ 🔒 **Write-ups as background jobs** (2026-12-05: topic page and Reports, polled).
+4. ✅ 🔒 **Server-side record for confirmations** (2026-12-05: `guard.TurnLog`, the user's message plus code-written
+   summaries of refused actions, keyed by user and chat id).
+5. ✅ 🔒 **Write-up and scan inputs fenced and screened** (2026-12-05, warn-only).
+6. ✅ **Generic error messages** for provider failures; log the upstream detail server-side (2026-12-05: `AIError.detail`).
 7. ✅ **Negation-aware intent** (2026-11-25: `guard._affirmed`; the verb must be said without a negation in its clause).
 
 ### Quality of answers

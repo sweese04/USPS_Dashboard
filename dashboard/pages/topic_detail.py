@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import time
 
-from dash import Dash, Input, Output, State, dcc, html
+from dash import Dash, Input, Output, State, dcc, html, no_update
 
 from ai import providers, writer
 from dashboard import command_hub as hub
@@ -25,11 +25,12 @@ from dashboard.components import (
     explainer, graph, how_it_works, page_header, panel, subpages,
 )
 from dashboard.sources_view import source_library, source_line
-from dashboard.state import FILTER_STORE, STATE_INPUTS, current_repo, library
+from dashboard.state import FILTER_STORE, STATE_INPUTS, as_text, current_repo, library
 from models import indicators as ind
 from models import table_links
 from models.library import LibraryError
 from models.repository import AnalyticsRepository, HdsFilters
+from utils import jobs
 from utils.chrome_pdf import PdfError
 
 PATH = "/topics/indicator"
@@ -113,7 +114,8 @@ def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
                     html.Div([html.Div(id="topic-ai-status", className="ai-status"),
                               html.Button("✦  Draft with AI", id="topic-ai-draft", className="btn btn-primary", n_clicks=0)],
                              className="ai-bar"),
-                    dcc.Loading(html.Div(id="topic-ai-error"), type="dot", color="#22d3ee"),
+                    html.Div(id="topic-ai-error"),
+                    dcc.Store(id="topic-ai-job"), dcc.Interval(id="topic-ai-poll", interval=1500, disabled=True),
                     dcc.Textarea(id="topic-ai-text", className="ai-text", placeholder="Select \"Draft with AI\" for a first draft, or write your own summary here. Whatever is in this box goes into the PDF export, and every number you type is checked against the data as you write."),
                     html.Div(id="topic-ai-check", className="ai-check"),
                 ],
@@ -264,7 +266,8 @@ def _register_main(app: Dash, repo: AnalyticsRepository) -> None:
         return status_line()
 
     @app.callback(
-        Output("topic-ai-text", "value"),
+        Output("topic-ai-job", "data"),
+        Output("topic-ai-poll", "disabled"),
         Output("topic-ai-error", "children"),
         Input("topic-ai-draft", "n_clicks"),
         State("topic-lines", "data"),
@@ -274,24 +277,50 @@ def _register_main(app: Dash, repo: AnalyticsRepository) -> None:
         prevent_initial_call=True,
     )
     def draft(_n, lines, forecast_on, filter_state, indicator_id):
-        """Draft a write-up with the configured model (Draft with AI button)."""
+        """Draft with AI -> the write-up starts in the background (a model can take minutes, which would hold one of the web
+        server's few threads); the poll below puts it in the box."""
         # This page is open to viewers (PERMISSION = "explore"), but AI write-ups are an "ai" permission (they tie up
         # the model for minutes; see auth/users.py). A disabled button isn't enough: the callback can be called directly.
         if not can("ai"):
             audit("draft AI write-up", category="security", target=indicator_id or "", outcome="denied", detail={"needs": "ai"})
-            return "", callout("AI write-ups need an Analyst, Reviewer, Administrator or Root account. Ask an administrator if you "
-                               "need access.", tone="warn")
+            return None, True, callout("AI write-ups need an Analyst, Reviewer, Administrator or Root account. Ask an administrator "
+                                       "if you need access.", tone="warn")
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None or not view.chosen:
-            return "", callout("There is nothing to write about yet. Pick at least one line that has data, then try again.", tone="warn")
+            return None, True, callout("There is nothing to write about yet. Pick at least one line that has data, then try again.", tone="warn")
         provider = providers.get_provider()
-        started = time.perf_counter()
+        status = provider.status()
+        if not status.ready:
+            return None, True, callout(f"The AI model isn't available right now: {status.message}", tone="warn")
         try:
-            text = writer.draft_section(provider, view.indicator, writer.facts(view.indicator, view.lines(), view.results))
-        except providers.AIError as exc:
-            return "", callout(str(exc), tone="warn")
-        return text, html.Div(f"Drafted by {provider.description} in {time.perf_counter() - started:.0f} seconds. Read it through "
-                              "and edit anything that doesn't sound right before you export.", className="ai-note")
+            job = jobs.submit(writer.draft_section, provider, view.indicator, writer.facts(view.indicator, view.lines(), view.results),
+                              owner=current_user().id)
+        except jobs.Busy as exc:
+            return None, True, callout(str(exc), tone="warn")
+        audit("draft AI write-up", category="ai", target=view.indicator.id, detail={"model": provider.description})
+        return {"id": job, "model": provider.description}, False, callout(f"Drafting with {provider.description}…", tone="info")
+
+    @app.callback(
+        Output("topic-ai-text", "value"),
+        Output("topic-ai-error", "children", allow_duplicate=True),
+        Output("topic-ai-poll", "disabled", allow_duplicate=True),
+        Input("topic-ai-poll", "n_intervals"),
+        State("topic-ai-job", "data"),
+        prevent_initial_call=True,
+    )
+    def drafted(_n, job):
+        """Every 1.5 s while drafting -> how long it's taken; when done, the draft in the box (only its owner can read it)."""
+        user = current_user()
+        if user is None or not isinstance(job, dict):
+            return no_update, None, True
+        state = jobs.status(str(job.get("id")), owner=user.id)
+        model = str(job.get("model") or "the AI model")[:100]
+        if state["state"] == "running":
+            return no_update, callout(f"Drafting with {model}… ({state.get('seconds', 0)} s so far)", tone="info"), False
+        if state["state"] != "done":
+            return no_update, callout(f"The write-up couldn't be drafted: {state.get('error', 'it is no longer running')}", tone="warn"), True
+        return str(state["result"]), html.Div(f"Drafted by {model}. Read it through and edit anything that doesn't sound right "
+                                              "before you export.", className="ai-note"), True
 
     @app.callback(
         Output("topic-ai-check", "children"),
@@ -303,7 +332,8 @@ def _register_main(app: Dash, repo: AnalyticsRepository) -> None:
     )
     def check_text(text, lines, forecast_on, filter_state, indicator_id):
         """Write-up edited -> which of its numbers match the data."""
-        if not (text or "").strip():
+        text = as_text(text, 20_000)
+        if not text.strip():
             return None
         view = view_for(indicator_id, lines, forecast_on, filter_state)
         if view is None:

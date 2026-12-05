@@ -5,7 +5,7 @@ from dash import Dash, Input, Output, State, dcc, html, no_update
 
 from dashboard.auth import current_user
 from dashboard.components import SORT_TABLE, Subpage, about_card, callout, data_table, how_it_works, page_header, panel, subpages
-from dashboard.state import data_service
+from dashboard.state import bump, data_service
 from models.requests import RequestError
 from utils.versions import VersionError
 
@@ -116,10 +116,10 @@ def register_callbacks(app: Dash, repo) -> None:
         """Make this version live -> switch everyone to it (DataService re-checks the rollback permission)."""
         if not n:
             return no_update, no_update
-        if number is None:
+        if number is None or not str(number).isdigit():  # the picker sends a version number; anything else came from elsewhere
             return callout("Please pick a version from the list first.", tone="warn"), no_update
         try:
             data_service().rollback(int(number), current_user())
         except (RequestError, VersionError) as exc:
             return callout(str(exc), tone="warn"), no_update
-        return callout(f"Version {number} is now live. Everyone will see it the next time their page refreshes.", tone="good"), (changed or 0) + 1
+        return callout(f"Version {number} is now live. Everyone will see it the next time their page refreshes.", tone="good"), bump(changed)

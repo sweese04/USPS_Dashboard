@@ -237,14 +237,14 @@ class RoleTest(unittest.TestCase):
     def test_viewers_cant_use_ai_write_ups(self):
         values = {("report-build", "n_clicks"): 1, ("report-indicators", "data"): ["bills-paid-by-method"], ("report-options", "value"): ["ai"],
                   ("report-chart-type", "value"): "line", ("filter-state", "data"): self.STATE}
-        resp = _fire(self.clients["viewer"], self.deps, "report-download.data", values)
+        resp = _fire(self.clients["viewer"], self.deps, "report-ai-job.data", values)  # Build PDF
         self.assertIn("need an Analyst", resp.get_data(as_text=True))
 
     def test_viewers_cant_draft_ai_write_ups_on_a_topic_page(self):
         # The topic page is open to viewers, so its Draft callback has to check the "ai" permission itself.
         values = {("topic-ai-draft", "n_clicks"): 1, ("topic-lines", "data"): None, ("topic-forecast", "value"): [],
                   ("filter-state", "data"): self.STATE, ("topic-id", "data"): "bills-paid-by-method"}
-        resp = _fire(self.clients["viewer"], self.deps, "topic-ai-text.value", values)
+        resp = _fire(self.clients["viewer"], self.deps, "topic-ai-job.data", values)  # Draft with AI
         self.assertIn("need an Analyst", resp.get_data(as_text=True))
         status = _fire(self.clients["viewer"], self.deps, "topic-ai-status.children", {("topic-id", "data"): "bills-paid-by-method"})
         self.assertTrue(status.get_json()["response"]["topic-ai-draft"]["disabled"])

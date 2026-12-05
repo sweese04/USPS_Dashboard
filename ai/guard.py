@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import re
 import secrets
+import threading
+import time
 from dataclasses import dataclass
+from typing import Any, Optional
 
 # -- 1. fencing -------------------------------------------------------------------------------
 
@@ -152,13 +155,14 @@ class Intent:
     text: str  # the user's message (and, for a short "yes, go ahead", the exchange it confirms)
 
     @classmethod
-    def from_messages(cls, request: str, history: list[dict] | None = None) -> "Intent":
-        """The intent of `request`; a short confirmation also carries the previous user message and the question it answers."""
+    def from_turn(cls, request: str, previous: Optional[dict] = None) -> "Intent":
+        """The intent of `request`. A short confirmation ("yes, go ahead") also carries the chat's previous turn as the server
+        kept it (`TurnLog`): the user's own message then, and the actions the code said the assistant was refused for want of
+        their say-so. Never the model's reply, or the history the browser keeps: injected data could have put words in either."""
         text = request or ""
-        if history and len(text) < 80 and _CONFIRM.match(text):
-            last_user = next((m.get("text", "") for m in reversed(history) if m.get("role") == "user"), "")
-            last_reply = next((m.get("text", "") for m in reversed(history) if m.get("role") == "assistant"), "")
-            text = f"{last_user}\n{last_reply}\n{text}"
+        if isinstance(previous, dict) and len(text) < 80 and _CONFIRM.match(text):
+            asked = [str(a) for a in previous.get("asked") or []][:TurnLog.MAX_ASKED]
+            text = "\n".join([str(previous.get("request") or ""), *asked, text])
         return cls(text)
 
     def allows(self, action: str) -> bool:
@@ -181,6 +185,39 @@ class Intent:
         return re.search(r"\b(request|draft|drafts|requests|all of them|them all|those|these|everything)\b", self.text, re.IGNORECASE) is not None
 
 
+class TurnLog:
+    """Each chat's last turn, kept on the server (in memory, for TTL seconds): the user's message as the server received it, and
+    the actions the assistant was refused that turn because the user hadn't asked, each described by code ("submit request #12
+    for review"). A short "yes" confirms from this (`Intent.from_turn`), so the only words that can widen what a task may do
+    are the user's own and the code's."""
+    TTL = 12 * 3600
+    MAX_TURNS = 5000   # chats remembered before expired ones are swept
+    MAX_ASKED = 10     # refused actions remembered per turn
+
+    def __init__(self):
+        self._turns: dict[tuple, dict] = {}
+        self._lock = threading.Lock()
+
+    def begin(self, owner: Any, chat_id: str, request: str) -> Optional[dict]:
+        """Record a new turn of `owner`'s chat; returns the turn before it ({"request", "asked"}), or None (none, or too old)."""
+        now = time.monotonic()
+        with self._lock:
+            if len(self._turns) >= self.MAX_TURNS:
+                self._turns = {k: v for k, v in self._turns.items() if now - v["at"] < self.TTL}
+            previous = self._turns.get((owner, chat_id))
+            self._turns[(owner, chat_id)] = {"request": request or "", "asked": [], "at": now}
+        if previous is None or now - previous["at"] >= self.TTL:
+            return None
+        return {"request": previous["request"], "asked": list(previous["asked"])}
+
+    def asked(self, owner: Any, chat_id: str, summary: str) -> None:
+        """Note that this turn the assistant was refused `summary` (written by code) for want of the user's say-so."""
+        with self._lock:
+            turn = self._turns.get((owner, chat_id))
+            if turn is not None and summary not in turn["asked"] and len(turn["asked"]) < self.MAX_ASKED:
+                turn["asked"].append(summary)
+
+
 # -- 4. the reply ---------------------------------------------------------------------------------
 
 _IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
@@ -188,10 +225,14 @@ _LINK = re.compile(r"\[([^\]]+)\]\(\s*([^)\s]+)[^)]*\)")
 _AUTOLINK = re.compile(r"<(https?://[^>\s]+|mailto:[^>\s]+)>", re.IGNORECASE)
 _BARE_URL = re.compile(r"(?<![`(<\w])((?:https?|ftp)://[^\s)<>`]+|www\.[^\s)<>`]+)", re.IGNORECASE)
 _REF_DEF = re.compile(r"^\s*\[[^\]]+\]:\s*\S+.*$", re.MULTILINE)
+# Any link target left after _LINK: link text with brackets inside it ("[a [b] c](https://x)") is a link to Markdown but
+# not to _LINK, so every "](target)" is checked again on its own, whatever text came before it.
+_TARGET = re.compile(r"\]\(\s*<?([^)\s>]*)>?[^)]*\)")
 
 
 def _internal(url: str) -> bool:
-    return url.startswith("/") and not url.startswith("//")
+    """A path on this site: one leading "/" and no backslash. Browsers read "/\\x.example" as "//x.example" (another site)."""
+    return url.startswith("/") and not url.startswith("//") and "\\" not in url
 
 
 def clean_reply(text: str) -> str:
@@ -199,6 +240,8 @@ def clean_reply(text: str) -> str:
     text = _IMAGE.sub(lambda m: f"[image removed{': ' + m.group(1) if m.group(1) else ''}]", text or "")
     text = _REF_DEF.sub("", text)
     text = _LINK.sub(lambda m: m.group(0) if _internal(m.group(2)) else f"{m.group(1)} (link removed)", text)
+    text = _TARGET.sub(lambda m: m.group(0) if _internal(m.group(1)) else "] (link removed)", text)
+    text = text.replace("![", "! [")  # any image _IMAGE missed stays text (a same-site one could still call a page, e.g. /logout)
     text = _AUTOLINK.sub(lambda m: f"`{m.group(1)}`", text)
     def code(m: re.Match) -> str:
         """The URL as inline code (not clickable), with sentence punctuation left after it."""

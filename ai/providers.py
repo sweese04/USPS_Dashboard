@@ -35,6 +35,7 @@ callers get "off" for `final`.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -49,12 +50,37 @@ DEFAULTS = {
 }
 
 
+logger = logging.getLogger(__name__)
+
+
 class AIError(RuntimeError):
-    """The model couldn't be reached or didn't return a usable answer; the message is shown to the user."""
+    """The model couldn't be reached or didn't return a usable answer; the message is shown to the user.
+
+    Upstream specifics (the server's address, its error text, a network error) go in `detail`, which is logged on the server
+    and never shown: they can name internal hosts or echo whatever the AI server sent back (CWE-209)."""
+
+    def __init__(self, message: str, detail: str = ""):
+        super().__init__(message)
+        self.detail = detail
+        if detail:
+            logger.warning("AI provider error: %s (%s)", message, detail[:1000])
 
 
 class ToolsUnsupported(AIError):
     """This provider, server or model can't call tools natively; the assistant falls back to JSON steps."""
+
+
+def _http_message(label: str, status: int) -> str:
+    """What to tell the user about an HTTP error from the AI server (its own error text is only logged, in AIError.detail)."""
+    if status in (401, 403):
+        return f"{label} refused the dashboard's credentials. An administrator needs to check the AI settings."
+    if status == 429:
+        return f"{label} is busy or over its usage limit right now. Please try again in a few minutes."
+    if status == 404:
+        return f"{label} doesn't have the configured model. An administrator needs to check the AI settings."
+    if 500 <= status < 600:
+        return f"{label} had a problem answering (HTTP {status}). Please try again in a few minutes."
+    return f"{label} couldn't answer that request (HTTP {status}). Please try again, or ask an administrator if it keeps happening."
 
 
 @dataclass
@@ -72,6 +98,18 @@ class Turn:
     text: str = ""
     calls: list[ToolCall] = field(default_factory=list)
     raw: Any = None
+    tokens: int = 0  # tokens the call used (prompt and answer), when the provider says; 0 when it doesn't
+
+
+def _ollama_tokens(reply: dict) -> int:
+    """Tokens an Ollama answer used: its prompt_eval_count and eval_count (both are on the last chunk of a stream)."""
+    return sum(int(reply.get(k) or 0) for k in ("prompt_eval_count", "eval_count") if isinstance(reply.get(k), (int, float)))
+
+
+def _openai_tokens(reply: dict) -> int:
+    """Tokens a chat-completions answer used (`usage.total_tokens`, when the server sends it)."""
+    usage = reply.get("usage") if isinstance(reply, dict) else None
+    return int(usage.get("total_tokens") or 0) if isinstance(usage, dict) and isinstance(usage.get("total_tokens"), (int, float)) else 0
 
 
 @dataclass(frozen=True)
@@ -125,9 +163,10 @@ class Provider:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]
-            raise AIError(f"{self.label} returned HTTP {exc.code}: {detail}") from exc
+            raise AIError(_http_message(self.label, exc.code), detail=f"{url}: HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise AIError(f"Couldn't reach {self.label} at {self.base_url or url}: {exc}") from exc
+            raise AIError(f"Couldn't reach {self.label}. Check that it's running, or ask an administrator.",
+                          detail=f"{self.base_url or url}: {exc}") from exc
 
     def _post_lines(self, url: str, payload: dict, headers: Optional[dict] = None) -> Iterator[str]:
         """POST and yield the response's lines as they arrive (a streamed answer). Errors as in `_post`."""
@@ -139,9 +178,10 @@ class Provider:
             resp = urllib.request.urlopen(request, timeout=self.timeout)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]
-            raise AIError(f"{self.label} returned HTTP {exc.code}: {detail}") from exc
+            raise AIError(_http_message(self.label, exc.code), detail=f"{url}: HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise AIError(f"Couldn't reach {self.label} at {self.base_url or url}: {exc}") from exc
+            raise AIError(f"Couldn't reach {self.label}. Check that it's running, or ask an administrator.",
+                          detail=f"{self.base_url or url}: {exc}") from exc
         with resp:
             try:
                 for raw in resp:
@@ -149,7 +189,7 @@ class Provider:
                     if line:
                         yield line
             except (TimeoutError, OSError) as exc:
-                raise AIError(f"{self.label} stopped answering: {exc}") from exc
+                raise AIError(f"{self.label} stopped answering part-way through. Please try again.", detail=str(exc)) from exc
 
     def _get(self, url: str, timeout: float = 3.0, headers: Optional[dict] = None) -> dict:
         request = urllib.request.Request(url, headers=headers or {})
@@ -242,25 +282,27 @@ class OllamaProvider(Provider):
             if on_text is not None and stream_enabled():
                 message = self._stream(payload, on_text)
             else:
-                message = self._post(f"{self.base_url}/api/chat", payload).get("message") or {}
+                reply = self._post(f"{self.base_url}/api/chat", payload)
+                message = dict(reply.get("message") or {}, tokens=_ollama_tokens(reply))
         except AIError as exc:
-            if "does not support tools" in str(exc):
+            if "does not support tools" in f"{exc} {exc.detail}":  # the server's own words are in the logged detail
                 raise ToolsUnsupported(f"{self.model} can't call tools natively.") from exc
             raise
         calls = [ToolCall(str((c.get("function") or {}).get("name") or ""), _arguments((c.get("function") or {}).get("arguments")), str(c.get("id") or ""))
                  for c in message.get("tool_calls") or []]
-        return Turn(str(message.get("content") or ""), [c for c in calls if c.name])
+        return Turn(str(message.get("content") or ""), [c for c in calls if c.name], tokens=int(message.get("tokens") or 0))
 
     def _stream(self, payload: dict, on_text: Callable[[str], None]) -> dict:
         """The streamed answer (NDJSON chunks) put back together as one message; its text goes to `on_text` as it comes."""
-        content, calls = [], []
+        content, calls, tokens = [], [], 0
         for line in self._post_lines(f"{self.base_url}/api/chat", {**payload, "stream": True}):
             try:
                 chunk = json.loads(line)
             except json.JSONDecodeError:
                 continue
             if chunk.get("error"):
-                raise AIError(f"{self.label} returned an error: {str(chunk['error'])[:300]}")
+                raise AIError(f"{self.label} couldn't answer. Please try again, or ask an administrator if it keeps happening.",
+                              detail=str(chunk["error"])[:300])
             message = chunk.get("message") or {}
             piece = str(message.get("content") or "")
             if piece:
@@ -268,8 +310,9 @@ class OllamaProvider(Provider):
                 on_text(piece)
             calls += message.get("tool_calls") or []
             if chunk.get("done"):
+                tokens = _ollama_tokens(chunk)
                 break
-        return {"content": "".join(content), "tool_calls": calls}
+        return {"content": "".join(content), "tool_calls": calls, "tokens": tokens}
 
 
 class OpenAICompatibleProvider(Provider):
@@ -316,19 +359,20 @@ class OpenAICompatibleProvider(Provider):
                 message = self._stream(payload, on_text)
             else:
                 reply = self._post(f"{self.base_url}/chat/completions", payload, self._headers())
-                message = (reply.get("choices") or [{}])[0].get("message") or {}
+                message = dict((reply.get("choices") or [{}])[0].get("message") or {}, tokens=_openai_tokens(reply))
         except AIError as exc:
-            if tools and "HTTP 400" in str(exc) and "tool" in str(exc).lower():
+            said = f"{exc} {exc.detail}"  # the server's own words are in the logged detail
+            if tools and "HTTP 400" in said and "tool" in said.lower():
                 raise ToolsUnsupported(f"{self.label} can't call tools natively.") from exc
             raise
         calls = [ToolCall(str((c.get("function") or {}).get("name") or ""), _arguments((c.get("function") or {}).get("arguments")),
                           str(c.get("id") or f"call_{i}")) for i, c in enumerate(message.get("tool_calls") or [])]
-        return Turn(str(message.get("content") or ""), [c for c in calls if c.name])
+        return Turn(str(message.get("content") or ""), [c for c in calls if c.name], tokens=int(message.get("tokens") or 0))
 
     def _stream(self, payload: dict, on_text: Callable[[str], None]) -> dict:
         """The streamed answer (server-sent events) put back together as one message: text deltas go to `on_text`, and
         tool calls are assembled from their fragments (by index: id, name, then the arguments' JSON in pieces)."""
-        content, calls = [], {}
+        content, calls, tokens = [], {}, 0
         for line in self._post_lines(f"{self.base_url}/chat/completions", {**payload, "stream": True}, self._headers()):
             if not line.startswith("data:"):
                 continue
@@ -339,6 +383,7 @@ class OpenAICompatibleProvider(Provider):
                 chunk = json.loads(data)
             except json.JSONDecodeError:
                 continue
+            tokens = _openai_tokens(chunk) or tokens  # servers that report usage put it on the last chunk
             delta = ((chunk.get("choices") or [{}])[0] or {}).get("delta") or {}
             piece = str(delta.get("content") or "")
             if piece:
@@ -350,7 +395,7 @@ class OpenAICompatibleProvider(Provider):
                 fn = fragment.get("function") or {}
                 slot["function"]["name"] += str(fn.get("name") or "")
                 slot["function"]["arguments"] += str(fn.get("arguments") or "")
-        return {"content": "".join(content), "tool_calls": [calls[i] for i in sorted(calls)]}
+        return {"content": "".join(content), "tool_calls": [calls[i] for i in sorted(calls)], "tokens": tokens}
 
     def complete_json(self, system: str, user: str, schema: dict, think: Optional[bool] = None) -> dict:
         """One chat request in JSON mode (retried without it for servers that don't support it)."""
@@ -437,14 +482,18 @@ class AnthropicProvider(Provider):
             if response is None:
                 response = self._client().beta.messages.create(**request)
         except anthropic.APIStatusError as exc:
-            raise AIError(f"Claude returned HTTP {exc.status_code}: {exc.message}") from exc
+            raise AIError(_http_message("Claude", exc.status_code), detail=f"HTTP {exc.status_code}: {exc.message}") from exc
         except anthropic.APIConnectionError as exc:
-            raise AIError(f"Couldn't reach the Claude API: {exc}") from exc
+            raise AIError("Couldn't reach the Claude API. Check the server's internet connection, or ask an administrator.",
+                          detail=str(exc)) from exc
         if response.stop_reason == "refusal":
             raise AIError("Claude declined this request.")
         text = "".join(block.text for block in response.content if block.type == "text")
         calls = [ToolCall(block.name, dict(block.input or {}), block.id) for block in response.content if block.type == "tool_use"]
-        return Turn(text, calls, raw=response.content)
+        usage = getattr(response, "usage", None)
+        tokens = sum(int(getattr(usage, k, 0) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens",
+                                                               "cache_read_input_tokens"))
+        return Turn(text, calls, raw=response.content, tokens=tokens)
 
     def _streamed(self, request: dict, on_text: Callable[[str], None]):
         """The message, streamed: text deltas go to `on_text`; returns the final message (None when this SDK can't stream
@@ -475,9 +524,10 @@ class AnthropicProvider(Provider):
                 fallbacks="default",
             )
         except anthropic.APIStatusError as exc:
-            raise AIError(f"Claude returned HTTP {exc.status_code}: {exc.message}") from exc
+            raise AIError(_http_message("Claude", exc.status_code), detail=f"HTTP {exc.status_code}: {exc.message}") from exc
         except anthropic.APIConnectionError as exc:
-            raise AIError(f"Couldn't reach the Claude API: {exc}") from exc
+            raise AIError("Couldn't reach the Claude API. Check the server's internet connection, or ask an administrator.",
+                          detail=str(exc)) from exc
         if response.stop_reason == "refusal":
             raise AIError("Claude declined to write this section.")
         text = "".join(block.text for block in response.content if block.type == "text")

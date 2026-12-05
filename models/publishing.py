@@ -58,8 +58,10 @@ class DataService:
             self.db.switch(current.path)
 
     def approve(self, request_id: int, reviewer: User, comment: str = "") -> Request:
-        """Approve and publish a request as a new data version. Raises RequestError or PublishError; the data is untouched on failure."""
-        with self._lock:
+        """Approve and publish a request as a new data version. Raises RequestError or PublishError; the data is untouched on failure.
+
+        Holds the request store's lock throughout, so nobody can reject, withdraw or delete the request while it's published."""
+        with self._lock, self.requests.lock:
             request = self.requests.reviewable(request_id, reviewer)
             change_id = f"r{request.id}"
 
