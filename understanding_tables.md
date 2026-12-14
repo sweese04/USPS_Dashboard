@@ -8,7 +8,7 @@ This guide explains the data behind the ChallengeX dashboard:
 - how the dashboard pages query the tables,
 - how the Future Insights page forecasts future values.
 
-For setup and run instructions see `README.md`. For the build history see `codingLog.md`.
+For setup and run instructions see `README.md`.
 
 Numbers quoted here come from the loaded database (`data/analytics.duckdb`) as of 2026-10-19.
 
@@ -304,7 +304,7 @@ Cells printed in two editions with an unambiguous key agree **94.9%** of the tim
 
 Tables are matched across reports by their normalised title, not by table number. Table numbers change between editions: "Bills Paid by Method" is A8-6 in FY2015 and A-6 in FY2024. **399 titles** appear in two or more reports. **347 titles** have at least one row with 4+ years of data, which makes them forecastable.
 
-There is one known limit. If USPS rewords a title, the two versions don't match. For example, "Shares of Bills Paid by Method" and "Bills Paid by Method" are treated as different tables. Linking these is listed as the next step in `codingLog.md`.
+There is one known limit. If USPS rewords a title, the two versions don't match. For example, "Shares of Bills Paid by Method" and "Bills Paid by Method" are treated as different tables. Linking these is a possible next step.
 
 ### 4.4 Measure (Column) and row (series)
 

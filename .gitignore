@@ -22,5 +22,11 @@ ollama-wsl.pid
 # Source reports (local only)
 pdf/
 
-# Per-tab screenshots from scripts/subpages_check.py (regenerated on every run, ~56 MB)
-screenshots/tabs/
+# Screenshots from the browser checks (scripts/screenshots.py, csp_check.py, subpages_check.py, ...): regenerated on every run
+screenshots/
+
+# The Insights scan's cache, one file per data version (models/insights.py)
+data/insights/
+
+# Claude Code's per-machine settings
+.claude/settings.local.json

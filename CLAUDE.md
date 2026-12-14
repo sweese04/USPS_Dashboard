@@ -76,7 +76,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `utils/db.py` | `DuckDBManager` (per-thread cursors, `switch()`), `QueryCache` |
 | `utils/versions.py` | `DataVersions`: published DB files, `CURRENT` pointer, publish/rollback |
 | `etl/` | **Retired** PDF extraction (refuses to run once version history exists) |
-| `scripts/` | Dev tools: screenshots, seeding, inventory, presentation, docstring check |
+| `scripts/` | Dev tools: screenshots, seeding, inventory, docstring check |
 
 ## How a request flows
 

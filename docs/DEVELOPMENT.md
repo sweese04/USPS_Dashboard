@@ -536,7 +536,7 @@ Update `utils/mock_data.py` so mock mode has it too.
 - **Style:** long lines (~140 characters) and compact expressions; match the file you're in. Type hints on public
   functions. `from __future__ import annotations` at the top of modules.
 - **Line endings:** a few files are CRLF (`etl/*.py`, `models/__init__.py`); keep each file's existing style.
-- **Dev artefacts** (scripts, screenshots) go in the repo (`scripts/`, `screenshots/`), never a temp folder.
+- **Dev artefacts:** scripts go in `scripts/`; screenshots go in `screenshots/`, which is gitignored (the checks regenerate it), never a temp folder.
 
 ---
 
@@ -663,6 +663,6 @@ Update `utils/mock_data.py` so mock mode has it too.
 - Don't add dependencies without pinning an exact version in `requirements.txt` and saying why in a comment there.
 - Never weaken a control to make a test pass. If a test encodes a security rule, the rule wins.
 - Don't touch real data in `data/`; use mock mode or `scripts/serve_check.py`.
-- Keep generated scripts and screenshots inside the repo (`scripts/`, `screenshots/`).
+- Keep generated scripts in `scripts/` and screenshots in `screenshots/` (gitignored).
 - When you change how security or AI works, update `docs/SECURITY_MODEL.md` (and its change log) or
   `docs/AI_ASSISTANT.md` in the same change.
