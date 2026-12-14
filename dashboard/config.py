@@ -48,6 +48,8 @@ class Settings:
     use_mock_db: bool = field(default_factory=lambda: _env_bool("USE_MOCK_DB"))
 
     # DuckDB tuning
+    # Not used: create_app always opens the served version read-only (data changes are change requests, published to a copy).
+    # Kept so an older .env that sets DUCKDB_READ_ONLY still loads.
     duckdb_read_only: bool = field(default_factory=lambda: _env_bool("DUCKDB_READ_ONLY", "true"))
     duckdb_threads: int = field(default_factory=lambda: _env_int("DUCKDB_THREADS", 0))
     duckdb_memory_limit: str = field(default_factory=lambda: os.getenv("DUCKDB_MEMORY_LIMIT", ""))

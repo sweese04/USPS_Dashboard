@@ -1,7 +1,7 @@
 """ChallengeX Analytics - application entry point.
 
     python app.py                    # waitress on HOST:PORT (Dash dev server when DEBUG=true)
-    USE_MOCK_DB=true python app.py   # synthetic in-memory data, no files needed
+    USE_MOCK_DB=true python app.py   # synthetic data in a throwaway temp folder, no files needed
     gunicorn app:server              # production WSGI
 """
 from __future__ import annotations

@@ -150,6 +150,7 @@ GOOGLE_SHOTS = {"guest": [("/login", "login_google.png", None)], "analyst": [("/
 
 
 def login(user: str) -> str:
+    """Sign in as `user` (password PASSWORD) and return its session cookie value; "guest" returns a cookie that isn't valid."""
     if user == "guest":
         return "signed-out"  # not a valid session: pages redirect to the login form
     jar = http.cookiejar.CookieJar()
@@ -181,6 +182,7 @@ class DevTools:
         return out
 
     def send(self, method: str, **params) -> dict:
+        """Send one DevTools command over the WebSocket (masked, as clients must) and return its result, skipping events."""
         self.n += 1
         data = json.dumps({"id": self.n, "method": method, "params": params}).encode()
         size = len(data)
@@ -208,6 +210,7 @@ class DevTools:
 
 
 def shoot(cookie: str, shots: list, width: int = 1440, height: int = 1000) -> None:
+    """Open headless Chrome with the session cookie and save each (path, file name, actions) in `shots` under screenshots/."""
     profile = tempfile.mkdtemp(prefix="cx-chrome-")
     proc = subprocess.Popen([find_browser(), "--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=9333",
                              f"--user-data-dir={profile}", f"--window-size={width},{height}", "about:blank"])

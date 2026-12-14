@@ -61,7 +61,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
                                        "confirm. Everyone switches to it the next time their page refreshes, and a message says it's "
                                        "done. Nothing is deleted, so you can switch forward again the same way."]),
             ("Where new versions come from", ["A new version is published each time a reviewer approves a change request on the "
-                                              "Requests page. To change the data, use Add data or the Graph builder, not this page."]),
+                                              "Requests page. To change the data, use Add data or Make a graph, not this page."]),
         ], page="Data versions"),
         about_card("About Data versions", [
             "A complete history of the data. Every time a reviewer approves a change request, a new version of the data is "

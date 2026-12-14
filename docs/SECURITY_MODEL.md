@@ -286,13 +286,15 @@ accounts have no permissions at all (`User.can`).
 | AI assistant | `/assistant` | `ai` |
 | Trends (including the As printed tab, formerly the Table Explorer), Data Quality | `/trends`, `/quality` | `workspace` (default) |
 | Requests, Make a graph, Add data | `/requests`, `/builder`, `/add-data` | `contribute` |
-
-The retired addresses redirect after sign-in (`factory.install_moved_pages`): `/topics` → the Dashboard's Topics tab,
-`/tables?pick=` → `/trends?tab=printed&table=` (checked by the page), `/overview` → the Report Library's Annual reports tab.
 | Report Library | `/library` | `explore` (finer checks per action, section 5.3) |
 | Viewer | `/viewer` | `explore` (and the file must be one the account may open, section 5.3) |
 | Users | `/users` | `manage_users` |
 | Activity log | `/audit` | `audit` |
+| Privacy notice, sign-in, health check | `/privacy`, `/login`, `/healthz` | none (public; `/healthz` gives details only to `audit`) |
+
+The retired addresses redirect after sign-in (`factory.install_moved_pages`): `/topics` → the Dashboard's Topics tab,
+`/tables?pick=` → `/trends?tab=printed&table=` (checked by the page), `/compare` and `/insights` → Trends, `/overview` → the Report
+Library's Annual reports tab.
 
 The shell's own callbacks (nav highlight, Refresh data, the new-version banner) need only a signed-in session; they
 read the version pointer and change nothing. The AI chat's shell callbacks (the pop-up, polling a task; `dashboard/ai_chat.py`)
@@ -331,7 +333,7 @@ Callbacks can be fired directly over HTTP, so a disabled button is never the pro
 | Callback map | Callbacks of pages the account can't open are left out of `/_dash-dependencies` | `auth.hide_unreachable_callbacks` |
 | Role-dependent tabs | A tab a role can't use (Roll back for non-root, To review for non-reviewers) isn't drawn at all, components included, so a `?tab=` link can't reveal it; the actions behind it are still checked in the model (`DataService.rollback`, `can_review`) | `components.subpages` (`None` entries), `pages/versions.py`, `pages/requests.py` |
 | Tab-added callbacks | Context lines, tab badges, Requests' list tabs, Add data's step advance: registered through the page's `PermissionGatedApp`, so gated like the rest of the page (`tests/test_subpages.py`) | the page modules |
-| Deleting an account | Also deletes that account's My files, AI attachments and Google Drive connection (revoked at Google) | `pages/users.py:manage`, `auth/users.py` CLI, `models/retention.py:purge_account` |
+| Deleting an account | Its My files and AI attachments move to the GraveYard account, where only `manage_library` (administrators, root) can open or delete them (`LibraryStore.as_graveyard`); its Google Drive connection is revoked at Google and forgotten; its Dashboard layout is forgotten | `pages/users.py:manage`, `auth/users.py` CLI, `models/retention.py:retire_account` |
 | Report PDFs (`/source-pdf/<key>`) | Needs a session (`require_login`) and `explore` (every role); the key is only compared with the library's own keys (report ids, or `file-<hash>` for unextracted PDFs) and the file is found by the name recorded at extraction, directly inside `SOURCE_PDF_DIR`, `.pdf` only; open/download logged once per file (not per range request) | `dashboard/sources_view.py`, `models/sources.py:SourceLibrary` |
 | Report Library | Publish: `publish` (user reports) or `publish_annual` (annual). Mark reviewed: `review`. Remove (hide, kept with a reason): the author, or `manage_library` (annual: root). Restore, delete: `manage_library` (annual: root). All checked in `DocumentStore`, whatever the page shows | `models/documents.py` |
 | Extracting a report's tables | `contribute` (annual reports: `publish_annual`); the result is only a **draft change request**, reviewed like any data change | `pages/report_library.py:extract`, `models/report_import.py` |
@@ -642,9 +644,14 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 | 41 | **Chat ids with a trailing newline**, and Windows device names (`NUL.csv`, `CON`) as attachment names | Low | **fixed** | `fullmatch`; `safe_name` prefixes device names |
 | 42 | **The CSP trusts every inline `<script>` in an HTML response** (it hashes whatever is there). Safe today: no HTML response carries unescaped user text (Dash escapes, the sign-in and privacy pages autoescape, `report_pdf.py` escapes, Plotly's JSON escapes `<`), but a future page that echoed raw input would get its script allowed | Info | **fixed** | 2026-12-05: only scripts that Dash's own page (rendered from code) also has are hashed (`security._allowed_hashes`); others are logged |
 | 43 | **Crafted callback values give 500s.** Many callbacks assume the type the widget sends (`int(...)` on a picker value, `.strip()` on a text box); a hand-made request gets "callback error" and a server traceback (no data leaks, nothing changes). My files' Move and folder path and Versions' rollback were fixed | Info | **fixed** | 2026-12-05: `scripts/callback_fuzz.py` sends every callback junk of each type as root, a viewer and an analyst; the 42 that crashed now validate their inputs (helpers in `dashboard/state.py`; ids also checked in `UserStore`, `RequestStore`, `LibraryStore` and the repository), and Dash's page router gets only what an address bar can send (`factory.install_router_check`). `tests/test_security.py:CallbackFuzzTest` runs a quick sweep |
-
 | 44 | **My files quota race.** The quota was checked before the write, so saves at the same moment could all pass it and go over together | Low | **fixed** | 2026-12-05: checked again inside the write transaction (`LibraryStore._reserve`, `BEGIN IMMEDIATE`) |
 | 45 | **Background job errors reached users.** A failed job's exception text (paths, database errors) was shown as is | Low | **fixed** | 2026-12-05: `jobs.shown` (see section 5) |
+
+### From the 2026-12-14 repository clean-up (before sharing with the USPS)
+
+| # | Item | Severity | Status | Notes / suggested fix |
+|---|---|---|---|---|
+| 46 | **Removed files are still in the git history.** The clean-up removed presentation decks, personal notes, planning documents (one names people outside the project), screenshots (including captures of a third-party site) and `.claude/settings.local.json` from the working tree, but earlier commits still hold them, so anyone given a clone can recover them | Low (disclosure) | open | Before handing over a clone, rewrite the history (`git filter-repo --path ... --invert-paths`, then force-push) or share a fresh repository with one commit of the current tree. No secrets were ever committed (checked: no `.env`, keys, accounts or databases in any commit) |
 
 ### From the 2026-11-23 cookies, browser and privacy review
 
@@ -654,7 +661,7 @@ log when fixed). Severity is for this app's setting: an internal dashboard on a 
 | 19 | The AI chat stayed in the tab's session storage after sign-out: readable in developer tools, and shown to the next person signing in to that tab | Medium | **fixed** | `Clear-Site-Data` on `/logout`; `assets/signin.js` on the sign-in page; `assets/auth.js` on a 401 |
 | 20 | No privacy notice or monitoring notice | Medium | **fixed** | `/privacy` built from settings; monitoring notice on the sign-in page (`SIGNIN_NOTICE`, `PRIVACY_CONTACT`) |
 | 21 | `Server: waitress` sent in production despite the app removing the header | Low | **fixed** | `serve(..., ident="")` |
-| 22 | Deleting an account left its My files, AI attachments and Drive refresh token (not revoked) | Low | **fixed** | `models/retention.py:purge_account` from the Users page and the CLI |
+| 22 | Deleting an account left its My files, AI attachments and Drive refresh token (not revoked) | Low | **fixed** | `models/retention.py:purge_account` from the Users page and the CLI; since replaced by `retire_account`, which moves the files to the GraveYard for an administrator to review instead of deleting them (section 5.3) |
 | 23 | Upload copies and AI attachments kept forever | Low | **fixed** | `UPLOADS_RETENTION_DAYS` (default 365), pruned at start-up |
 | 24 | The sign-in cookie outlived the browser (12 h) | Low | **fixed** | Browser-session cookie by default (`SESSION_REMEMBER`); `__Host-` prefix over HTTPS |
 | 25 | Google Fonts received every visitor's IP and browser, before sign-in too | Low | **fixed** | Fonts self-hosted; Google removed from the CSP |
@@ -717,6 +724,7 @@ Newest first. One line per change to how security is handled: date, what changed
 
 | Date | Change | Where |
 |---|---|---|
+| 2026-12-14 | Repository cleaned before sharing with the USPS: decks, notes, planning documents and screenshots removed; `.claude/settings.local.json` and the Insights cache untracked; `screenshots/`, `data/insights/` and `.claude/settings.local.json` gitignored (history: section 14, item 46). Dead code removed (`dashboard/crystal_chart.py`, `sources_view.report_files`). No change to any control | `.gitignore`, repository |
 | 2026-12-05 | Review follow-ups (section 14, items 2, 3, 4, 5, 12, 42–45): AI run budget (steps, minutes, tokens; defaults for paid providers); AI write-ups as background jobs; confirmations from a server-side record of the last turn (`guard.TurnLog`); write-up and sheet-scan inputs fenced and screened; sign-in throttles shared through `data/users.db` as keyed hashes; the privacy notice and §12.1 list the failed sign-ins and the AI turn record (server memory, 12 hours); the CSP allows only Dash's own inline scripts; every callback validated against junk input (`scripts/callback_fuzz.py`) and Dash's router checked; the My files quota checked inside the write; failed jobs show only messages meant for people | `ai/agent.py`, `ai/providers.py`, `ai/guard.py`, `ai/writer.py`, `ai/sheet_scan.py`, `dashboard/auth.py`, `dashboard/security.py`, `dashboard/factory.py`, `dashboard/state.py`, `dashboard/privacy.py`, `dashboard/pages/*`, `models/library.py`, `models/requests.py`, `models/repository.py`, `auth/users.py`, `utils/jobs.py` |
 | 2026-12-05 | Code review (section 14, items 35–43): AI reply links that only looked internal (`/\host`) or hid behind bracketed text removed; request status changes conditional and serialised with publishing (`RequestStore.lock`), submit needs `contribute`; AI provider errors shown generically with details logged (item 6); per-person background job limit (`JOBS_PER_PERSON`, item 1); the publish lock file never taken while live; throttle sweep; chat ids `fullmatch`; device names refused as attachment names; What if CSV also guards tab/CR; My files refuses crafted folder ids and Versions crafted version numbers | `ai/guard.py`, `models/requests.py`, `models/publishing.py`, `ai/providers.py`, `ai/agent.py`, `utils/jobs.py`, `utils/versions.py`, `dashboard/auth.py`, `dashboard/assistant.py`, `dashboard/whatif_view.py`, `dashboard/pages/files.py`, `dashboard/pages/versions.py` |
 | 2026-12-05 | Nothing opens a new tab any more except links to other sites (Google Drive, links printed inside a PDF): every DataTable's markdown links stay in this tab (`components.data_table` default), and the AI chat's PDF links open the dashboard's viewer (downloads are plain download links). The accepted link shapes are unchanged | `dashboard/components.py`, `dashboard/ai_chat.py`, `tests/test_report_library.py:test_no_page_opens_a_new_tab` |

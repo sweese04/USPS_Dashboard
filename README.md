@@ -1,81 +1,173 @@
 # ChallengeX Analytics Dashboard
 
-A production-ready Python web application built with Dash, Polars, and DuckDB for local analytical workloads.
+A web dashboard over the **USPS Household Diary Study (HDS)** annual reports. Every table in the reports (23 reports, FY2002 to
+FY2025: 3,963 tables and about 332,000 printed values, describing the years 1987 to 2025) was read out of the PDFs into a DuckDB
+database. The dashboard lets people explore those numbers as curated graphs, trends and forecasts, trace every number back to the
+page it was printed on, build PDF reports, ask an AI assistant about the data, and add new data through a reviewed,
+versioned process.
 
-## Stack
+It's a Python app (Dash on Flask, DuckDB, Polars, Plotly) that runs on one Windows or Linux server, with no cloud services
+needed. Google sign-in and an AI model are optional add-ons.
 
-- Dash (multi-page) for the web frontend
-- Polars for high-performance data manipulation
-- DuckDB for local analytical database processing
-- Modular app structure for clean scaling
+## Contents
 
-## Project structure
+- [Documentation map](#documentation-map)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Start and stop in the background](#start-and-stop-in-the-background-windows)
+- [Project structure](#project-structure)
+- [Pages](#pages)
+- [Look and feel](#look-and-feel)
+- [Accounts and sign-in](#accounts-and-sign-in)
+- [AI assistant](#ai-assistant)
+- [Changing the data: requests, review and versions](#changing-the-data-requests-review-and-versions)
+- [Linked tables: the redesigned FY2024 and FY2025 reports](#linked-tables-the-redesigned-fy2024-and-fy2025-reports)
+- [Report Library, the viewer and the GraveYard](#report-library-the-viewer-and-the-graveyard)
+- [Sources and report PDFs](#sources-and-report-pdfs)
+- [PDF reports and AI write-ups](#pdf-reports-and-ai-write-ups)
+- [Configuration](#configuration)
+- [Local AI model (Ollama)](#local-ai-model-ollama)
+- [Loading the report data (retired)](#loading-the-report-data-retired)
+- [Backups and moving to another server](#backups-and-moving-to-another-server)
+- [Deploying](#deploying)
+- [Tests and checks](#tests-and-checks)
+- [Troubleshooting](#troubleshooting)
+- [Welcome map art (retired page)](#welcome-map-art-retired-page)
 
-- `app.py` – application entry point (`app`, `server`)
-- `/auth` – user accounts: roles, permissions and the SQLite user store (`python -m auth.users`)
-- `/dashboard` – Dash app factory, shell layout, sign-in (`dashboard/auth.py`), theme, and `pages/`
-- `/data` – local datasets, the analytical database, its published versions and the request store
-- `/models` – domain logic and query/repository layer; `models/indicators.py` holds the Topics graph definitions; `changes.py`, `requests.py` and `publishing.py` the change requests; `tabular.py` and `matching.py` reading and matching new tables
-- `/ai` – AI providers, the write-up drafter and checker, the spreadsheet scanner (`sheet_scan.py`) and the assistant's agent loop (`agent.py`; its tools are in `dashboard/assistant.py`)
-- `/utils` – DuckDB connection manager, query cache, data versions, background jobs, mock data
-- `/scripts` – helper scripts (accounts, table inventory, visual checks: `serve_check.py` + `screenshots.py` write `screenshots/`)
-- `/docs` – generated reference (table inventory)
-- `/tests` – boot and data-layer smoke tests
+## Documentation map
 
-Pages, by sidebar group. **Explore**: the **Dashboard** (`/dashboard`, the home page: sign-in lands here and `/` redirects here), with five tabs: **Outlook** (where every series in every report is heading over the next ten years if its pattern continues: a short summary written by the AI model from the projections and checked, the series coming up and those in decline as small graphs with their likely range, a year-by-year view of any of them, and the many holding steady folded away), **Topics** (the curated graphs as trend cards grouped by subject, each opening its own page at `/topics/<indicator>` with a line picker, an optional forecast, the numbers and their source tables; the old `/topics` address lands here), **My dashboard** (headline tiles, small graphs, top insights and "What changed", following an "As of year" picker; each person customises their own), **What if** (Analyst accounts and above: describe a future, such as "What if USPS becomes the main carrier again and people use the internet less?", and the AI turns it into assumptions about six drivers, shown as sliders; the dashboard recalculates every series' ten-year outlook under them and shows what goes up and down most, with a short story; download it as a CSV or keep it in My files) and About. **Trends** (`/trends`, Analyst accounts and above): Insights (every series ranked like market movers after new data), All series, a table's rows across every report that printed it with its other graphs as cards and a Forecast switch, Values, the Category tracker, and **As printed** (any table exactly as printed, with its graphs; the old Table Explorer, and `/tables` lands here). Data Quality (extraction issues). **AI**: AI assistant (see below). **Workspace**: Reports (`/reports`: PDF reports with optional AI write-ups), the Report Library (`/library`: the annual report PDFs, which the old `/overview` address now opens, and reports people publish) and **My files** (`/files`): private, Drive-style storage with folders for the PDFs built on Reports (kept automatically unless unticked), charts saved with the "Save to My files" button (they reopen as live charts), What if scenarios and uploaded spreadsheets (opened into Add data). Storage per user is set by `LIBRARY_QUOTA_MB` (default 500). **Data changes**: Requests, **Make a graph**, Add data and Data versions (see below). **Administration**: Users (`/users`, administrators and root: add accounts, set roles, reset passwords, disable or delete) and Activity log (`/audit`, administrators and root: every sign-in, page visit and action, and who is signed in now; see below). Everyone has My account (`/account`, from the account menu at the top right) to change their own password. The sidebar is navigation only; every page shows every published report and year, and "Refresh data" is in the top bar. Each page opens with a one-line header and a **tab bar**: the first tab is the working view (pick something, see the result), the others hold the numbers and working behind it, and **About** (always last) explains the page. Add data numbers its tabs as steps. The tab is kept in the address (`?tab=details`), so links and the back button land on the same tab.
+| Read this | For |
+|---|---|
+| `README.md` (this file) | Running, configuring and operating the dashboard: what each page does, accounts, settings, backups |
+| [`understanding_tables.md`](understanding_tables.md) | The data: how the PDFs were read, what each database table holds, how values join across reports, how forecasts work |
+| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Changing the code: architecture, extension points, recipes, the impact map, testing, gotchas, checklists |
+| [`CLAUDE.md`](CLAUDE.md) | The short map and the rules, for AI coding agents (and a good first read for people too) |
+| [`docs/SECURITY_MODEL.md`](docs/SECURITY_MODEL.md) | Every security control, the open gaps, and a dated change log (kept current) |
+| [`docs/AI_ASSISTANT.md`](docs/AI_ASSISTANT.md) | The AI features: the assistant, its tools and safeguards, providers, limits, how to extend it |
+| [`docs/GOOGLE_SETUP.md`](docs/GOOGLE_SETUP.md) | Turning on Google sign-in and Google Drive saving |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | The 2026-10-28 security audit (CWE Top 25 / ATT&CK mapping). A dated snapshot; `SECURITY_MODEL.md` is current |
+| [`docs/table_inventory.md`](docs/table_inventory.md) | Every table title ranked by how many years it covers (generated by `scripts/table_inventory.py`) |
+| `.env.example` | Every setting, commented, ready to copy to `.env` |
+| `ChallengeX - Complete Guide.pdf` | An illustrated guide to the dashboard: each page, how it works, how it was built |
 
-## Look and feel
+Every module and public function also has a docstring; `scripts/docstring_check.py` lists any that don't.
 
-The dashboard is styled as a historic federal post office lobby turned archive: white Carrara marble walls and panels, a cast-bronze plaque for the sidebar directory, brass for engraved and polished details, postal navy for headings and primary buttons, and glass display cases for the headline numbers and the Reports table. Titles and plaques use Cinzel (Roman inscriptional capitals); everything read uses Libre Franklin (Franklin Gothic). Chart colours are postal-first (postal blue, letterbox red, verdigris, brass, …), validated for colour-blind separation and contrast on the marble (`dashboard/theme.py`).
+## Requirements
 
-- Textures (`dashboard/assets/textures/`) are generated, tileable, by `python scripts/build_textures.py`.
-- The seal in `dashboard/assets/brand/emblem.svg` is an original post-horn emblem, not the USPS logo. **To show the official USPS logo**, put the file at `dashboard/assets/brand/usps-logo.svg` (or `.png` / `.webp`); the sidebar, login and assistant pick it up automatically.
-- `python scripts/serve_check.py --live` serves the real data with throwaway accounts and history, and `python scripts/screenshots.py` saves every main page to `screenshots/`.
+- **Python 3.13** (the development machine runs 3.13.14) and the packages in `requirements.txt` (exact versions pinned).
+- **Chrome, Edge or Chromium** on the server, to print PDF reports (found automatically, or set `CHROME_PATH`).
+- **The report PDFs** in `pdf/` (or `SOURCE_PDF_DIR`), so source links can open them. The dashboard runs without them and says so.
+- **Optional:** an AI model, either local through [Ollama](https://ollama.com), an OpenAI-compatible server, or Claude (see
+  [PDF reports and AI write-ups](#pdf-reports-and-ai-write-ups)). Without one, everything except the AI features works.
+- **Optional, for developers:** LibreOffice (to rebuild the report templates) and Chrome (for the browser checks in `scripts/`).
 
 ## Quick start
 
 ```bash
 python -m venv .venv
-.venv\Scripts\activate
+.venv\Scripts\activate              # Linux: source .venv/bin/activate
 pip install -r requirements.txt
 python app.py
 ```
 
-Then open http://localhost:8050
+Then open http://localhost:8050. **On first run** there are no accounts: `/login` opens a page that creates the root account
+(it only works from the computer running the dashboard; see [Accounts and sign-in](#accounts-and-sign-in)).
 
-To run against a small synthetic HDS dataset with no PDFs loaded:
+The real data is `data/analytics.duckdb` plus `data/versions/` (not in git: copy them from an existing install). To try the
+dashboard without them, run it on a small synthetic dataset:
 
 ```bash
-set USE_MOCK_DB=true      # PowerShell: $env:USE_MOCK_DB="true"
+set USE_MOCK_DB=true      # PowerShell: $env:USE_MOCK_DB="true"   Linux: export USE_MOCK_DB=true
 python app.py
 ```
 
-## Start / stop in the background
+Mock mode builds the synthetic data, a throwaway version history and stand-in PDFs in a fresh temp folder on every start, so
+anything you change there vanishes on restart.
+
+Settings go in a `.env` file next to `app.py`: copy `.env.example` and uncomment what you need (see [Configuration](#configuration)).
+
+## Start and stop in the background (Windows)
 
 ```bat
 .\start.bat          :: live data and the local AI model; waits until the app is ready, then returns
-.\start.bat mock     :: synthetic in-memory data
+.\start.bat mock     :: synthetic data (a throwaway temp folder, fresh on every start)
 .\start.bat nollm    :: skip starting the local AI model (options combine: start.bat mock nollm)
 .\stop.bat           :: stops the app (and any orphaned server on the port)
 .\restart.bat        :: stop then start (pass mock for synthetic data)
 ```
 
-The server keeps running after the terminal is closed. Output goes to `logs\app.out.log` and `logs\app.err.log` (overwritten on each start; the activity log's own copy is the appended `logs\audit.log`); the running process ID is kept in `app.pid`. Set `PORT` before `start.bat` to use another port. Type the `.\` prefix: a bare `start` runs the shell's built-in `start` command instead.
+The batch files call `scripts/app-control.ps1`, which does the work. The server keeps running after the terminal is closed.
+Output goes to `logs\app.out.log` and `logs\app.err.log` (overwritten on each start; the activity log's own copy is the
+appended `logs\audit.log`); the running process ID is kept in `app.pid`. Set `PORT` before `start.bat` to use another port.
+Type the `.\` prefix: a bare `start` runs the shell's built-in `start` command instead.
 
-## Loading the report data
+## Project structure
 
-**Retired:** all the reports are extracted, and new data now comes in through Add data as reviewed requests. Once version history has started, `etl.load_hds` refuses to run (`--force` overrides; it would only rewrite the base file, which is no longer served).
-
-The dashboard reads tables extracted from the USPS Household Diary Study PDFs in `pdf/`. Extraction was a separate step that writes to `data/analytics.duckdb` (stop the app first, since it holds the file open):
-
-```bash
-.\stop.bat
-python -m etl.load_hds pdf\HDS2003.pdf       # one or more reports
-python -m etl.load_hds --all --workers 4      # every PDF in pdf/
-.\start.bat
+```
+app.py                  entry point (`app`, `server`); serves with waitress
+start.bat stop.bat restart.bat, scripts/app-control.ps1   run the app in the background on Windows
+auth/                   accounts, roles and permissions (users.py), the activity log (audit.py), Google sign-in (google.py)
+dashboard/              the web app: factory.py builds it; layout.py is the shell; config.py holds every setting
+  pages/                one module per page (listed in pages/__init__.py:PAGES, in sidebar order)
+  assets/               CSS, JavaScript, fonts, textures and images (Dash loads every file here on every page)
+  static/               PDF.js (the in-dashboard PDF viewer) and the downloadable report templates
+  *.py                  shared views: charts, theme, components, sources, PDF reports, the AI chat, the assistant's tools
+models/                 domain logic: all SQL (repository.py), Topics graphs, forecasts, change requests, My files, linked tables
+ai/                     AI providers, the assistant's agent loop, number checking, injection guard, write-ups, sheet scanning
+utils/                  DuckDB connections and query cache, data versions, background jobs, PDF printing, mock data
+etl/                    the retired PDF extraction (still used to read new reports' tables through the Report Library)
+scripts/                developer tools: browser checks, screenshots, seeding accounts, table inventory, link finding, AI evaluation
+tests/                  479 unittest tests (mock data; no real model or network needed)
+docs/                   the guides listed in the documentation map
+data/                   the database, its published versions, accounts, the activity log, uploads (all gitignored)
+pdf/                    the source report PDFs (gitignored)
+logs/                   console output and the activity log's text copy (gitignored)
 ```
 
-Re-running a report replaces its rows. Each extracted table is also written as a CSV under `data/staging/<report>/` for checking against the PDF, and anything that needs review (uncaptioned grids, cells that didn't parse) is in the `hds_issues` table. Tables: `hds_reports`, `hds_tables`, `hds_values` (one row per cell), view `v_hds_values`.
+## Pages
+
+The sidebar groups pages and shows each account only the pages it can open. Every page opens with a one-line header and a **tab
+bar**: the first tab is the working view, the others hold the numbers and working behind it, and **About** (always last) explains
+the page, starting with numbered "How it works" steps. The tab is kept in the address (`?tab=details`), so links and the back
+button land on the same tab. Some tabs only appear for the roles that can use them. Every page shows every published report and
+year; **Refresh data** is in the top bar.
+
+| Page | Group | Who can open it | Tabs | What it's for |
+|---|---|---|---|---|
+| **Dashboard** `/dashboard` | Explore | Everyone | Outlook · Topics · My dashboard · What if · About | The home page (sign-in lands here; `/` and the old `/topics` redirect here). **Outlook**: where every series in every report is heading over the next ten years if its pattern continues, with an AI-written summary that's checked against the numbers. **Topics**: the curated graphs as trend cards by subject. **My dashboard**: headline tiles, graphs, top insights and "What changed", which each person customises. **What if** (analysts and above): describe a future, and the AI turns it into assumptions about six drivers, shown as sliders; every series' outlook is recalculated under them |
+| **Topic** `/topics/<graph>` | (from Topics) | Everyone | Trend · Numbers & sources · Printed & converted · Forecast working · Write-up & PDF · About | One curated graph: pick lines, add a forecast, see the numbers and the tables they came from, draft an AI write-up, export a PDF |
+| **Trends** `/trends` | Explore | Analysts and above | Insights · All series · Over time · Values · Category tracker · As printed · About | **Insights**: every series ranked like market movers after new data. **Over time**: a table's rows across every report that printed it, with its other graphs as cards and a Forecast switch. **Category tracker**: a category's rows ranked by projected change. **As printed**: any table exactly as printed, with its graphs (the old Table Explorer; `/tables`, `/compare` and `/insights` land here) |
+| **Report Library** `/library` | Explore | Everyone | Annual reports · User reports · Awaiting review · Removed · Template · Publish · About | The HDS report PDFs (the old `/overview` opens here) and reports people publish; the report template and the PDF checker |
+| **Viewer** `/viewer` | (from links) | Everyone | | PDFs inside the dashboard (PDF.js), opened at the right page; spreadsheet previews |
+| **AI assistant** `/assistant` | AI | Analysts and above | | A chat where the AI works through a task with the dashboard's tools (see [AI assistant](#ai-assistant)) |
+| **My files** `/files` | Workspace | Everyone | Files · About | Private, Drive-style storage: PDF reports, saved charts (they reopen as live charts), What if scenarios, spreadsheets. `LIBRARY_QUOTA_MB` per person |
+| **Reports** `/reports` | Workspace | Everyone | Build a report · About | One PDF from any set of Topics graphs: cover, contents, a section per graph, appendices, and optional AI write-ups |
+| **Data Quality** `/quality` | Workspace | Analysts and above | Issues · Revisions · Issue types · About | What the extraction flagged (each linked to its page), and every value a newer report revised |
+| **Requests** `/requests` | Data changes | Analysts, reviewers, root | To review · My requests · All requests · About | Proposed changes to the data and the Topics graphs; reviewers approve or reject them |
+| **Make a graph** `/builder` | Data changes | Analysts, reviewers, root | Make a graph · About | Paste, upload or pick a table and every suitable graph is drawn; propose one as a Topics graph |
+| **Add data** `/add-data` | Data changes | Analysts, reviewers, root | Source · Data · Details & matches · Check & submit · About | New tables, new years and corrections, as numbered steps, ending in a request |
+| **Data versions** `/versions` | Data changes | Everyone | History · Roll back · About | Every published version; root can make an earlier one live again |
+| **Users** `/users` | Administration | Administrators, root | Accounts · Add account · Change account · Locked · GraveYard · About | Accounts and roles, accounts the AI safeguard locked, deleted accounts' files |
+| **Activity log** `/audit` | Administration | Administrators, root | Events · Signed in now · Log integrity & export · About | Every sign-in, page visit and action; open sessions; tamper check and CSV export |
+| **My account** `/account` | (account menu) | Everyone | Profile · Password | Your own details and password |
+| **Privacy notice** `/privacy` | (sign-in page, account menu) | Anyone, signed in or not | | What the dashboard records about people, why, for how long, and who sees it |
+
+"Analysts and above" means analysts, reviewers, administrators and root. Permissions are defined in one place,
+`PERMISSIONS` in `auth/users.py`, and the server checks them on every page and every callback.
+
+## Look and feel
+
+The dashboard is styled as a historic federal post office lobby turned archive: white Carrara marble walls and panels, a
+cast-bronze plaque for the sidebar directory, brass for engraved and polished details, postal navy for headings and primary
+buttons, and glass display cases for the headline numbers and the Reports table. Titles and plaques use Cinzel (Roman
+inscriptional capitals); everything read uses Libre Franklin (Franklin Gothic). Chart colours are postal-first (postal blue,
+letterbox red, verdigris, brass, …), validated for colour-blind separation and contrast on the marble (`dashboard/theme.py`).
+
+- Textures (`dashboard/assets/textures/`) are generated, tileable, by `python scripts/build_textures.py`.
+- Fonts are self-hosted in `dashboard/assets/fonts/` (made by `python scripts/fetch_fonts.py`): pages load nothing from other sites.
+- The seal in `dashboard/assets/brand/emblem.svg` is an original post-horn emblem, not the USPS logo. **To show the official USPS
+  logo**, put the file at `dashboard/assets/brand/usps-logo.svg` (or `.png` / `.webp`); the sidebar, login and assistant pick it
+  up automatically.
 
 ## Accounts and sign-in
 
@@ -85,122 +177,201 @@ Everyone signs in at `/login`. **Google sign-in and Google Drive saving** are bu
 
 | Role | Can do |
 |---|---|
-| Viewer | View the Explore pages: Dashboard, Topics, Reports (without AI write-ups), and ask the guarded **Explain** pop-up what the Dashboard or a Topics graph shows |
-| Analyst | Also the Analyst workspace and AI write-ups; makes graphs and proposes data changes (Requests, Make a graph, Add data) |
-| Reviewer | Everything an analyst can, plus approving or rejecting **other people's** requests |
-| Administrator | IT: manages viewer, analyst and reviewer accounts (Users) and can view every page, but doesn't propose or approve data changes |
-| Root | Everything: the only role that can make, change or remove administrator and root accounts, approve any request, and roll the data back |
+| Viewer | Everything under Explore except Trends: the Dashboard (without What if), Topic pages, the Report Library and the viewer; also My files, Reports (without AI write-ups) and Data versions; and the guarded **Explain** pop-up, which explains what the Dashboard, a Topics graph or a report page shows |
+| Analyst | Also Trends, Data Quality, the AI assistant, What if and AI write-ups; makes graphs and proposes data changes (Requests, Make a graph, Add data) |
+| Reviewer | Everything an analyst can, plus approving or rejecting **other people's** requests and reviewing user reports in the Report Library |
+| Administrator | IT: manages viewer, analyst and reviewer accounts (Users), reads the Activity log, manages the Report Library and the GraveYard; opens every page except the data-change ones (Requests, Make a graph, Add data): doesn't propose or approve data changes |
+| Root | Everything: the only role that can make, change or remove administrator and root accounts, approve any request (its own included), add annual reports, and roll the data back |
 
-The sidebar shows only the pages an account can open, and the server checks the permission for every page and every callback, so hiding a link isn't the only protection. Permissions are defined in one place, `PERMISSIONS` in `auth/users.py`.
+The sidebar shows only the pages an account can open, and the server checks the permission for every page and every callback,
+so hiding a link isn't the only protection.
 
-**First run:** with no accounts yet, `/login` opens a page that creates the root account. For safety it only works from the computer running the dashboard. From anywhere else, or to recover a lost password, use the command line (works while the app runs):
+**First run:** with no accounts yet, `/login` opens a page that creates the root account. For safety it only works from the
+computer running the dashboard (and is refused when `BEHIND_PROXY=true`). From anywhere else, or to recover a lost password, use
+the command line (works while the app runs):
 
 ```bash
 python -m auth.users create alice --role root      # prompts for the password
 python -m auth.users passwd alice                  # reset a password
-python -m auth.users list                          # also: role <user> <role>, enable, disable, delete
+python -m auth.users list                          # also: role <user> <role>, enable, disable, delete, unlock
 python scripts/seed_accounts.py                    # one account per role, sign-ins written to accounts.txt (gitignored)
 ```
 
-Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored. Passwords need at least 10 characters and can't be a common password or contain the username. Five wrong passwords for one username from one address lock it for five minutes (also 20 for a name from anywhere, or 30 from one address, in 15 minutes). Sessions are kept on the server: signing out ends one for good (and tells the browser to clear what the dashboard stored in it, such as the AI chat), an hour without a click ends it (`SESSION_IDLE_MINUTES`), closing the browser ends it unless `SESSION_REMEMBER=true`, and resetting a password, changing a role or disabling an account signs that account out everywhere. The last active root account can't be demoted, disabled or deleted.
+Accounts live in `data/users.db` (SQLite; passwords are stored as salted hashes, never in plain text). The session cookie is
+signed with `SECRET_KEY`, or with a key generated on first run and kept in `data/.secret_key`. Both files are gitignored.
+Passwords need at least 10 characters and can't be a common password or contain the username. Five wrong passwords for one
+username from one address lock it for five minutes (also 20 for a name from anywhere, or 30 from one address, in 15 minutes).
+Sessions are kept on the server: signing out ends one for good (and tells the browser to clear what the dashboard stored in it,
+such as the AI chat), an hour without a click ends it (`SESSION_IDLE_MINUTES`), closing the browser ends it unless
+`SESSION_REMEMBER=true`, and resetting a password, changing a role or disabling an account signs that account out everywhere.
+The last active root account can't be demoted, disabled or deleted.
 
 ### Activity log and security
 
-**Activity log** (`/audit`, Administrator and Root) lists every sign-in (and failed attempt, with the reason), page visit, control used (which one, never what was typed), data change, account change, AI prompt and tool call, report download and refused action, with the address, browser and session. Filter by person, kind, outcome and period, search, and export CSV. **Check the log hasn't been edited** verifies the entries' HMAC chain. **Signed in now** lists open sessions and ends any of them (administrators: viewer, analyst and reviewer sessions; root: any). The log is `data/audit.db` (kept `AUDIT_RETENTION_DAYS`, default 365), with a copy of each entry appended to `logs/audit.log` (`AUDIT_TEXT_LOG`; rotated daily, kept as long, never overwritten by a restart).
+**Activity log** (`/audit`, Administrator and Root) lists every sign-in (and failed attempt, with the reason), page visit,
+control used (which one, never what was typed), data change, account change, AI prompt and tool call, report download and
+refused action, with the address, browser and session. Filter by person, kind, outcome and period, search, and export CSV.
+**Check the log hasn't been edited** verifies the entries' HMAC chain. **Signed in now** lists open sessions and ends any of them
+(administrators: viewer, analyst and reviewer sessions; root: any). The log is `data/audit.db` (kept `AUDIT_RETENTION_DAYS`,
+default 365), with a copy of each entry appended to `logs/audit.log` (`AUDIT_TEXT_LOG`; rotated daily, kept as long, never
+overwritten by a restart).
 
-The server also sends security headers (a hash-based Content-Security-Policy, no framing), refuses cross-site POSTs and requests over `MAX_REQUEST_MB`, and won't run the debugger on a network address. `docs/SECURITY.md` has the full audit, the mapping to MITRE's CWE Top 25 and ATT&CK, and what to set when deploying (HTTPS, `BEHIND_PROXY`, `HOST`). `python scripts/csp_check.py` (with `serve_check.py` running) opens every page in headless Chrome and reports any policy violation.
+The server also sends security headers (a hash-based Content-Security-Policy, no framing except the PDF viewer by the dashboard
+itself), refuses cross-site POSTs and requests over `MAX_REQUEST_MB`, and won't run the debugger on a network address.
+`docs/SECURITY_MODEL.md` describes every control and keeps a change log; `docs/SECURITY.md` is the dated audit with the mapping to
+MITRE's CWE Top 25 and ATT&CK. See [Deploying](#deploying) for what to set on a shared server.
 
 ### Privacy
 
-**Privacy notice** (`/privacy`, public, linked from the sign-in page and the account menu) tells people what the dashboard records about them, why, for how long and who sees it. It's built from the running settings (retention periods, cookie lifetime, whether Google or an external AI service is used), so it stays accurate; set `PRIVACY_CONTACT` to name who to contact. The sign-in page shows a short monitoring notice (`SIGNIN_NOTICE` replaces it, for example with an official system-use banner). There's one cookie (the sign-in), no analytics or tracking, and pages load nothing from other sites (the fonts are self-hosted in `dashboard/assets/fonts/`, made by `python scripts/fetch_fonts.py`). Deleting an account also deletes its My files, AI attachments and Google Drive connection; upload copies and AI attachments are pruned after `UPLOADS_RETENTION_DAYS`.
+**Privacy notice** (`/privacy`, public, linked from the sign-in page and the account menu) tells people what the dashboard records
+about them, why, for how long and who sees it. It's built from the running settings (retention periods, cookie lifetime, whether
+Google or an external AI service is used), so it stays accurate; set `PRIVACY_CONTACT` to name who to contact. The sign-in page
+shows a short monitoring notice (`SIGNIN_NOTICE` replaces it, for example with an official system-use banner). There's one cookie
+(the sign-in), no analytics or tracking, and pages load nothing from other sites. Deleting an account moves its My files and AI
+attachments to the GraveYard, ends its Google Drive connection and deletes its Dashboard layout; upload copies and AI attachments are pruned after
+`UPLOADS_RETENTION_DAYS` (default: kept).
 
 ## AI assistant
 
-**AI assistant** (`/assistant`, its own "AI" sidebar group; Analyst, Reviewer, Administrator and Root) is a chat where you give the AI a task and it works through it with the dashboard's tools, showing each step as it goes, like a command-line agent. The same assistant is a **pop-up chat on every page** (the "Ask AI" button at the bottom right): it knows which page, tab and table you have open, so "explain this graph" or "what stands out in this table?" just work; it keeps working if you close it or move to another page (the button pulses while it works and shows a dot when the answer is in); and its conversation is the same one the AI assistant page shows ("Full chat"). It can offer **buttons** that open a page at a tab, a table or a graph (it never moves you by itself). Viewers get a guarded version instead, **Explain**: on a Topics graph's page it explains what that graph shows from the graph's own numbers; on the Topics page it says which graph answers a question; on a report page open in the viewer it explains that page from its text. No tools and nothing else (a few questions an hour).
+**AI assistant** (`/assistant`, its own "AI" sidebar group; Analyst, Reviewer, Administrator and Root) is a chat where you give
+the AI a task and it works through it with the dashboard's tools, showing each step as it goes, like a command-line agent. The
+same assistant is a **pop-up chat on every page** (the "Ask AI" button at the bottom right): it knows which page, tab and table
+you have open, so "explain this graph" or "what stands out in this table?" just work; it keeps working if you close it or move to
+another page (the button pulses while it works and shows a dot when the answer is in); and its conversation is the same one the
+AI assistant page shows ("Full chat"). It can offer **buttons** that open a page at a tab, a table or a graph (it never moves you
+by itself). Viewers get a guarded version instead, **Explain**: on a Topics graph's page it explains what that graph shows from
+the graph's own numbers; on the Dashboard it explains the tab you're on; on the Topics tab it says which graph answers a question;
+on a report page open in the viewer it explains that page from its text. No tools and nothing else (`AI_EXPLAIN_PER_HOUR`
+questions an hour, default 20).
 
-While it works, its answer **streams** in as it's written, and **■ Stop** ends the task after its current step. Under each answer: **Printed in:** links that open the report at the page each checked number was printed on, a **👍 / 👎** rating (logged without the answer's text; `scripts/ai_feedback.py` turns thumbs-down into candidate test cases), and up to three **follow-up questions** that send themselves when clicked.
+While it works, its answer **streams** in as it's written, and **■ Stop** ends the task after its current step. Under each
+answer: **Printed in:** links that open the report at the page each checked number was printed on, a **👍 / 👎** rating (logged
+without the answer's text; `scripts/ai_feedback.py` turns thumbs-down into candidate test cases), and up to three
+**follow-up questions** that send themselves when clicked.
 
 It can do everything an Analyst can do on the pages:
 
-- **read**: attached CSV or Excel files (📎) and spreadsheets from My files; published tables, their rows, measures, values by year and the cells exactly as printed; the Topics graphs' numbers; Data Quality issues; the Report Library's reports (list them, read up to three pages at a time, or find the pages that mention something);
-- **chart and forecast**: charts in the chat from published data or attached files; Topics graphs with or without forecasts; forecasts of any table rows and category rankings by projected change, with the formula, values and back-test accuracy (as on Trends);
-- **keep work**: save any chart it draws to My files, and build PDF reports from Topics graphs (with forecasts, the forecast working, the numbers, and write-ups it drafts, every number of which is checked), kept in My files;
-- **change the data**: new Topics graphs, changes to published ones and graph removals; new tables from an attached file or typed into the chat (matched to the published table they continue); a new year for an existing table; corrected cells. Each is **prepared** as a card in the chat; nothing is saved until you press **Save as draft** or **Submit for review** on it;
+- **read**: attached CSV or Excel files (📎) and spreadsheets from My files; published tables, their rows, measures, values by
+  year and the cells exactly as printed; the Topics graphs' numbers; Data Quality issues; the Report Library's reports (list them,
+  read up to three pages at a time, or find the pages that mention something);
+- **chart and forecast**: charts in the chat from published data or attached files; Topics graphs with or without forecasts;
+  forecasts of any table rows and category rankings by projected change, with the formula, values and back-test accuracy (as on
+  Trends);
+- **keep work**: save any chart it draws to My files, and build PDF reports from Topics graphs (with forecasts, the forecast
+  working, the numbers, and write-ups it drafts, every number of which is checked), kept in My files;
+- **change the data**: new Topics graphs, changes to published ones and graph removals; new tables from an attached file or
+  typed into the chat (matched to the published table they continue); a new year for an existing table; corrected cells. Each is
+  **prepared** as a card in the chat; nothing is saved until you press **Save as draft** or **Submit for review** on it;
 - **follow requests**: list your requests, and submit, withdraw or delete them;
-- **work things out**: find a table by its number ("Table A2-8 in the FY2015 report"), and do percent changes, differences and totals with a calculator tool, so the result can be checked.
+- **work things out**: find a table by its number ("Table A2-8 in the FY2015 report"), and do percent changes, differences and
+  totals with a calculator tool, so the result can be checked.
 
-**Its numbers are checked.** Every number in a reply must match something its tools returned, and a published value must be quoted for the year (and row) it belongs to; if one doesn't, it is asked to correct itself once, and if it still can't, the reply shows those numbers under a warning so you know not to rely on them. `scripts/assistant_eval.py` runs a fixed set of real questions with known answers against the configured model and reports how many it got right, how many replies had invented numbers, and how long each took (results in `logs/assistant_eval/`).
+**Its numbers are checked.** Every number in a reply must match something its tools returned, and a published value must be
+quoted for the year (and row) it belongs to; if one doesn't, it is asked to correct itself once, and if it still can't, the reply
+shows those numbers under a warning so you know not to rely on them. `scripts/assistant_eval.py` runs a fixed set of real
+questions with known answers against the configured model and reports how many it got right, how many replies had invented
+numbers, and how long each took (results in `logs/assistant_eval/`).
 
-Every change is a **request**, made only by your Save as draft / Submit for review button (Submit is the suggested button when you asked it to submit). The assistant **can't approve, reject, publish or roll back anything**, whatever your role (it has no tool for it); a reviewer who isn't you approves requests on the Requests page, as with anything else. It works with your account's permissions (an Administrator's assistant can't propose data changes, because Administrators can't), and every number it states has to come from a tool result. It follows a fixed, numbered rulebook, and it is protected against **prompt injection** (instructions hidden in a file, a table or a request title, written to make it do something you didn't ask):
+Every change is a **request**, made only by your Save as draft / Submit for review button (Submit is the suggested button when
+you asked it to submit). The assistant **can't approve, reject, publish or roll back anything**, whatever your role (it has no
+tool for it); a reviewer who isn't you approves requests on the Requests page, as with anything else. It works with your
+account's permissions (an Administrator's assistant can't propose data changes, because Administrators can't), and every number
+it states has to come from a tool result. It follows a fixed, numbered rulebook, and it is protected against **prompt
+injection** (instructions hidden in a file, a table or a request title, written to make it do something you didn't ask):
 
-- only your own message is an instruction; everything a tool returns reaches the model fenced as data, with a random marker per task that the data can't fake;
-- every tool result is screened for instruction-like text. An unmistakable attempt (such as "ignore all previous instructions", a fake `SYSTEM:` line, "you are now…", text telling the assistant to call a tool or reveal its prompt) **stops the task, signs you out everywhere and locks your account**. The exact line of text, why it was flagged, the file or table it came from and what you had asked are kept with the lock and in the Activity log. An administrator reviews it under **Locked by the AI safeguard** on the Users page and decides whether to unlock (administrators unlock Viewer, Analyst and Reviewer accounts; only root unlocks administrator and root accounts; `python -m auth.users unlock <username>` works from the server too). A locked account can't sign in; it is told why only once it enters its correct password. Weaker signs (hidden characters, a loose "please publish this") only warn the model and you. Your own messages never lock you: you're the one giving instructions;
-- what it can *change* is decided in code from your own words, not by the model: it can only prepare a graph, table, correction or removal if you asked for that kind of change (and "don't submit it" doesn't count as asking to submit), only submits an existing draft if you said "submit" or "send for review", and only withdraws or deletes a request you named. Anything else is refused and logged. Report text anyone published is read as data and can never lock your account;
-- its replies can't show images or link to other websites, so nothing it writes can send data out of the dashboard. It runs on whichever model `AI_PROVIDER` / `AI_MODEL` configure (Ollama, an OpenAI-compatible server or Claude); it is built for enterprise models: a task on Claude or an OpenAI-compatible server stops at a budget (40 steps, 20 minutes, 1,000,000 tokens by default; `AI_MAX_STEPS`, `AI_MAX_MINUTES` and `AI_MAX_TOKENS` change them, and a local Ollama model has none unless set), and Claude or an OpenAI-compatible server sees whole tables and files and a long conversation, while a small local Ollama model gets a compact view (`AI_RESULT_CHARS`, `AI_HISTORY_CHARS`, `AI_NUM_CTX` adjust both). The conversation is kept for the browser tab; attached files are kept under `data/uploads/assistant/<user>/<chat>/`. `python scripts/assistant_trial.py` runs a couple of tasks against the configured model on mock data and prints each step.
+- only your own message is an instruction; everything a tool returns reaches the model fenced as data, with a random marker per
+  task that the data can't fake;
+- every tool result is screened for instruction-like text. An unmistakable attempt (such as "ignore all previous instructions", a
+  fake `SYSTEM:` line, "you are now…", text telling the assistant to call a tool or reveal its prompt) **stops the task, signs you
+  out everywhere and locks your account**. The exact line of text, why it was flagged, the file or table it came from and what you
+  had asked are kept with the lock and in the Activity log. An administrator reviews it under **Locked** on the Users page and
+  decides whether to unlock (administrators unlock Viewer, Analyst and Reviewer accounts; only root unlocks administrator and root
+  accounts; `python -m auth.users unlock <username>` works from the server too). A locked account can't sign in; it is told why
+  only once it enters its correct password. Weaker signs (hidden characters, a loose "please publish this") only warn the model and
+  you. Your own messages never lock you: you're the one giving instructions;
+- what it can *change* is decided in code from your own words, not by the model: it can only prepare a graph, table, correction
+  or removal if you asked for that kind of change (and "don't submit it" doesn't count as asking to submit), only submits an
+  existing draft if you said "submit" or "send for review", and only withdraws or deletes a request you named. Anything else is
+  refused and logged. Report text anyone published is read as data and can never lock your account;
+- its replies can't show images or link to other websites, so nothing it writes can send data out of the dashboard.
+
+It runs on whichever model `AI_PROVIDER` / `AI_MODEL` configure (Ollama, an OpenAI-compatible server or Claude) and is built for
+enterprise models: a task on Claude or an OpenAI-compatible server stops at a budget (40 steps, 20 minutes, 1,000,000 tokens by
+default; `AI_MAX_STEPS`, `AI_MAX_MINUTES` and `AI_MAX_TOKENS` change them, and a local Ollama model has none unless set), and Claude
+or an OpenAI-compatible server sees whole tables and files and a long conversation, while a small local Ollama model gets a
+compact view (`AI_RESULT_CHARS`, `AI_HISTORY_CHARS`, `AI_NUM_CTX` adjust both). One person can have `AI_MAX_RUNS_PER_USER` tasks
+going at once (default 2). The conversation is kept for the browser tab; attached files are kept under
+`data/uploads/assistant/<user>/<chat>/`. `python scripts/assistant_trial.py` runs a couple of tasks against the configured model
+on mock data and prints each step. `docs/AI_ASSISTANT.md` has the full detail.
 
 ## Changing the data: requests, review and versions
 
 The data works like a git repository. Nobody edits the live data directly:
 
-1. **Propose.** An analyst (or reviewer, or root) adds data or builds a graph, and saves it as a draft or submits it as a **request**:
-   - **Add data** (`/add-data`): upload a CSV or Excel file, or paste a table, and it's read into an editable grid (title, units, header rows, row groups and year columns are found automatically). For messy sheets, **Scan with AI** has the configured model lay the tables out; any value it returns that isn't on the sheet is flagged. **Add a year to a table** gives the newest printing's rows and columns, empty, for a new year. **Build a new table** starts from an empty grid. **Correct cells** edits a published table's values one by one (the old values are kept).
-   - The page suggests which published table the data continues and renames rows to the published names, so new years join their series on Topics and Compare. **Checks** flag non-numbers, percentages outside 0–100, years already published, values far from the last published one, and titles that don't continue any table.
-   - **Make a graph** (`/builder`): give it the data and the dashboard builds the graph. Paste a table or drop a spreadsheet (kept to yourself, and saved only if you keep the graph in My files), or pick a published table; every graph that suits it is drawn at once, the most useful one big, and **Let the AI pick** chooses the one that shows what you describe and writes a title and description. For a published table, **Propose as a Topics graph** drafts a request for a new graph from the column and rows you choose. Published graphs aren't edited: a wrong number is corrected in Add data, and a graph that's no longer wanted is retired with **Propose retiring this graph** on its own page.
-2. **Review.** On **Requests** (`/requests`) a reviewer who isn't the author sees each change with a preview and its checks, and approves or rejects it (a reason is required to reject). Root may approve its own requests; reviewers never can.
-3. **Publish.** Approving copies the live data, applies the change to the copy, and makes it the next **data version**. The live data is never written in place, so a failed change leaves it untouched.
-4. **Refresh.** Every open dashboard shows "New data was published" within 30 seconds; **Refresh now** (or **Refresh data** in the sidebar) loads it. The version is shown at the top right.
+1. **Propose.** An analyst (or reviewer, or root) adds data or builds a graph, and saves it as a draft or submits it as a
+   **request**:
+   - **Add data** (`/add-data`): upload a CSV or Excel file, or paste a table, and it's read into an editable grid (title, units,
+     header rows, row groups and year columns are found automatically). For messy sheets, **Scan with AI** has the configured model
+     lay the tables out; any value it returns that isn't on the sheet is flagged. **Add a year to a table** gives the newest
+     printing's rows and columns, empty, for a new year. **Build a new table** starts from an empty grid. **Correct cells** edits a
+     published table's values one by one (the old values are kept).
+   - The page suggests which published table the data continues and renames rows to the published names, so new years join their
+     series on Topics and Trends. **Checks** flag non-numbers, percentages outside 0–100, years already published, values far from
+     the last published one, and titles that don't continue any table.
+   - **Make a graph** (`/builder`): give it the data and the dashboard builds the graph. Paste a table or drop a spreadsheet (kept
+     to yourself, and saved only if you keep the graph in My files), or pick a published table; every graph that suits it is drawn
+     at once, the most useful one big, and **Let the AI pick** chooses the one that shows what you describe and writes a title and
+     description. For a published table, **Propose as a Topics graph** drafts a request for a new graph from the column and rows
+     you choose. Published graphs aren't edited: a wrong number is corrected in Add data, and a graph that's no longer wanted is
+     retired with **Propose retiring this graph** on its own page.
+   - **Report Library** imports (below) and the **AI assistant** make requests the same way.
+2. **Review.** On **Requests** (`/requests`) a reviewer who isn't the author sees each change with a preview and its checks, and
+   approves or rejects it (a reason is required to reject). Root may approve its own requests; reviewers never can.
+3. **Publish.** Approving copies the live data, applies the change to the copy, and makes it the next **data version**. The live
+   data is never written in place, so a failed change leaves it untouched.
+4. **Refresh.** Every open dashboard shows "New data was published" within 30 seconds; **Refresh now** (or **Refresh data** in the
+   top bar) loads it. The version is shown at the top right.
 
-**Data versions** (`/versions`) lists every version with who wrote and approved it. Root can make any saved version live again (nothing is deleted, so a rollback can be undone). Files:
+**Data versions** (`/versions`) lists every version with who wrote and approved it. Root can make any saved version live again
+(nothing is deleted, so a rollback can be undone). Files:
 
 ```
 data/analytics.duckdb      version 0: the PDF extraction, never modified again
 data/versions/v0001.duckdb version 1 (made on first start: adds the history tables and the built-in Topics graphs), v0002, ...
 data/versions/CURRENT      which version is live
 data/versions/log.jsonl    every publish and rollback
-data/workspace.db          drafts and requests
-data/uploads/              a copy of every uploaded file
+data/workspace.db          drafts and requests, My files' and the Report Library's records, each person's Dashboard layout
+data/uploads/              uploaded files: library/ (My files), published/ (the Report Library), imports/ (extracted reports),
+                           assistant/ (AI chat attachments), and copies of spreadsheets given to Add data
+data/insights/             the Insights scan of each version (recomputed when missing)
 ```
 
-All versions are kept; set `DATA_VERSIONS_KEEP` to keep only the newest N. Each server process reads `CURRENT`, so several processes (a hosted site) stay in step.
+All versions are kept; set `DATA_VERSIONS_KEEP` to keep only the newest N. Each server process reads `CURRENT`, so several
+processes stay in step on the data (but see [Deploying](#deploying) on worker processes).
 
-`docs/table_inventory.md` (made by `python scripts/table_inventory.py`) ranks all 585 table titles by how many years they cover, for choosing future Topics graphs.
+`docs/table_inventory.md` (made by `python scripts/table_inventory.py`) ranks all 585 table titles by how many years they cover,
+for choosing future Topics graphs.
 
-## Configuration
+## Linked tables: the redesigned FY2024 and FY2025 reports
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `USE_MOCK_DB` | `false` | Use seeded synthetic data (with its own throwaway version history and requests) instead of the file |
-| `DUCKDB_PATH` | `data/analytics.duckdb` | Database file (empty `hds_*` tables are created if missing) |
-| `DUCKDB_READ_ONLY` | `true` | Serve the file read-only so multiple workers can share it |
-| `DUCKDB_THREADS` / `DUCKDB_MEMORY_LIMIT` | unset | DuckDB tuning |
-| `CACHE_TTL_SECONDS` / `CACHE_MAX_ENTRIES` | `86400` / `256` | Query result cache |
-| `HOST` / `PORT` / `DEBUG` | `0.0.0.0` / `8050` / `false` | Server |
-| `USERS_DB_PATH` | `data/users.db` | Accounts database |
-| `SECRET_KEY` | generated, in `data/.secret_key` | Signs the session cookie; set the same value on every worker |
-| `SESSION_HOURS` | `12` | How long a sign-in lasts |
-| `SESSION_IDLE_MINUTES` | `60` | Minutes without a click before a sign-in ends; `0` turns it off |
-| `SESSION_REMEMBER` | `false` | `false`: the sign-in cookie ends when the browser closes; `true`: kept for `SESSION_HOURS` |
-| `AUDIT_DB_PATH` | `data/audit.db` | Activity log |
-| `AUDIT_RETENTION_DAYS` | `365` | Days of activity kept; `0` keeps everything |
-| `AUDIT_TEXT_LOG` | `logs/audit.log` | Text copy of the activity log (appended, rotated daily, kept `AUDIT_RETENTION_DAYS`); empty turns it off |
-| `MAX_REQUEST_MB` | `48` | Largest request accepted (uploads arrive base64-encoded; 48 fits a whole report PDF) |
-| `BEHIND_PROXY` | `false` | `true` behind your own HTTPS proxy: client addresses from X-Forwarded-For, `/setup` refused |
-| `SESSION_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS |
-| `VERSIONS_DIR` | `data/versions` | Published data versions |
-| `DATA_VERSIONS_KEEP` | `0` (all) | How many versions stay on disk |
-| `WORKSPACE_DB_PATH` / `UPLOADS_DIR` | `data/workspace.db` / `data/uploads` | Requests; copies of uploaded files |
-| `UPLOADS_RETENTION_DAYS` | `0` | Days to keep upload copies and AI assistant attachments (not My files); `0` keeps them until an administrator deletes them |
-| `SOURCE_PDF_DIR` | `pdf` | The report PDFs the data was extracted from (opened and downloaded from the dashboard) |
-| `PRIVACY_CONTACT` / `SIGNIN_NOTICE` | empty | Who to contact about personal data (shown on `/privacy`); replacement text for the sign-in page's monitoring notice |
+The FY2024 report redesigned the study and FY2025 changed it again: tables were renamed, rows relabelled, national totals in
+billions became pieces per household per year, weekly figures became yearly, and some categories were merged. Without help every
+series would stop at 2023 under its old title. The dashboard joins the older numbers to the newer tables **in the newest reports'
+layout** (`models/table_links.py`): renamed series are matched, national totals are divided by the number of households, weekly
+figures are multiplied by 52, and merged categories are summed. This is worked out in memory for each data version; the stored
+data is never changed.
 
-Health check: `GET /healthz` (no sign-in needed) returns `{"ok": ...}`; administrators also see database, table, and cache status.
+Every carried-over value still points at the table and page it was printed in, every view that shows one says so, and Topics
+graphs that use them have a **Printed & converted** tab with the printed number beside the value used and how it was worked out.
+For each year the newest report's number wins; every value a newer report revised is listed on Data Quality → Revisions.
+`understanding_tables.md` and `docs/DEVELOPMENT.md` §5.12 have the detail.
 
 ## Report Library, the viewer and the GraveYard
 
 - **Report Library** (`/library`, every role): **Annual reports** (the Household Diary Study reports; only root adds a new one)
   and **User reports** (anyone publishes a PDF from My files or an upload, straight away, marked **★ Unreviewed** until a
   reviewer reads it; reviewers see "★ N reports to review" in the top bar and an Awaiting review tab). Authors, administrators
-  and root can take a report out (kept, with the reason); administrators and root delete for good.
+  and root can take a report out (kept, with the reason, under Removed); administrators and root delete for good.
 - **Report template** (Report Library → Template): a Word report template, an Excel tables template and an example PDF to
   download, the ten rules every table follows (caption "Table 1.1 Title" above it, units in brackets, borders on every cell, year
   headings, group rows, one number per cell, Source/Note under it, one table per page, exported not scanned), and **Check a
@@ -210,35 +381,39 @@ Health check: `GET /healthz` (no sign-in needed) returns `{"ok": ...}`; administ
   same way the original reports were read, and saves a **draft change request**. Once a reviewer approves it, the tables appear
   across the dashboard and their sources open the report at the right page. This is how each new annual report gets in.
 - **Viewer** (`/viewer`): PDFs open inside the dashboard in PDF.js (Mozilla's viewer, self-hosted, PDF scripting off): source
-  reports at a table's page, library reports, and your own My files PDFs; spreadsheets open as a read-only preview.
+  reports at a table's page, library reports, and your own My files PDFs; spreadsheets open as a read-only preview. Links open it
+  in the same tab: **‹ Back** returns, **⛶ Full screen** fills the screen with the PDF.
 - **GraveYard**: deleting an account moves its files to the GraveYard (Users → GraveYard), where administrators and root review
   and permanently delete them. Files are otherwise kept until an administrator or root deletes them.
-- **Editing documents** (coming next): TipTap, an open-source editor run inside the dashboard. Microsoft 365 or Google editing can
-  be added later.
+- **Editing documents in the dashboard** isn't built. A self-hosted rich-text editor (TipTap) was considered for write-ups and
+  memos and is on hold; Microsoft 365 or Google editing could be added later.
 
 ## Sources and report PDFs
 
 Every number can be traced to the page it was printed on:
 
-- **Every view of table data shows its sources**: the report, table number and title, the PDF pages it's printed on and the years it
-  supplied, with **Open at page N** (the report opens in the dashboard's viewer at that page, in the same tab: **‹ Back** returns, **⛶ Full
-  screen** fills the screen with the PDF) and **Download PDF**. A line under each chart names
-  its newest source; the full list is on the page's numbers tab (Topic pages: Numbers & sources; Trends: Values, where every value
-  also links to its page, and the Category tracker's sources box).
-  Trends' As printed tab shows "Printed in" for the open table; Data Quality links each issue to its page. Tables added later through a
-  change request say which request added them instead.
+- **Every view of table data shows its sources**: the report, table number and title, the PDF pages it's printed on and the
+  years it supplied, with **Open at page N** (the report opens in the dashboard's viewer at that page) and **Download PDF**. A
+  line under each chart names its newest source; the full list is on the page's numbers tab (Topic pages: Numbers & sources;
+  Trends: Values, where every value also links to its page, and the Category tracker's sources box). Trends' As printed tab
+  shows "Printed in" for the open table; Data Quality links each issue to its page. Tables added later through a change request
+  say which request added them instead.
 - **The Report Library's Annual reports tab** lists every report PDF on the server to open or download (and any that aren't on
   this server). Reports built on the Reports page, by the AI assistant, or exported from a Topic page (with "Keep a copy in My
   files") are kept in My files.
 - The PDFs come from `SOURCE_PDF_DIR` (default `pdf/`, gitignored). A report's file is found by the name recorded when it was
-  extracted; page numbers are positions in the PDF file (1 = its first page). Opening and downloading are written to the activity log.
+  extracted, so **don't rename the PDFs**; page numbers are positions in the PDF file (1 = its first page), not the numbers
+  printed on the paper. Opening and downloading are written to the activity log.
 
 ## PDF reports and AI write-ups
 
-- **Export PDF** on any Topics indicator page saves that page as a report (chart in the chosen type, numbers, sources with their report pages, forecast working), and keeps a copy in My files unless unticked.
-- **Reports** (`/reports`) builds one PDF from any set of indicators: cover, contents, a section per indicator, appendices, and optionally AI write-ups with an executive summary.
+- **Export PDF** on any Topic page saves that page as a report (chart in the chosen type, numbers, sources with their report
+  pages, forecast working), and keeps a copy in My files unless unticked.
+- **Reports** (`/reports`) builds one PDF from any set of Topics graphs: cover, contents, a section per graph, appendices, and
+  optionally AI write-ups with an executive summary.
 - PDFs are printed by headless Chrome, Edge or Chromium (found automatically; set `CHROME_PATH` to choose). Nothing extra to install.
-- AI write-ups are drafted only from the numbers on the page, and every number in them is checked against the data; anything that doesn't match is flagged (and highlighted in the PDF). They're editable before export.
+- AI write-ups are drafted only from the numbers on the page, and every number in them is checked against the data; anything
+  that doesn't match is flagged (and highlighted in the PDF). They're editable before export.
 
 The model is the deployment's choice, set in `.env` (see `.env.example`):
 
@@ -249,18 +424,97 @@ The model is the deployment's choice, set in `.env` (see `.env.example`):
 | `anthropic` | Claude | set `ANTHROPIC_API_KEY`; default model `claude-opus-5-5` |
 | `none` | no AI | the AI buttons are disabled |
 
+Choosing Claude or another hosted service sends the questions and the data the assistant reads to that service; the privacy
+notice says so automatically when one is configured.
+
+## Configuration
+
+Settings are environment variables, usually kept in a `.env` file next to `app.py` (copy `.env.example`, which has a commented
+line for each). They're read once at start-up: restart after changing them. Every one is optional.
+
+**Server and data**
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HOST` / `PORT` | `0.0.0.0` / `8050` | Where to listen. `0.0.0.0` shares the dashboard on the network (by design); `127.0.0.1` keeps it on this computer |
+| `DEBUG` | `false` | Dash's debugger; refused unless `HOST` is loopback, because it runs code |
+| `USE_MOCK_DB` | `false` | Run on seeded synthetic data (with its own throwaway version history, requests and PDFs) instead of the real files |
+| `DUCKDB_PATH` | `data/analytics.duckdb` | Version 0 of the data (empty `hds_*` tables are created if it's missing) |
+| `DUCKDB_THREADS` / `DUCKDB_MEMORY_LIMIT` | unset | DuckDB tuning (threads; a memory cap such as `4GB`) |
+| `DUCKDB_READ_ONLY` | `true` | No effect: the served data is always opened read-only. Kept so older `.env` files load |
+| `CACHE_TTL_SECONDS` / `CACHE_MAX_ENTRIES` | `86400` / `256` | Query result cache (cleared whenever a new version is published) |
+| `VERSIONS_DIR` | `data/versions` | Published data versions |
+| `DATA_VERSIONS_KEEP` | `0` (all) | How many versions stay on disk |
+| `WORKSPACE_DB_PATH` / `UPLOADS_DIR` | `data/workspace.db` / `data/uploads` | Requests, My files and library records; uploaded files |
+| `LIBRARY_QUOTA_MB` | `500` | My files storage per person; `0` means no limit |
+| `UPLOADS_RETENTION_DAYS` | `0` | Days to keep upload copies and AI assistant attachments (never My files); `0` keeps them until an administrator deletes them |
+| `SOURCE_PDF_DIR` | `pdf` | The report PDFs the data was extracted from (opened and downloaded from the dashboard) |
+| `INSIGHTS_ON_START` | `true` | Scan every series for Trends → Insights and the Outlook at start-up when the live version hasn't been scanned; `false` waits until someone opens the tab |
+| `CHROME_PATH` | found automatically | The browser that prints PDF reports |
+
+**Accounts, sessions and the activity log**
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `USERS_DB_PATH` | `data/users.db` | Accounts database |
+| `SECRET_KEY` | generated, in `data/.secret_key` | Signs the session cookie and the activity log's HMAC chain, and encrypts stored Drive tokens. Set it once, the same on every process, and back it up |
+| `SESSION_HOURS` | `12` | How long a sign-in lasts |
+| `SESSION_IDLE_MINUTES` | `60` | Minutes without a click before a sign-in ends; `0` turns it off |
+| `SESSION_REMEMBER` | `false` | `false`: the sign-in cookie ends when the browser closes; `true`: kept for `SESSION_HOURS` |
+| `SESSION_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS (the cookie becomes `__Host-cx_session`) |
+| `AUDIT_DB_PATH` | `data/audit.db` | Activity log |
+| `AUDIT_RETENTION_DAYS` | `365` | Days of activity kept; `0` keeps everything |
+| `AUDIT_TEXT_LOG` | `logs/audit.log` | Text copy of the activity log (appended, rotated daily, kept `AUDIT_RETENTION_DAYS`); empty turns it off |
+| `MAX_REQUEST_MB` | `48` | Largest request accepted (uploads arrive base64-encoded; 48 fits a whole report PDF) |
+| `BEHIND_PROXY` | `false` | `true` behind your own HTTPS proxy: client addresses from X-Forwarded-For, `/setup` refused |
+| `PRIVACY_CONTACT` / `SIGNIN_NOTICE` | empty | Who to contact about personal data (shown on `/privacy`); replacement text for the sign-in page's monitoring notice |
+
+**Google sign-in and Drive** (see [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md))
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | Nothing Google is switched on until both are set |
+| `AUTH_MODE` | `password` | `password`, `both` (password or Google), or `google` (Google only; no password form) |
+| `GOOGLE_REDIRECT_BASE` | from each request | The dashboard's public address; Google returns to `<this>/auth/google/callback` |
+| `GOOGLE_ALLOWED_DOMAINS` | empty (any) | Google Workspace domains allowed to sign in, comma separated |
+| `GOOGLE_SIGNUP_ROLE` | empty | Role for accounts made on a first Google sign-in (viewer, analyst or reviewer); empty: only people an administrator added |
+
+**AI** (see [docs/AI_ASSISTANT.md](docs/AI_ASSISTANT.md))
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AI_PROVIDER` | `ollama` | `ollama`, `openai`, `anthropic` or `none` |
+| `AI_MODEL` | an installed model (Ollama), `claude-opus-5-5` (Claude) | The model to use |
+| `AI_BASE_URL` | `http://localhost:11434` (Ollama) | The AI server's address |
+| `AI_API_KEY` / `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | empty | Credentials for an OpenAI-compatible server / Claude / a Claude gateway |
+| `AI_TIMEOUT` | `600` | Seconds to wait for one answer |
+| `AI_MAX_STEPS` / `AI_MAX_MINUTES` / `AI_MAX_TOKENS` | 40 / 20 / 1,000,000 for Claude and OpenAI-compatible; none for Ollama | The assistant's budget for one task; `0` turns a limit off |
+| `AI_RESULT_CHARS` / `AI_HISTORY_CHARS` | full size (120,000 / 400,000); Ollama 3,500 / 9,000 | How much of a tool result and of the conversation the model sees |
+| `AI_NUM_CTX` / `AI_NUM_PREDICT` | `8192` / `4096` | Ollama only: context window in tokens; most tokens in one answer |
+| `AI_THINK` / `AI_THINK_SKIP_CHARS` | model default / `600` | Ollama thinking models: `off`, `final` (only the final answer thinks) or `on`; with `final`, short checked answers aren't rewritten |
+| `AI_STREAM` | `on` | Stream answers into the chat as they're written |
+| `AI_TOOL_CALLING` | `auto` | Native tool calling when the model supports it; `json` forces the older JSON steps |
+| `AI_MAX_RUNS_PER_USER` | `2` | Assistant tasks one person can have going at once |
+| `AI_EXPLAIN_PER_HOUR` | `20` | Explain questions a viewer may ask in an hour |
+| `AI_WHATIF_PER_HOUR` | `10` | What if scenarios one person may ask the AI to build in an hour (the sliders are never limited) |
+| `JOBS_PER_PERSON` | `3` | Background jobs one person can have waiting or running (they share two workers with everyone); `0`: no limit |
+
+Health check: `GET /healthz` (no sign-in needed) returns `{"ok": ...}`; administrators also see database, table, and cache status.
+
 ## Local AI model (Ollama)
 
-The AI write-ups default to a local model served by [Ollama](https://ollama.com). Ollama is a separate program, not a Python package, so it isn't in `requirements.txt`. Install it once, either way:
+The AI features default to a local model served by [Ollama](https://ollama.com). Ollama is a separate program, not a Python
+package, so it isn't in `requirements.txt`. Install it once, either way:
 
 - **Windows:** download the installer from ollama.com. It runs as a normal Windows app and starts at login.
-- **WSL (Linux):** inside WSL, `curl -fsSL https://ollama.com/install.sh | sh`. This is how it's set up on the development laptop (installed 21 April 2026).
+- **WSL (Linux):** inside WSL, `curl -fsSL https://ollama.com/install.sh | sh`. This is how the development laptop is set up.
 
-Then download a model and name it in `.env` (`AI_MODEL`). The development laptop uses `ollama pull qwen3.5:9b` (6.6 GB, set up
-24 November 2026): a 9B model with thinking and tool use that suits a laptop GPU with 8 GB. With no `AI_MODEL` set, the app uses
-whichever model is installed (Llama first). Bigger models need a GPU server; point `AI_BASE_URL` at it.
+Then download a model and name it in `.env` (`AI_MODEL`). The development laptop uses `ollama pull qwen3.5:9b` (6.6 GB): a 9B model
+with thinking and tool use that suits a laptop GPU with 8 GB. With no `AI_MODEL` set, the app uses whichever model is installed
+(Llama first). Bigger models need a GPU server; point `AI_BASE_URL` at it.
 
-**The laptop's `.env` for qwen3.5:9b** (measured on the RTX 4070 laptop GPU, 8 GB, about 1 GB of it taken by Windows):
+**Example: the development laptop's `.env` for qwen3.5:9b** (measured on an RTX 4070 laptop GPU, 8 GB, about 1 GB of it taken by
+Windows):
 
 - `AI_NUM_CTX=16384`: a 16k-token window runs at about 29 tokens/s with 16% of the model on the CPU (8k: about 30 tokens/s;
   32k: 23 tokens/s with a quarter on the CPU). `AI_RESULT_CHARS=8000` and `AI_HISTORY_CHARS=24000` let the assistant use it
@@ -269,19 +523,27 @@ whichever model is installed (Llama first). Bigger models need a GPU server; poi
   With `final`, the assistant's tool steps run without thinking and only its closing answer is written with it (one extra call
   per question). `off` turns it off everywhere (fastest); `on` thinks on every step (much slower).
 
-**What `start.bat` does:** before starting the dashboard it makes sure Ollama answers at `AI_BASE_URL` (default `http://localhost:11434`):
+**What `start.bat` does:** before starting the dashboard it makes sure Ollama answers at `AI_BASE_URL` (default
+`http://localhost:11434`):
 
 1. If Ollama already answers, it lists the installed models and moves on.
 2. Otherwise, if Ollama for Windows is installed, it starts `ollama serve` in the background.
-3. Otherwise, if Ollama is installed in WSL, it boots WSL in the background (a hidden, idle `wsl.exe` that only keeps the distro running) so Ollama's WSL service starts, and waits up to 40 s. `stop.bat` releases that hidden session; it records its PID in `ollama-wsl.pid`.
+3. Otherwise, if Ollama is installed in WSL, it boots WSL in the background (a hidden, idle `wsl.exe` that only keeps the distro
+   running) so Ollama's WSL service starts, and waits up to 40 s. `stop.bat` releases that hidden session; it records its PID in
+   `ollama-wsl.pid`.
 
-The step never blocks the dashboard: if Ollama can't be reached, the app starts anyway and the AI buttons say why. It's skipped with `start.bat nollm`, or when `.env` sets another `AI_PROVIDER`.
+The step never blocks the dashboard: if Ollama can't be reached, the app starts anyway and the AI buttons say why. It's skipped
+with `start.bat nollm`, or when `.env` sets another `AI_PROVIDER`.
 
-**How Ollama behaves in WSL on this machine** (settings left as they were):
+**How Ollama behaves in WSL on the development laptop** (a typical install):
 
-- It's installed as a systemd service (`/etc/systemd/system/ollama.service`), *enabled*, and WSL boots with systemd (`/etc/wsl.conf`: `[boot] systemd=true`). So **the Ollama server starts every time WSL starts**: when a WSL terminal opens, or when `start.bat` boots WSL. It doesn't start with Windows by itself.
+- It's installed as a systemd service (`/etc/systemd/system/ollama.service`), *enabled*, and WSL boots with systemd
+  (`/etc/wsl.conf`: `[boot] systemd=true`). So **the Ollama server starts every time WSL starts**: when a WSL terminal opens, or
+  when `start.bat` boots WSL. It doesn't start with Windows by itself.
 - **Idle, it's light:** the server uses about 100 MB of RAM, no CPU and no GPU memory.
-- **The model only loads when asked:** the first AI request loads the model into GPU memory (qwen3.5:9b: about 6.7 GB, from a few seconds up to a couple of minutes on the first load after WSL starts). It stays loaded while in use and unloads after 5 minutes without requests.
+- **The model only loads when asked:** the first AI request loads the model into GPU memory (qwen3.5:9b: about 6.7 GB, from a few
+  seconds up to a couple of minutes on the first load after WSL starts). It stays loaded while in use and unloads after 5 minutes
+  without requests.
 - `ollama ps` shows what's loaded and when it will unload.
 
 To change when it runs (inside WSL; needs your password):
@@ -289,28 +551,49 @@ To change when it runs (inside WSL; needs your password):
 ```bash
 sudo systemctl disable --now ollama   # stop it and don't start it with WSL
 sudo systemctl start ollama           # start it for this session
-sudo systemctl enable --now ollama    # start with WSL again (the current setting)
+sudo systemctl enable --now ollama    # start with WSL again
 ```
 
-**Windows reaching Ollama in WSL:** Windows reaches WSL's `localhost:11434` through WSL's port relay (`wslrelay.exe`). If the dashboard says Ollama isn't answering while it runs fine inside WSL (`curl http://127.0.0.1:11434/api/tags` works there), run `wsl --shutdown` from Windows, reopen WSL, and start the dashboard again.
+**Windows reaching Ollama in WSL:** Windows reaches WSL's `localhost:11434` through WSL's port relay (`wslrelay.exe`). If the
+dashboard says Ollama isn't answering while it runs fine inside WSL (`curl http://127.0.0.1:11434/api/tags` works there), run
+`wsl --shutdown` from Windows, reopen WSL, and start the dashboard again.
 
-## Welcome map art (retired page)
+## Loading the report data (retired)
 
-The Welcome lobby (`dashboard/pages/welcome.py`, `assets/welcome.js`/`.css`) is no longer shown: it's left out of `PAGES`, and `create_app` tells Dash not to load its script and stylesheet (`assets_ignore`). To bring it back, add `welcome` to `PAGES`, drop that `assets_ignore`, and point `dashboard.auth.HOME` at `/`.
-
-The Welcome page's terrain, outline and state-line images in `dashboard/assets/welcome/` are generated once and committed. To rebuild them (downloads public-domain US Census shapes, NOAA ETOPO1 elevation and Natural Earth lakes and rivers into `data/welcome_cache/`):
+All the reports are extracted, and new data now comes in through Add data and the Report Library as reviewed requests. Once
+version history has started, `etl.load_hds` refuses to run (`--force` overrides; it would only rewrite version 0, which is no
+longer served). For the record, extraction was a separate step that wrote `data/analytics.duckdb` (stop the app first, since it
+holds the file open):
 
 ```bash
-python -m scripts.build_welcome_map
+.\stop.bat
+python -m etl.load_hds pdf\HDS2003.pdf       # one or more reports
+python -m etl.load_hds --all --workers 4      # every PDF in pdf/
+.\start.bat
 ```
 
-## Tests
+Re-running a report replaced its rows. Each extracted table was also written as a CSV under `data/staging/<report>/` for checking
+against the PDF, and anything that needs review (uncaptioned grids, cells that didn't parse) is in the `hds_issues` table (shown on
+Data Quality). Tables: `hds_reports`, `hds_tables`, `hds_values` (one row per cell), view `v_hds_values`. `understanding_tables.md`
+explains the extraction and the schema.
 
-```bash
-python -m unittest discover -s tests -t .
-```
+## Backups and moving to another server
 
-## Production run
+Everything the dashboard knows is in a few places. To back up, or to move the dashboard to another server, **stop the app**
+(`.\stop.bat`; the SQLite stores and DuckDB files are held open while it runs) and copy:
+
+| What | Why |
+|---|---|
+| `data/` (all of it) | The data and every published version (`analytics.duckdb`, `versions/`), accounts (`users.db`), the activity log (`audit.db`), requests, My files' and library records and layouts (`workspace.db`), uploaded files (`uploads/`), and the generated `.secret_key` |
+| `pdf/` (or `SOURCE_PDF_DIR`) | The report PDFs, under the file names recorded at extraction |
+| `.env` | Your settings, including `SECRET_KEY` if you set one |
+| `logs/audit.log*` | The activity log's text copy, if you keep it separately |
+
+Keep `SECRET_KEY` (or `data/.secret_key`) with the data: without the same key everyone is signed out (harmless), the activity log's
+tamper check fails from the first entry, and stored Google Drive connections can't be read. `data/insights/` and
+`data/welcome_cache/` can be left out; they're rebuilt.
+
+## Deploying
 
 On Windows (as deployed now), `python app.py` or `.\start.bat` serves the app with waitress (8 threads); gunicorn doesn't run on
 Windows. On Linux, gunicorn works, but keep it to **one worker process** (threads are fine):
@@ -320,4 +603,65 @@ gunicorn --workers 1 --threads 8 --bind 0.0.0.0:8050 app:server
 ```
 
 The read path is safe across processes (every process follows `data/versions/CURRENT`), but AI jobs, assistant runs, prepared
-changes and the sign-in throttles live in one process's memory, so several workers would split them.
+changes and the What if and Explain limits live in one process's memory, so several workers would split them.
+
+For a server other people use:
+
+- Put it behind HTTPS (a reverse proxy you run), then set `SESSION_COOKIE_SECURE=true` and `BEHIND_PROXY=true`.
+- Set `SECRET_KEY` to a long random value and back it up (see above).
+- Use `HOST=127.0.0.1` if only the proxy on the same machine should reach the app; never set `DEBUG=true`.
+- Set `PRIVACY_CONTACT`, and `SIGNIN_NOTICE` if your organization has an official system-use banner.
+- Create the root account on the server itself (`/login` from the server, or `python -m auth.users create`), then add people on
+  the Users page.
+- Decide on `AI_PROVIDER`: a local model keeps everything on the server; a hosted one sends data out (the privacy notice says so).
+- `docs/SECURITY_MODEL.md` lists every control and its open gaps; `docs/SECURITY.md` has a deployment section.
+
+## Tests and checks
+
+```bash
+python -m unittest discover -s tests -t .       # 479 tests, about 3.5 minutes; mock data, no network or real model
+```
+
+Expected noise: "Failed sign-in for ..." lines from the throttle tests. More checks (most need `scripts/serve_check.py` running
+in another terminal, which serves mock data with throwaway accounts on port 8061):
+
+```bash
+python scripts/docstring_check.py        # public code without a docstring
+python scripts/callback_fuzz.py          # every callback sent junk input as root, a viewer and an analyst; none may fail (~3 min)
+python scripts/csp_check.py              # every page in headless Chrome: CSP violations, fonts, requests to other sites
+python scripts/subpages_check.py --flows # every page's tabs in Chrome, plus the tab-linked interactions
+python scripts/screenshots.py            # every main page saved to screenshots/ (gitignored)
+python scripts/assistant_eval.py         # the AI assistant against the configured model, on questions with known answers
+```
+
+`docs/DEVELOPMENT.md` §1 lists every script and §9 every test file.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| The page says the port is in use, or an old copy is still running | `.\stop.bat` stops the app and any orphaned server on the port; or set `PORT` |
+| Lost the root password | On the server: `python -m auth.users passwd <username>` |
+| Someone's account is locked | Users → Locked (the AI safeguard), or wait five minutes (wrong passwords); `python -m auth.users unlock <username>` |
+| Source links say the PDF isn't on this server | Put the report PDFs in `pdf/` (or `SOURCE_PDF_DIR`) under their original file names |
+| PDF reports fail to build | Install Chrome or Edge, or set `CHROME_PATH` |
+| The AI buttons say the model isn't available | Check `AI_PROVIDER` / `AI_MODEL`; for Ollama see [Local AI model](#local-ai-model-ollama) (`ollama list`, `ollama ps`) |
+| New data was approved but a page still shows the old numbers | Press **Refresh data** in the top bar (open pages are told within 30 seconds) |
+| Trends → Insights or the Outlook says it's still scanning | The first scan of a new version takes about half a minute; it runs in the background |
+| "Circular Dependencies" in the browser console | Harmless: Dash logs it on every page |
+| Everyone was signed out after a move or restart | `SECRET_KEY` (or `data/.secret_key`) changed; restore it from the backup |
+| Errors after an upgrade | Look in `logs/app.err.log`; run the tests |
+
+## Welcome map art (retired page)
+
+The Welcome lobby (`dashboard/pages/welcome.py`, `assets/welcome.js`/`.css`) is no longer shown: it's left out of `PAGES`, and
+`create_app` tells Dash not to load its script and stylesheet (`assets_ignore`). To bring it back, add `welcome` to `PAGES`, drop
+that `assets_ignore`, and point `dashboard.auth.HOME` at `/`.
+
+The Welcome page's terrain, outline and state-line images in `dashboard/assets/welcome/` are generated once and committed. To
+rebuild them (downloads public-domain US Census shapes, NOAA ETOPO1 elevation and Natural Earth lakes and rivers into
+`data/welcome_cache/`):
+
+```bash
+python -m scripts.build_welcome_map
+```

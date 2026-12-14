@@ -4,7 +4,8 @@ How the dashboard uses language models, how each piece works, how to change or e
 Written from the code on 2026-11-23; the assistant upgrade (native tool calling, number check, pop-up chat, explain mode) on 2026-11-24;
 the second round (numbers linked to their printed page, the wrong-year/row check, streaming, Stop, follow-ups, ratings,
 changes saved only by the user's button, negation-aware intent, explain on more pages, Report Library tools) on 2026-11-25;
-linked tables (FY2024/FY2025 values joined to their history, converted values cited at their printed page) on 2026-11-26. Update it when an AI feature, tool, provider, safeguard or limit changes (and add
+linked tables (FY2024/FY2025 values joined to their history, converted values cited at their printed page) on 2026-11-26;
+the AI workflow and callback hardening on 2026-12-05; checked against the code again on 2026-12-14 (33 assistant tools). Update it when an AI feature, tool, provider, safeguard or limit changes (and add
 the security side to `docs/SECURITY_MODEL.md`).
 
 ---
@@ -28,7 +29,7 @@ the security side to `docs/SECURITY_MODEL.md`).
 
 ---
 
-## 1. The three AI features
+## 1. The AI features
 
 | Feature | Where | Who | What the model does | Can it change anything? |
 |---|---|---|---|---|
@@ -285,7 +286,7 @@ Defined in `dashboard/assistant.py:_tool_list`, implemented on `_Tools`. Every t
 |---|---|---|
 | `save_chart` | intent `save_chart` | Saves the last chart drawn in this task |
 | `open_my_file` | — | Copies a spreadsheet from My files into the chat folder |
-| `build_report` | intent `build_report` | PDF of Topics graphs (as the Reports page), kept in My files, with a download link in the chat (also on Overview → PDF library) and a link to the Report Library's Publish tab (publishing stays the user's own step); its Sources list report pages; write-ups the model supplies are number-checked and mismatches highlighted |
+| `build_report` | intent `build_report` | PDF of Topics graphs (as the Reports page), kept in My files, with a download link in the chat (and in My files) and a link to the Report Library's Publish tab (publishing stays the user's own step); its Sources list report pages; write-ups the model supplies are number-checked and mismatches highlighted |
 
 ### Change the data (prepared; the user saves or submits)
 
@@ -412,9 +413,10 @@ All in `.env` (documented in `.env.example`):
 | Variable | Default | Effect |
 |---|---|---|
 | `AI_PROVIDER` | `ollama` | `none`, `ollama`, `openai`, `anthropic` |
-| `AI_MODEL` | `llama3.1:8b` (Ollama), `claude-opus-5-5` (Anthropic), required for `openai` | Model name; unset on Ollama picks an installed model |
+| `AI_MODEL` | Ollama: an installed model (a Llama model first, else the first one listed; none installed: not ready), `claude-opus-5-5` (Anthropic), required for `openai` | Model name; unset on Ollama picks an installed model |
 | `AI_BASE_URL` | `http://localhost:11434` / `http://localhost:8000/v1` | Server address (Ollama, OpenAI-compatible) |
-| `AI_API_KEY` / `ANTHROPIC_API_KEY` | — | Keys |
+| `AI_API_KEY` / `ANTHROPIC_API_KEY` | — | Keys (an OpenAI-compatible server's; Claude's) |
+| `ANTHROPIC_AUTH_TOKEN` | — | Claude through a gateway that takes a bearer token instead of an API key |
 | `AI_TIMEOUT` | 600 | Seconds per model call |
 | `AI_MAX_STEPS` | 40 for Claude and OpenAI-compatible servers; none for Ollama | Cap on assistant steps per task; the next step must reply. `0` = no limit |
 | `AI_MAX_MINUTES` | 20 (same rule) | Time per task, from its start; decimals allowed |
@@ -512,7 +514,6 @@ Tests never call a real model: they script a provider that returns the steps the
 | `tests/test_guard.py` | Each pattern locks or only warns, honest text doesn't lock, fences, intent, reply cleaning |
 | `tests/test_ai.py`, `tests/test_reports.py` | Providers, JSON parsing, write-up facts and the number check |
 | `tests/test_changes.py` | Sheet scan and the request flow |
-
 | `tests/test_ai_features.py` | The second round: the wrong-year/row check and source links (unit and through the agent), skipping the second thinking pass, streaming (agent, Ollama NDJSON, OpenAI SSE with tool-call fragments, the switch), Stop (no step after it, owner only over HTTP, stopped runs not counted), prepared changes (nothing saved before the button, someone else's click refused, no double request, draft then submit, bad tokens), negation-aware intent, follow-ups, safe rendering of source links and same-tab viewer links, ratings logged without text, explain on a report page and the Topics page, `list_reports` / `read_report` and a hostile user report that warns but never locks |
 | `tests/test_ai_upgrade.py` | Native tool calling (loop, provider message shapes for Ollama, OpenAI-compatible and Claude, the fallback to JSON steps), reply recovery and tidying, the number check and its retry, thinking on the final answer, `calculate`, search by table number, `open_view`, the pop-up (modes, page context checks, owner-only polling, per-person and explain limits), `?pick=` |
 
@@ -622,7 +623,7 @@ Ordered by value for effort. Items marked 🔒 also close a gap in `docs/SECURIT
 
 22. ✅ **Report Library awareness** (2026-11-25: `list_reports`, `read_report`; `build_report` links to the Publish tab).
     Still to do: search across every report at once (today `find` searches one report).
-23. **TipTap editor with AI help** (the chosen editor, discussed next): inline AI suggestions for write-ups inside the editor
+23. **TipTap editor with AI help** (the chosen editor; on hold, nothing built yet): inline AI suggestions for write-ups inside the editor
     (rewrite, shorten, check every number with `writer.check`), tables and charts embedded from the dashboard's data, exported
     to PDF by the existing report builder. All in house; Microsoft 365 / Google editing can be added later.
 

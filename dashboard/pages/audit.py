@@ -323,12 +323,14 @@ def _since(period: Optional[str]) -> Optional[str]:
 
 
 def _session_ref() -> str:
+    """The current request's own session reference (set by dashboard/auth.py), so nobody ends their own session from here."""
     from flask import g
 
     return g.get("session_ref", "")
 
 
 def _row(r: dict) -> dict:
+    """One activity-log entry as a table row: role and kind in words, an empty detail shown as blank."""
     return {
         "when": _when(r["at"], seconds=True), "username": r["username"], "role": ROLE_LABELS.get(r["role"], r["role"]),
         "kind": CATEGORIES.get(r["category"], r["category"]), "action": r["action"], "target": r["target"], "outcome": r["outcome"],

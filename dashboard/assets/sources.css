@@ -29,7 +29,7 @@
 .source-head-text { color: var(--navy); font-weight: 600; }
 .panel .source-line { margin-top: 12px; }
 
-/* Table Explorer: "Printed in" with its links. */
+/* Trends → As printed (dashboard/printed_tables.py): "Printed in" with its links. */
 .source-printed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 
 /* Markdown links inside tables (Values, Data Quality, the PDF library). */

@@ -267,9 +267,3 @@ def _download_name(item) -> str:
         return Path(str(original)).name
     base = re.sub(r"[^\w .()-]+", "_", item.name).strip() or "file"
     return base if base.lower().endswith(".pdf") or item.kind != "report" else base + ".pdf"
-
-
-def report_files(user, limit: int = 200) -> list:
-    """The signed-in user's reports in My files (newest first), for the Overview's PDF library."""
-    return current_app.extensions["cx_library"].recent(user, kind="report", limit=limit)
-

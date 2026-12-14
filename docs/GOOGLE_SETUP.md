@@ -98,5 +98,22 @@ you to sign in with that Google account.
 - Every Google sign-in (and refusal), Drive connection, save and disconnection is in the
   Activity log.
 
+## What changes for people's privacy
+
+Turning Google on adds Google as an external service: the privacy notice (`/privacy`) says so automatically (it's built from the
+running settings), including that the account keeps the Google email it signs in with and that Google confirms each sign-in. Files saved to Drive are under each person's own
+Google account and policies; deleting a dashboard account revokes its Drive connection (the files already in Drive stay there).
+
+## If something goes wrong
+
+| Problem | Fix |
+|---|---|
+| Google says `redirect_uri_mismatch` | The redirect URI in the Google console must be exactly `GOOGLE_REDIRECT_BASE` + `/auth/google/callback` (scheme, host, port and path) |
+| "No dashboard account uses <email>" | Add the person's Google email on the Users page (or `python -m auth.users link`), or set `GOOGLE_SIGNUP_ROLE` |
+| A personal Gmail account is refused | Expected with `GOOGLE_ALLOWED_DOMAINS` set: only Workspace accounts of those domains carry the `hd` claim |
+| Everyone's Drive disconnected after a move | `SECRET_KEY` (or `data/.secret_key`) changed; restore it, or people connect again |
+| "Already linked to a different Google account" | An administrator changes the account's Google email (that unpins the old Google account) |
+| Locked out after `AUTH_MODE=google` | On the server: `python -m auth.users link <root-username> <email>`, or set `AUTH_MODE=both` and restart |
+
 Code: `auth/google.py` (protocol), `dashboard/google_auth.py` (routes and account matching),
 `dashboard/pages/files.py` (Drive panel); tests in `tests/test_google.py` run against a fake Google.

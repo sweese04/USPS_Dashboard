@@ -359,7 +359,7 @@ class ToolsUpgradeTest(unittest.TestCase):
         self.assertIn("show=heatmap", href)
         self.assertIn("tab=printed", href)
         self.assertIn("tab=topics", self.tools_for()["open_view"].run({"page": "topics"}).links[0]["href"])
-        with self.assertRaises(agent.ToolError):  # an administrator can't open the Graph builder, so no button to it
+        with self.assertRaises(agent.ToolError):  # an administrator can't open Make a graph, so no button to it
             self.tools_for("admin")["open_view"].run({"page": "builder"})
         with self.assertRaises(agent.ToolError):
             self.tools_for()["open_view"].run({"page": "https://example.com"})

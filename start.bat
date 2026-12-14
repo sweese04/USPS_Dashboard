@@ -1,7 +1,7 @@
 @echo off
 rem Start ChallengeX Analytics in the background.
 rem   start.bat          live data (data\analytics.duckdb), and the local AI model if set up
-rem   start.bat mock     synthetic in-memory data
+rem   start.bat mock     synthetic data (a throwaway temp folder, fresh on every start)
 rem   start.bat nollm    don't start the local AI model (Ollama)
 rem Options combine: start.bat mock nollm
 set "ARGS="

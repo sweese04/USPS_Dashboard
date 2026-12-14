@@ -1,4 +1,4 @@
-/* Data changes: Add data, Graph builder, Requests and Data versions, plus the version chip and banner in the shell. */
+/* Data changes: Add data, Make a graph, Requests and Data versions, plus the version chip and banner in the shell. */
 
 /* The hidden attribute wins over layout classes (.form-stack, .stack-sm set display). */
 [hidden] { display: none !important; }

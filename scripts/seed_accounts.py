@@ -30,6 +30,8 @@ OUT = ROOT / "accounts.txt"
 
 
 def main() -> None:
+    """Make one account per role that doesn't exist yet and write every sign-in to accounts.txt (accounts that already exist
+    are left alone; their passwords are copied over from the old accounts.txt when it has them)."""
     store = UserStore(settings.users_db_path)
     known = dict(re.findall(r"username: (\S+)\s+password: (\S+)", OUT.read_text(encoding="utf-8"))) if OUT.exists() else {}
     lines = [

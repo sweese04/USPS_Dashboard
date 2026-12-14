@@ -1,6 +1,6 @@
 """The Graphs tab: a whole table drawn as a set of graphs, one big graph on top and the others as cards below.
 
-Shared by the Table Explorer (one report's table) and Trends (every printing of a title, over the years or, with
+Shared by Trends' As printed tab (one report's table) and Trends (every printing of a title, over the years or, with
 Forecast ticked, as forecasts). `models.table_shape` reads the table as rows × measures × years, `models.table_charts` picks the
 graphs that suit it, and this module draws them and runs the tab:
 

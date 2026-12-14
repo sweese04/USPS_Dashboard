@@ -384,10 +384,6 @@ a { color: var(--navy-2); }
 .graph-loading { min-height: 120px; }
 .graph { animation: fade 0.25s var(--ease) both; }
 
-/* The Overview's stone-column chart is a static SVG that fills the panel's width. */
-.years-image { display: block; width: 100%; height: auto; min-width: 860px; } /* below this its text gets too small to read */
-.years-scroll { overflow-x: auto; }
-
 /* Reports: the table lies in a glass display case, like documents in a museum vitrine. */
 .card.plane-tilt {
   background: linear-gradient(170deg, rgba(255, 255, 255, 0.6), rgba(222, 240, 235, 0.3) 50%, rgba(255, 255, 255, 0.5));
@@ -398,7 +394,7 @@ a { color: var(--navy-2); }
     0 4px 0 rgba(120, 168, 158, 0.45), 0 5px 0 rgba(255, 255, 255, 0.7), 0 26px 34px -24px rgba(30, 40, 40, 0.5);
 }
 
-/* Table Explorer: "About this table" */
+/* Trends → As printed (dashboard/printed_tables.py): "About this table" */
 .guide { display: flex; flex-direction: column; gap: 10px; max-width: 110ch; }
 .guide-section { align-self: flex-start; font-size: 13px; font-weight: 700; letter-spacing: 0.02em; color: var(--bronze-ink); }
 .guide-lead { margin: 4px 0 0; font-size: 16px; color: var(--ink); line-height: 1.55; }

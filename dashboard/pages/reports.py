@@ -115,7 +115,7 @@ def layout(tab: str = "", **_kwargs) -> html.Div:
                                                         "accounts and above).",
                                                         "Chart type: how every chart in the report is drawn (line, bar, dots, area or step).",
                                                         "My files: leave “Keep a copy in My files” ticked to be able to download the "
-                                                        "report again later, from My files or Overview → PDF library."]]),
+                                                        "report again later from My files."]]),
             ("Build it", ["Press ⤓ Build PDF. The report downloads to your computer when it's ready, and a message underneath says what "
                           "was built (and where the copy was kept). Without AI write-ups it takes a few seconds. With them, each graph is "
                           "written in turn, which can take several minutes, so keep the page open until the download starts. The status "

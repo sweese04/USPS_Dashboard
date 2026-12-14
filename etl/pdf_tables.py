@@ -38,6 +38,7 @@ INDENT_TOLERANCE = 3         # pt; label offsets closer than this are one indent
 
 @dataclass
 class ExtractedTable:
+    """One captioned table read from a PDF page: its number, title, subtitle lines, page, position and grid of cells."""
     table_number: str
     title: str
     subtitle: list[str]
@@ -57,6 +58,7 @@ class ExtractedTable:
 
 @dataclass
 class Issue:
+    """Something on a page that needs a person to look at it (an uncaptioned grid, a cell that didn't parse), kept in `hds_issues`."""
     page: int
     kind: str
     detail: str
@@ -65,6 +67,7 @@ class Issue:
 
 @dataclass
 class ExtractionResult:
+    """Everything read from one PDF: its tables, the issues found, its page count and its title."""
     tables: list[ExtractedTable] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     page_count: int = 0
@@ -249,6 +252,7 @@ def _continues(prev: ExtractedTable, table: ExtractedTable) -> bool:
 def _outer_grids(tables):
     """Drop grids nested inside another grid (merged header cells get detected twice)."""
     def inside(a, b):
+        """Whether box `a` lies within box `b` (x0, top, x1, bottom), allowing a point of slack for ruling-line widths."""
         return a[0] >= b[0] - 1 and a[1] >= b[1] - 1 and a[2] <= b[2] + 1 and a[3] <= b[3] + 1
     tables = [t for t in tables if len(t.rows) >= 2 and len(t.rows[0].cells) >= 2]
     return [t for t in tables if not any(o is not t and inside(t.bbox, o.bbox) for o in tables)]
@@ -495,6 +499,7 @@ def _row_indents(grid, words) -> list[int]:
         if not stops or o - stops[-1] > INDENT_TOLERANCE:
             stops.append(o)
     def level(o):
+        """The indentation level of a row whose first text starts at x-offset `o`: the deepest indent stop it reaches."""
         return max(i for i, s in enumerate(stops) if o >= s - INDENT_TOLERANCE)
     return [level(o) if o is not None else 0 for o in offsets]
 

@@ -26,7 +26,7 @@
 }
 .cx-tab-badge.badge-alert { background: var(--red); }
 
-/* Numbered steps (Add data, Graph builder): a step's number in a brass coin; finished steps turn verdigris. */
+/* Numbered steps (Add data): a step's number in a brass coin; finished steps turn verdigris. */
 .cx-steps .cx-tab { padding-right: 20px; }
 .cx-step-num {
   display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;

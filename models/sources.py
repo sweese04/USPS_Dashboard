@@ -138,7 +138,7 @@ def drawn_sources(repo: AnalyticsRepository, df: pl.DataFrame) -> list[Source]:
 
 
 def table_source(repo: AnalyticsRepository, table_id: Optional[str]) -> Optional[Source]:
-    """The source of one table (the Table Explorer's)."""
+    """The source of one table (Trends' As printed tab)."""
     found = _sources(repo, {table_id: None}) if table_id else []
     return found[0] if found else None
 
@@ -172,7 +172,7 @@ class Document:
 
     @property
     def status_label(self) -> str:
-        """The status in words, for the Overview."""
+        """The status in words (shown by the retired Overview page; kept for callers that list PDFs)."""
         return {
             "verified": "Available: the same file the data was extracted from",
             "changed": "Available, but the file differs from the one the data was extracted from",
@@ -236,7 +236,7 @@ class SourceLibrary:
             elif not r.get("sha256"):
                 status = "unverified"
             elif not verify:
-                status = "unchecked"  # fingerprint not computed (cheap listing); the Overview checks it
+                status = "unchecked"  # fingerprint not computed (cheap listing); documents(verify=True) checks it
             else:
                 status = "verified" if self._sha256(path) == r["sha256"] else "changed"
             docs.append(Document(r["report_id"], r["report_id"], r["fiscal_year"], r.get("title") or r["report_id"], r["source_file"] or "",

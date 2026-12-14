@@ -1,10 +1,10 @@
 # Developing ChallengeX Analytics
 
 A guide for anyone, human or AI agent, who changes this app: how it's put together, what each kind of change touches,
-which parts are plug-and-play, and the checklists that keep it secure and green. Written from the code on 2026-11-23.
+which parts are plug-and-play, and the checklists that keep it secure and green. Checked against the code on 2026-12-14.
 
-`CLAUDE.md` is the short map and the rules. This is the long version. `README.md` is for operators.
-`docs/SECURITY_MODEL.md` and `docs/AI_ASSISTANT.md` go deeper on security and AI.
+`CLAUDE.md` is the short map and the rules. This is the long version. `README.md` is for operators (pages, settings, backups).
+`docs/SECURITY_MODEL.md` and `docs/AI_ASSISTANT.md` go deeper on security and AI; `understanding_tables.md` explains the data.
 
 **Keep it current:** when you add an extension point, change what a change affects, or find a new gotcha, update this file
 in the same commit.
@@ -17,7 +17,9 @@ in the same commit.
 2. [Architecture in one picture](#2-architecture-in-one-picture)
 3. [The layers and their rules](#3-the-layers-and-their-rules)
 4. [Plug-and-play: what you can add without touching the core](#4-plug-and-play-what-you-can-add-without-touching-the-core)
-5. [Recipes](#5-recipes)
+5. [Recipes](#5-recipes): 5.1 a page · 5.2 a query · 5.3 a setting · 5.4 a forecast formula · 5.5 an AI provider or tool ·
+   5.6 a change-request operation · 5.7 a schema change · 5.8 sub-page tabs · 5.9 sources · 5.10 the Report Library ·
+   5.11 the Graphs tab · 5.12 linked tables · 5.13 the Dashboard and Insights · 5.14 Outlook, What if, Make a graph
 6. [Impact map: if you change X, it affects Y](#6-impact-map-if-you-change-x-it-affects-y)
 7. [Data model and versions](#7-data-model-and-versions)
 8. [Conventions](#8-conventions)
@@ -44,7 +46,7 @@ USE_MOCK_DB=true .venv/Scripts/python.exe app.py            # synthetic data, ht
 .\start.bat [mock] [nollm]  /  .\stop.bat  /  .\restart.bat # background server on Windows (logs/app.*.log)
 
 # Check
-.venv/Scripts/python.exe -m unittest discover -s tests      # 450+ tests, ~2.5 min, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # 479 tests, ~3.5 min, must stay green
 .venv/Scripts/python.exe scripts/docstring_check.py         # public code without a docstring
 .venv/Scripts/python.exe scripts/callback_fuzz.py 2>/dev/null  # every callback sent junk of each type (root, viewer, analyst): none may 500
 .venv/Scripts/python.exe scripts/csp_check.py               # with serve_check running: CSP, fonts, third-party requests, storage cleared at sign-out
@@ -59,7 +61,44 @@ USE_MOCK_DB=true .venv/Scripts/python.exe app.py            # synthetic data, ht
 
 Expected test noise: "Failed sign-in for ..." lines from the throttle tests.
 
-Settings live in `.env` (copy `.env.example`); every one is a field on `dashboard/config.py:Settings`.
+Settings live in `.env` (copy `.env.example`); most are fields on `dashboard/config.py:Settings`, and a few AI limits are read where
+they're used (`ai/agent.py`, `ai/providers.py`, `dashboard/ai_chat.py`, `dashboard/whatif_view.py`, `utils/jobs.py`). README's
+Configuration section lists every one.
+
+### Every script
+
+Run them from the project root with the venv's Python. "serve_check" means `scripts/serve_check.py` running in another terminal
+(mock data and throwaway accounts on :8061; `--live` serves a throwaway copy of the real data). Browser checks need Chrome or Edge.
+Output that isn't a report goes to `screenshots/` (gitignored).
+
+| Script | What it does | Needs |
+|---|---|---|
+| `serve_check.py` | Serves the dashboard for visual checks: mock (or `--live`) data, one throwaway account per role (password `check-pass-1`), sample requests and My files | — |
+| `seed_accounts.py` | Makes one account per role in the real `users.db` and writes their sign-ins to `accounts.txt` (gitignored) | — |
+| `app-control.ps1` | Starts, stops or checks the background server and the local AI model (behind `start.bat` / `stop.bat` / `restart.bat`) | Windows |
+| `docstring_check.py` | Lists modules, classes and public functions without a docstring; exits 1 if any | — |
+| `callback_fuzz.py` | Sends every callback junk of each wrong type as root, a viewer and an analyst; lists any that answer 500 | — |
+| `csp_check.py` | Every page in headless Chrome: CSP violations, self-hosted fonts, no requests to other sites, storage cleared at sign-out | serve_check, Chrome |
+| `browser_exposure_check.py` | Prints what a browser receives: the decoded cookie, headers, the callback map, what answers without a session | — |
+| `subpages_check.py` | Clicks through every page's tabs in Chrome (`--flows` adds the tab-linked interactions); per-tab screenshots | serve_check, Chrome |
+| `screenshots.py` | Screenshots every main page as different accounts | serve_check, Chrome |
+| `printed_follow_check.py` | Trends' As printed tab follows the Over time pick, and PDFs open at 100% | serve_check `--live`, Chrome |
+| `same_tab_check.py` | Links in Trends' tables open in the same tab | serve_check `--live`, Chrome |
+| `pick_reload_probe.py` | A full page load with an older pick in session storage still opens the table named in the address (§10) | serve_check `--live`, Chrome |
+| `assistant_trial.py` | Runs a couple of tasks through the configured model on mock data, printing each step | an AI model |
+| `assistant_eval.py` | The assistant's test set: real questions with known answers on the real data, graded and timed (`logs/assistant_eval/`) | an AI model, real data |
+| `ai_feedback.py` | Turns people's 👍 / 👎 ratings into candidate cases for `assistant_eval.py` | the activity log |
+| `ai_features_check.py` | Drives the AI chat in Chrome against the real model: streaming, source links, follow-ups, Stop, Save, explain mode | serve_check, an AI model, Chrome |
+| `scan_report_text.py` | Checks the report PDFs' text against the AI safeguard's patterns, page by page (no lock pattern may match) | the PDFs |
+| `table_inventory.py` | Ranks every table title by the years it covers; writes `docs/table_inventory.md` | real data |
+| `link_finder.py` | Suggests which older tables a newer report's series continue (for `models/table_links.py`) | real data |
+| `check_links.py` | Checks every linked table against the data: what each link found and how well it agrees | real data |
+| `merge_split_tables.py` | One-off, already applied as data version 2: joined tables the extraction split into pieces. Kept for the record | — |
+| `build_report_template.py` | Rebuilds the Word/Excel report templates and the example PDF, and proves they extract | LibreOffice |
+| `build_textures.py` | Regenerates the marble, bronze and granite textures in `dashboard/assets/textures/` | — |
+| `build_welcome_map.py` | Rebuilds the retired Welcome page's map art (downloads public map data into `data/welcome_cache/`) | network |
+| `fetch_fonts.py` | Downloads the two self-hosted web fonts into `dashboard/assets/fonts/` | network |
+| `fetch_pdfjs.py` | Downloads PDF.js (pinned version and SHA-256) into `dashboard/static/pdfjs/` and configures it | network |
 
 ---
 
@@ -112,7 +151,8 @@ cache warm-up. Read its docstring before reordering anything.
 | Dev tools | `scripts/` | anything | Ship in the app | Screenshots, seeding, inventories, checks |
 
 **Server-side state** lives on objects in `app.server.extensions` (`cx_data`, `cx_repo`, `cx_users`, `cx_audit`,
-`cx_library`, `cx_uploads`, `cx_settings`, `cx_google`, `cx_drive`, `cx_turns`), never in module globals. The sign-in
+`cx_library`, `cx_documents`, `cx_sources`, `cx_insights`, `cx_layouts`, `cx_imports`, `cx_uploads`, `cx_proposals`,
+`cx_settings`, `cx_google`, `cx_drive`, `cx_turns`; `dashboard/state.py` has an accessor for each), never in module globals. The sign-in
 throttles count in `data/users.db` (`auth._Failures`), so every process shares them. Documented exceptions: `_page_opened` (audit noise filter), the job pool (`utils/jobs.py`), assistant runs (`ai/agent.py:_runs`),
 the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 
@@ -152,7 +192,7 @@ the AI provider (`ai/providers.py:_current`) and Google's JWKS cache.
 | **"Save to My files" on a chart** | Low | `library_view.save_button(prefix)` + `register_save_chart(...)` | My files (reopens as a live chart) |
 | **A Graphs tab on a page that picks a table** | Low | `table_graphs.gallery(prefix)` in a `Subpage`, and `table_graphs.register(app, repo, prefix, inputs, load, page=, name=)` with a `load` that returns `Loaded(from_cells(repo.get_chart_cells(...)), mode)` (section 5.11) | The big graph and its cards, the source line, Save to My files, the page's permission |
 | **Something the AI pop-up knows about a page** | Low | Add the picker's session-storage key to `PICKS` in `dashboard/ai_chat.py` and `assets/aio.js`, and a branch in `ai_chat.read_context` that resolves it against the data (never trust the value) | The page summary sent to the model with every pop-up question |
-| **A page the assistant can open for the user** | Low | An entry in `dashboard/assistant.py:OPEN_VIEW_PAGES`; if it takes a table, read `pick` in its layout and apply it on the first call only (see `pages/tables.py:table_catalog`) | `open_view` buttons |
+| **A page the assistant can open for the user** | Low | An entry in `dashboard/assistant.py:OPEN_VIEW_PAGES`; if it takes a table, read `pick` in its layout and apply it on the first call only (see `dashboard/printed_tables.py:table_catalog`) | `open_view` buttons |
 | **An assistant test case** | None | A `Case` in `scripts/assistant_eval.py:CASES` (question, expected numbers/words/tools); `scripts/ai_feedback.py` lists thumbs-down answers worth turning into cases | The test set run before and after AI changes |
 | **A follow-up suggestion** | None | A rule in `dashboard/assistant.py:followups` (which tools ran → which question) | The buttons under the last reply |
 | **A link from a renamed or re-measured table to its history** | Low | A `Link` in `models/table_links.py:LINKS` (the newer table's title_key, row and column, and a `From` per place older reports printed it, with its conversion); `scripts/link_finder.py` suggests them by matching values, `scripts/check_links.py` checks them (section 5.12) | Trends, the Category tracker, Topics, title-wide table graphs, sources, Data Quality → Revisions, the report importer's checks |
@@ -181,7 +221,7 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
    PATH = "/my-page"
    NAME = "My page"
    ICON = "◇"
-   SECTION = "Analyst workspace"   # Explore | AI | Analyst workspace | Data changes | Administration
+   SECTION = "Workspace"           # Explore | AI | Workspace (the default) | Data changes | Administration (pages/__init__.py:SECTIONS)
    PERMISSION = "workspace"        # explore | workspace | ai | contribute | review | manage_users | audit ...
 
    def layout(tab: str = "", **_kwargs) -> html.Div:
@@ -214,6 +254,97 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
 6. Add a role test in `tests/test_auth.py`: the page and its callbacks are refused below its permission.
 7. Run `scripts/subpages_check.py` (and `scripts/csp_check.py` if the page has anything unusual in the browser).
 
+### 5.2 Add a query
+
+Add a method to `AnalyticsRepository` (`models/repository.py`): bind values with `?`, query `v_hds_values` for anything
+year-based, keep "newest edition wins" (`QUALIFY row_number() ... = 1`), return Polars. Results are cached by
+(SQL, params) and the cache clears on every version switch. Pages call the method; they never touch DuckDB.
+
+### 5.3 Add a setting
+
+Field on `Settings` with its env var and default (use `_env_bool` / `_env_int`), a commented line in `.env.example`, and a
+row in README's configuration table if operators need it. Tests build settings with `dataclasses.replace(Settings(), ...)`.
+
+### 5.4 Add a forecast formula
+
+Write `_my_formula(x, y) -> Fitted` next to the others in `models/forecast.py` (it must estimate its numbers from the
+series and explain them for the working panel), register `Formula("key", "Label", "One-line assumption.", _my_formula)`
+in `FORMULAS`, and add the key to `_PREFERENCE` (simpler formulas first, they win ties). Add tests in
+`tests/test_forecast.py`. Everything else (auto selection, back-test table, PDFs, the assistant) picks it up.
+
+### 5.5 Add an AI provider or assistant tool
+
+See `docs/AI_ASSISTANT.md` §10. A tool that changes anything needs an action in `guard.ACTIONS` and `self._require(...)`, and makes
+requests only through `_save`. `_require` records a refusal in the chat's turn record (`_asked`, `guard.TurnLog`), so the user's
+"yes" can confirm it; a refusal of your own (as `_request_action` does for an unnamed request number) should call `self._asked(what)`
+with a plain description written by code (never the model's words) for the same reason. Requests go through `_save`, which prepares them for the user's Save / Submit button (never create one directly). A tool that reads
+published values should return `cites` (`verify.cite`), so the year/row check and the "Printed in:" links cover it.
+
+Gotcha: the chat log is drawn twice (the AI assistant page and the pop-up), so any button inside it needs a pattern id with
+`"where": "page" | "aio"` (see `ai_chat._rating`, `_proposal_card`) and a shell callback in `ai_chat.register` that checks the
+account itself. Message positions in those ids come from session storage: re-check them on the server.
+
+### 5.6 Add a change-request operation (not plug-and-play)
+
+1. Builder function and docstring entry in `models/changes.py`; add to `OP_LABELS`.
+2. `describe`, `kind_of`, `table_id_of` if relevant.
+3. `check` / a `_check_*` function: what the author and reviewer should see; mark blocking problems.
+4. `apply` → an `_apply_*` that writes **only to the connection it's given** (the copy) and tags rows with `change_id`.
+5. Preview in `dashboard/change_view.py` so reviewers can see it.
+6. Tests in `tests/test_changes.py`: apply, conflict, check, publish and rollback.
+
+### 5.7 Add a schema change
+
+Add idempotent DDL to `VERSIONING_SQL` in `models/schema.py` (`CREATE ... IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`).
+It runs on the **copy** at the next publish (`DataVersions.publish` → `migrate`), not on the live read-only file. Until
+then, the repository must cope with the column or table being missing (or publish a change to carry the migration).
+Update `utils/mock_data.py` so mock mode has it too.
+
+### 5.8 Sub-page tabs
+
+Every page (except the AI assistant) puts a tab bar under a short header: `components.subpages(group, [Subpage(key,
+label, content, badge=None), ...], tab, steps=False)`. How it works and the rules:
+
+- **All tabs' content is in the layout from the start, only hidden.** Component ids, callbacks and what people picked survive
+  switching tabs, and callbacks don't know or care which tab is open. Don't move a component into a tab that isn't always drawn.
+- **One clientside callback switches every page's tabs** (`layout.register_shell_callbacks`, `assets/subpages.js`), by the
+  pattern-matching ids `{"type": "cx-tab" | "cx-panel" | "cx-goto", "group": <page>, "tab": <key>}`. It keeps `?tab=<key>` in
+  the address bar (the first tab leaves it out) and resizes charts in a newly shown panel.
+- **The page reads the tab from its layout's `tab` keyword.** It's untrusted: `subpages` only ever compares it with the keys
+  it was given, and an unknown key opens the first tab.
+- **Role-dependent tabs:** pass `None` instead of a `Subpage` (e.g. Roll back for non-root); the tab and its components aren't
+  drawn at all. If another callback outputs to a component inside a role-dependent tab, render a hidden placeholder with that
+  id for the other roles (see Requests' `req-badge-review`).
+- **Switching tabs from a server callback:** output `subpage_tab_id(group, key)`'s `n_clicks` = `bump_clicks(current)` (the
+  Category tracker row click and Add data's step 2 do this).
+- **Context lines:** a tab that shows results of choices made on another tab starts with `context_line(id)`, filled with
+  `showing(title, detail, ...)`.
+- **Steps:** `steps=True` numbers the tabs; end each step with `step_nav(group, here, back=..., next_=...)`.
+- **Shared content under several tabs** (Topics' All, Requests' three lists): marker panels plus a CSS rule in
+  `assets/subpages.css`; prefer separate content per tab unless it would be drawn twice.
+- **Badges:** `Subpage(..., badge="<id>")` draws an empty count a callback fills (`To review`, `Locked`).
+- **About tabs start with "How <page> works"**: `components.how_it_works([(heading, text), ...], page=...)`, numbered steps that
+  start folded. Write it about *using* the page (what you can click, choose or type, and what you get back), with the controls'
+  on-screen names; describe tables generally, not by name. Shared controls use the shared sentences (`PICK_ONE`, `PICK_MANY`,
+  `CTRL_K`, `CHART_TYPE`, `CHART_HOVER`, `SAVE_CHART`, `SORT_TABLE`, `OPEN_PAGE` in `components.py`). **When you change a page's
+  controls, labels or outputs, update its steps in the same change.** The page's own background ("About …" card) follows it.
+  `tests/test_subpages.py` checks every About tab has the card, first, folded.
+
+### 5.9 Show where a view's numbers come from
+
+Any view that shows table data shows its sources (a rule in `CLAUDE.md`):
+
+1. Find the printed tables with `models.sources`: `series_sources(repo, title_key, rows, measure, filters)` for a Trends
+   series (the same values the chart uses), `category_sources` for every printing in one measure,
+   `stitched_sources(repo, df)` for a Topics graph (`iv.compute` already fills `view.sources`), `table_source(repo, table_id)` for one table.
+2. Render them with `dashboard.sources_view`: `sources_list(sources, available)` (newest first, long lists fold) on the numbers
+   tab, `source_line(sources, available, "<where the list is>")` under the chart, `markdown_pdf_link(...)` for a DataTable cell
+   (`components.data_table` already gives every table `markdown_options={"link_target": "_self", "html": False}`, so the
+   link stays in this tab; a table built another way needs the same). `available = source_library().available()`.
+3. Links go to `pdf_href(report_id, page)` (opens at the page) or `pdf_href(report_id, download=True)`; never build a file path.
+4. Page numbers are positions in the PDF file (1-based), as recorded at extraction (`hds_tables.page_start`/`page_end`), which is
+   what `#page=N` opens; they're not the page numbers printed on the paper.
+
 ### 5.10 The Report Library, the import pipeline and the viewer
 
 - **Documents** (`models/documents.py`): `DocumentStore.publish/mark_reviewed/remove/restore/delete` each take the acting
@@ -232,8 +363,8 @@ role, schema changes, anything in the request pipeline (security, auth, sync), t
   dependency), the Excel template with openpyxl, exports both with LibreOffice, and fails unless every example table extracts
   with its units, groups and values; the Word template was also checked through Microsoft Word's own PDF export. If the
   extraction's rules change (`etl/pdf_tables.py`, `etl/normalize.py`), update `RULES` and rebuild.
-- **Editing documents** isn't built yet: **TipTap** (an open-source, self-hosted rich-text editor) is the chosen direction for
-  write-ups and memos, discussed next. Cloud editing (Microsoft 365 / Google Workspace) can be added later behind the same
+- **Editing documents** isn't built: **TipTap** (an open-source, self-hosted rich-text editor) was the chosen direction for
+  write-ups and memos, and is on hold. Cloud editing (Microsoft 365 / Google Workspace) can be added later behind the same
   "the dashboard keeps the file and the permissions, the editor borrows it" idea; nothing here assumes a cloud provider.
 
 ### 5.11 The Graphs tab (a whole table as a set of graphs)
@@ -365,97 +496,6 @@ and rows and saves a **draft** `put_indicator` request. Graphs aren't edited any
 "Propose retiring this graph" (`remove_indicator`, draft, `contribute` checked in the callback). Old graph drafts in My files are
 kept (kind `graph`) but no longer open anywhere.
 
-### 5.9 Show where a view's numbers come from
-
-Any view that shows table data shows its sources (a rule in `CLAUDE.md`):
-
-1. Find the printed tables with `models.sources`: `series_sources(repo, title_key, rows, measure, filters)` for a Trends
-   series (the same values the chart uses), `category_sources` for every printing in one measure,
-   `stitched_sources(repo, df)` for a Topics graph (`iv.compute` already fills `view.sources`), `table_source(repo, table_id)` for one table.
-2. Render them with `dashboard.sources_view`: `sources_list(sources, available)` (newest first, long lists fold) on the numbers
-   tab, `source_line(sources, available, "<where the list is>")` under the chart, `markdown_pdf_link(...)` for a DataTable cell
-   (`components.data_table` already gives every table `markdown_options={"link_target": "_self", "html": False}`, so the
-   link stays in this tab; a table built another way needs the same). `available = source_library().available()`.
-3. Links go to `pdf_href(report_id, page)` (opens at the page) or `pdf_href(report_id, download=True)`; never build a file path.
-4. Page numbers are positions in the PDF file (1-based), as recorded at extraction (`hds_tables.page_start`/`page_end`), which is
-   what `#page=N` opens; they're not the page numbers printed on the paper.
-
-### 5.8 Sub-page tabs
-
-Every page (except the AI assistant) puts a tab bar under a short header: `components.subpages(group, [Subpage(key,
-label, content, badge=None), ...], tab, steps=False)`. How it works and the rules:
-
-- **All tabs' content is in the layout from the start, only hidden.** Component ids, callbacks and what people picked survive
-  switching tabs, and callbacks don't know or care which tab is open. Don't move a component into a tab that isn't always drawn.
-- **One clientside callback switches every page's tabs** (`layout.register_shell_callbacks`, `assets/subpages.js`), by the
-  pattern-matching ids `{"type": "cx-tab" | "cx-panel" | "cx-goto", "group": <page>, "tab": <key>}`. It keeps `?tab=<key>` in
-  the address bar (the first tab leaves it out) and resizes charts in a newly shown panel.
-- **The page reads the tab from its layout's `tab` keyword.** It's untrusted: `subpages` only ever compares it with the keys
-  it was given, and an unknown key opens the first tab.
-- **Role-dependent tabs:** pass `None` instead of a `Subpage` (e.g. Roll back for non-root); the tab and its components aren't
-  drawn at all. If another callback outputs to a component inside a role-dependent tab, render a hidden placeholder with that
-  id for the other roles (see Requests' `req-badge-review`).
-- **Switching tabs from a server callback:** output `subpage_tab_id(group, key)`'s `n_clicks` = `bump_clicks(current)` (the
-  Category tracker row click and Add data's step 2 do this).
-- **Context lines:** a tab that shows results of choices made on another tab starts with `context_line(id)`, filled with
-  `showing(title, detail, ...)`.
-- **Steps:** `steps=True` numbers the tabs; end each step with `step_nav(group, here, back=..., next_=...)`.
-- **Shared content under several tabs** (Topics' All, Requests' three lists): marker panels plus a CSS rule in
-  `assets/subpages.css`; prefer separate content per tab unless it would be drawn twice.
-- **Badges:** `Subpage(..., badge="<id>")` draws an empty count a callback fills (`To review`, `Locked`).
-- **About tabs start with "How <page> works"**: `components.how_it_works([(heading, text), ...], page=...)`, numbered steps that
-  start folded. Write it about *using* the page (what you can click, choose or type, and what you get back), with the controls'
-  on-screen names; describe tables generally, not by name. Shared controls use the shared sentences (`PICK_ONE`, `PICK_MANY`,
-  `CTRL_K`, `CHART_TYPE`, `CHART_HOVER`, `SAVE_CHART`, `SORT_TABLE`, `OPEN_PAGE` in `components.py`). **When you change a page's
-  controls, labels or outputs, update its steps in the same change.** The page's own background ("About …" card) follows it.
-  `tests/test_subpages.py` checks every About tab has the card, first, folded.
-
-### 5.2 Add a query
-
-Add a method to `AnalyticsRepository` (`models/repository.py`): bind values with `?`, query `v_hds_values` for anything
-year-based, keep "newest edition wins" (`QUALIFY row_number() ... = 1`), return Polars. Results are cached by
-(SQL, params) and the cache clears on every version switch. Pages call the method; they never touch DuckDB.
-
-### 5.3 Add a setting
-
-Field on `Settings` with its env var and default (use `_env_bool` / `_env_int`), a commented line in `.env.example`, and a
-row in README's configuration table if operators need it. Tests build settings with `dataclasses.replace(Settings(), ...)`.
-
-### 5.4 Add a forecast formula
-
-Write `_my_formula(x, y) -> Fitted` next to the others in `models/forecast.py` (it must estimate its numbers from the
-series and explain them for the working panel), register `Formula("key", "Label", "One-line assumption.", _my_formula)`
-in `FORMULAS`, and add the key to `_PREFERENCE` (simpler formulas first, they win ties). Add tests in
-`tests/test_forecast.py`. Everything else (auto selection, back-test table, PDFs, the assistant) picks it up.
-
-### 5.5 Add an AI provider or assistant tool
-
-See `docs/AI_ASSISTANT.md` §10. A tool that changes anything needs an action in `guard.ACTIONS` and `self._require(...)`, and makes
-requests only through `_save`. `_require` records a refusal in the chat's turn record (`_asked`, `guard.TurnLog`), so the user's
-"yes" can confirm it; a refusal of your own (as `_request_action` does for an unnamed request number) should call `self._asked(what)`
-with a plain description written by code (never the model's words) for the same reason. Requests go through `_save`, which prepares them for the user's Save / Submit button (never create one directly). A tool that reads
-published values should return `cites` (`verify.cite`), so the year/row check and the "Printed in:" links cover it.
-
-Gotcha: the chat log is drawn twice (the AI assistant page and the pop-up), so any button inside it needs a pattern id with
-`"where": "page" | "aio"` (see `ai_chat._rating`, `_proposal_card`) and a shell callback in `ai_chat.register` that checks the
-account itself. Message positions in those ids come from session storage: re-check them on the server.
-
-### 5.6 Add a change-request operation (not plug-and-play)
-
-1. Builder function and docstring entry in `models/changes.py`; add to `OP_LABELS`.
-2. `describe`, `kind_of`, `table_id_of` if relevant.
-3. `check` / a `_check_*` function: what the author and reviewer should see; mark blocking problems.
-4. `apply` → an `_apply_*` that writes **only to the connection it's given** (the copy) and tags rows with `change_id`.
-5. Preview in `dashboard/change_view.py` so reviewers can see it.
-6. Tests in `tests/test_changes.py`: apply, conflict, check, publish and rollback.
-
-### 5.7 Add a schema change
-
-Add idempotent DDL to `VERSIONING_SQL` in `models/schema.py` (`CREATE ... IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`).
-It runs on the **copy** at the next publish (`DataVersions.publish` → `migrate`), not on the live read-only file. Until
-then, the repository must cope with the column or table being missing (or publish a change to carry the migration).
-Update `utils/mock_data.py` so mock mode has it too.
-
 ---
 
 ## 6. Impact map: if you change X, it affects Y
@@ -557,8 +597,12 @@ Update `utils/mock_data.py` so mock mode has it too.
 | Test file | Area |
 |---|---|
 | `test_smoke.py` | Cache, DuckDB manager, repository queries, routes, every page layout builds, every callback executes |
+| `test_dashboard_page.py`, `test_outlook.py` | The Dashboard: cards, each person's layout and its validation, the metrics; the Outlook's classes, What if scenarios, Make a graph |
+| `test_trends.py`, `test_insights.py`, `test_table_graphs.py` | Trends (old addresses redirect, Forecast switch, tracker); the Insights scan and ranking; the Graphs galleries |
+| `test_table_links.py` | Linked tables: conversions, household counts, year repair, sources of carried-over values, threads sharing the relations |
 | `test_auth.py`, `test_security.py`, `test_google.py` | Sign-in, permissions, hardening, Google |
-| `test_assistant.py`, `test_ai_lock.py`, `test_guard.py`, `test_ai.py`, `test_reports.py` | AI |
+| `test_assistant.py`, `test_ai_upgrade.py`, `test_ai_features.py` | The assistant: the agent loop and tools, native tool calling, the number check, streaming, Stop, follow-ups, ratings, the pop-up and explain mode |
+| `test_ai_lock.py`, `test_guard.py`, `test_ai.py`, `test_reports.py` | The injection lock and guard, providers and write-ups, PDF reports |
 | `test_changes.py` | Requests, publishing, rollback, uploads, sheet scan |
 | `test_indicators.py`, `test_forecast.py`, `test_forecast_explain.py`, `test_chart_types.py` | Topics, forecasts, charts |
 | `test_library.py` | My files |
@@ -607,7 +651,8 @@ Update `utils/mock_data.py` so mock mode has it too.
   a new inline `<script>` in any response gets no hash and doesn't run (a warning is logged). Put JavaScript in `assets/`.
 - **The app holds `data/` files open**: stop it (`.\stop.bat`) before replacing database files.
 - **Logs:** `logs/audit.log` is the activity log's appended text copy (rotated daily); `logs/app.*.log` are console output, overwritten on each start.
-- **Start-up deletes old files:** upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS`, and sessions ended over 30 days ago.
+- **Start-up deletes old files:** sessions ended over 30 days ago, and, when `UPLOADS_RETENTION_DAYS` is above 0 (the default, 0,
+  keeps them), upload copies and AI chat folders older than that. My files are never pruned.
 - **The sign-in cookie** is `cx_session` over HTTP and `__Host-cx_session` with `SESSION_COOKIE_SECURE=true`; scripts that set it by hand (`screenshots.py`, `csp_check.py`) assume HTTP.
 - **Session storage is wiped at sign-out** (and on the sign-in page): don't keep anything there that must survive signing out.
 - **Mock mode writes stand-in PDFs** (`utils/mock_data.write_mock_pdfs`) into its temp folder, so source links work there; live mode
@@ -663,6 +708,7 @@ Update `utils/mock_data.py` so mock mode has it too.
 - Don't add dependencies without pinning an exact version in `requirements.txt` and saying why in a comment there.
 - Never weaken a control to make a test pass. If a test encodes a security rule, the rule wins.
 - Don't touch real data in `data/`; use mock mode or `scripts/serve_check.py`.
-- Keep generated scripts in `scripts/` and screenshots in `screenshots/` (gitignored).
+- Keep generated scripts in `scripts/` and screenshots in `screenshots/` (gitignored). The repo is shared with the USPS: don't
+  commit presentation decks, personal notes or screenshots.
 - When you change how security or AI works, update `docs/SECURITY_MODEL.md` (and its change log) or
   `docs/AI_ASSISTANT.md` in the same change.

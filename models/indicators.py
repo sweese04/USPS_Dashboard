@@ -12,7 +12,7 @@ here lists only the newest names; `load` passes each value's `link_how` through.
 
 The definitions below are the seed: version 1 of the published data stores them
 in `hds_indicators`, and from then on the Topics pages read that table
-(`catalog`), so graphs people build in the Graph builder and reviewers approve
+(`catalog`), so graphs people propose (Make a graph, the AI assistant) and reviewers approve
 appear next to these. A line can also come from its own tables (`title_keys`), or
 combine other lines of the graph (`op` over `of`: sum, difference, ratio, share).
 
@@ -73,7 +73,7 @@ class Indicator:
     note: str = ""                  # caveat shown on the indicator's page
     measures: tuple[str, ...] = field(default=(VALUE_MEASURE,))
     display: str = "chart"          # how the Topics card shows it: "chart" or "table"
-    author: str = ""                # who built it in the Graph builder ("" for the seed graphs)
+    author: str = ""                # who proposed it (Make a graph or the AI assistant; "" for the seed graphs)
 
     @property
     def shown_lines(self) -> tuple[Line, ...]:
@@ -454,7 +454,7 @@ INDICATORS: tuple[Indicator, ...] = (
 )
 
 # The longer explanation on each built-in graph's own page ("About this graph"): what it measures, why it was
-# chosen, and how to read it. Keyed by indicator id; graphs built in the Graph builder have none (their question
+# chosen, and how to read it. Keyed by indicator id; graphs people proposed have none (their question
 # and note are all the explanation they carry). Plain paragraphs, shown as written.
 ABOUT: dict[str, dict[str, str]] = {
     "mail-by-market": {

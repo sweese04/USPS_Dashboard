@@ -1,4 +1,4 @@
-"""Shared pieces of the pages that make and review change requests (Add data, Graph builder, Requests)."""
+"""Shared pieces of the pages that make and review change requests (Add data, Make a graph, Requests)."""
 from __future__ import annotations
 
 from typing import Optional

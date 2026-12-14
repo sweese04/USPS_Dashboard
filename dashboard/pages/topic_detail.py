@@ -139,7 +139,7 @@ def layout(indicator_id: str = None, tab: str = "", **_kwargs) -> html.Div:
             ),
             subtitle="A report of this graph as you've set it up: the lines and chart type chosen under Trend, the forecast and its "
                      "working if it's on, the numbers, the sources with their report pages, and the write-up above. A copy kept in My "
-                     "files can be downloaded again at any time, there or from the PDF library on the Overview page.",
+                     "files can be downloaded again at any time from My files.",
         ),
     ]
     return html.Div(
@@ -372,7 +372,7 @@ def _register_main(app: Dash, repo: AnalyticsRepository) -> None:
         audit("download report", category="report", target=filename, detail={"topic": view.indicator.id, "lines": lines, "forecast": bool(forecast_on)})
         pages = page_count(pdf)
         status = [html.Span(f"Downloaded {filename} ({pages} page{'s' if pages != 1 else ''}). Check your browser's downloads.")]
-        if "save" in (save or []):  # kept, so it can be downloaded again any time (My files, or Overview's PDF library)
+        if "save" in (save or []):  # kept, so it can be downloaded again any time from My files
             try:
                 item = library().save_bytes(current_user(), "report", f"{view.indicator.title} ({time.strftime('%Y-%m-%d')})", pdf,
                                             meta={"indicators": [view.indicator.id], "lines": lines, "forecast": bool(forecast_on),

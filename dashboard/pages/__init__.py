@@ -14,7 +14,7 @@ app factory rather than auto-discovered, so import order and dependencies
 stay obvious.
 
 `welcome` (the glass-map lobby that used to sit at `/`) is kept in the package but left out of PAGES:
-sign-in and `/` now open Topics directly (`dashboard.auth.HOME`).
+sign-in and `/` now open the Dashboard (`dashboard.auth.HOME`), whose Topics tab holds the old Topics page.
 """
 from dashboard.pages import (
     account, add_data, assistant, audit, builder, dashboard, files, quality, report_library, reports, requests, topic_detail, trends, users,

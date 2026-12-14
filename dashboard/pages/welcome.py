@@ -23,8 +23,8 @@ ICON = "◇"
 SECTION = "Explore"
 PERMISSION = "explore"
 
-# Where the entrance lands: Topics is the home page (every role can open it). The Overview stays in the
-# Analyst workspace section of the sidebar.
+# Where the entrance lands. The page is retired (see dashboard/pages/__init__.py); /topics now redirects to the Dashboard's
+# Topics tab, so re-enabling the lobby still lands somewhere every role can open.
 ENTER_HREF = "/topics"
 SLAB_LAYERS = 14  # stacked copies of the land shape that make the glass edge
 

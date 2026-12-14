@@ -9,7 +9,7 @@ matching; the person adding the data confirms them.
 - `row_renames`: incoming row names that aren't published under that title,
   with the closest published name.
 - `similar_titles`: other titles of the same table (titles drift between
-  editions), for the Graph builder to stitch a line across them.
+  editions), so the assistant can stitch a Topics line across them.
 """
 from __future__ import annotations
 

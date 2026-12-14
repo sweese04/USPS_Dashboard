@@ -101,6 +101,8 @@ def _cover(title, sections, filters, generated, ai_label) -> str:
     ]
     if ai_label:
         facts.append(("Written summaries", f"Drafted by AI ({h.escape(ai_label)}); every number was checked against the data"))
+    # Every value is escaped here except "Written summaries", which was built above from fixed text and an already-escaped
+    # model label: escaping it again would print &amp;-style entities in the PDF. Escape anything new added to `facts`.
     rows = "".join(f"<tr><th>{h.escape(k)}</th><td>{h.escape(v) if k != 'Written summaries' else v}</td></tr>" for k, v in facts)
     return (
         "<section class='cover'>"

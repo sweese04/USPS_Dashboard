@@ -623,7 +623,7 @@ EXPLAINED = (
     ("Checking a number",
      "Every carried-over number keeps a link to the table and page it was printed on, and the \"Printed and converted\" "
      "tables show the printed number beside the value used and how it was worked out. The printed tables themselves (the "
-     "Table Explorer and the PDFs) are never changed."),
+     "As printed tab on Trends, and the PDFs) are never changed."),
 )
 
 

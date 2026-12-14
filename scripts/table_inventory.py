@@ -44,6 +44,7 @@ ORDER BY years DESC, editions DESC, values DESC
 
 
 def main() -> int:
+    """Rank every title in the live data version (or --db) and write the inventory to docs/table_inventory.md (or --out)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", type=Path, help="database file (default: the live data version)")
     parser.add_argument("--out", type=Path, default=ROOT / "docs" / "table_inventory.md")

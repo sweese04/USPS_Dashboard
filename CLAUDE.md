@@ -9,6 +9,9 @@ the operator's guide. This file is the map for changing the code; the long versi
 - `docs/AI_ASSISTANT.md`: the AI features, tools, safeguards, how to extend them, and the improvement roadmap
 - `docs/DEVELOPMENT.md`: architecture, plug-and-play extension points, impact map, recipes, checklists
 - `docs/SECURITY.md`: the dated 2026-10-28 audit (CWE/ATT&CK mapping); a snapshot, not updated
+- `docs/GOOGLE_SETUP.md`: turning on Google sign-in and Drive saving
+- `understanding_tables.md`: the data itself: how the PDFs were read, the tables, how values join across reports, the forecasts
+- `docs/table_inventory.md`: every table title ranked by how many years it covers (generated: `scripts/table_inventory.py`)
 
 **Keep them current:** a change to how security is handled updates `docs/SECURITY_MODEL.md` (the relevant section
 and a change-log line) in the same commit; a change to an AI feature, tool, provider or limit updates
@@ -20,7 +23,7 @@ The venv is a **Windows** venv (`.venv/Scripts/python.exe`). From WSL, call it d
 WSL's own `python3` doesn't have the dependencies.
 
 ```bash
-.venv/Scripts/python.exe -m unittest discover -s tests      # ~2.5 min, 450+ tests, must stay green
+.venv/Scripts/python.exe -m unittest discover -s tests      # ~3.5 min, 479 tests, must stay green
 USE_MOCK_DB=true .venv/Scripts/python.exe app.py           # synthetic data, http://localhost:8050
 .venv/Scripts/python.exe scripts/serve_check.py            # mock data + throwaway accounts (password check-pass-1) on :8061
 .venv/Scripts/python.exe scripts/docstring_check.py        # public code without a docstring
@@ -42,9 +45,12 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `dashboard/auth.py` | Sign-in routes, session check per request, `can()`, `PermissionGatedApp`, `audit()` |
 | `dashboard/layout.py` | Shell: sidebar (an icon rail; » shows the names, `assets/nav.js`), slim top bar with Refresh data, version banner |
 | `dashboard/privacy.py` | The public privacy notice at `/privacy`, built from the running settings |
-| `dashboard/pages/*.py` | One module per page; registered in `dashboard/pages/__init__.py:PAGES` |
+| `dashboard/pages/*.py` | One module per page; registered in `dashboard/pages/__init__.py:PAGES`. Paths: `dashboard` /dashboard, `topic_detail` /topics/{id}, `trends` /trends, `report_library` /library, `viewer` /viewer, `assistant` /assistant, `files` /files, `reports` /reports, `quality` /quality, `requests` /requests, `builder` /builder, `add_data` /add-data, `versions` /versions, `users` /users, `audit` /audit, `account` /account. `welcome` is retired (left out of `PAGES`) |
 | `dashboard/state.py` | Store ids shared by pages, and accessors for server-side objects |
 | `dashboard/{indicator_view,charts,theme,components,report_pdf}.py` | Shared views, Plotly theme, PDF builder |
+| `dashboard/{change_view,forecast_explain,sparkline}.py` | A change request's preview and checks (Add data, Requests); the forecast-working panel; small trend graphs |
+| `dashboard/command_hub.py`, `assets/command_hub.js` | The searchable picker (Ctrl/Cmd+K) that stands in for long dropdowns |
+| `models/schema.py`, `models/table_guide.py` | The DuckDB schema and its idempotent migrations (`VERSIONING_SQL`); plain-English background for any table |
 | `dashboard/assistant.py` | The AI assistant's tools (run as the signed-in user): everything an Analyst can do, requests as drafts or submitted, **never** approve/publish |
 | `auth/users.py` | Roles, `PERMISSIONS`, `UserStore` (SQLite: accounts + server-side sessions) |
 | `auth/google.py`, `dashboard/google_auth.py` | Google sign-in (OIDC) and Drive saving; **off** until GOOGLE_CLIENT_ID/SECRET are set (docs/GOOGLE_SETUP.md) |
@@ -61,7 +67,7 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `models/forecast.py` | Pure-numpy forecasting formulas and back-testing |
 | `models/tabular.py`, `matching.py` | Reading uploads/pastes into a grid; matching to published tables |
 | `models/library.py` | **My files**: each user's private Drive-style storage (folders, reports, charts, graph drafts, sheets) |
-| `models/retention.py` | What goes when an account is deleted (`purge_account`), and pruning old uploads (`prune_uploads`) |
+| `models/retention.py` | What happens to an account's data when it is deleted (`retire_account`: My files and AI attachments to the GraveYard, Drive connection revoked, Dashboard layout forgotten), and pruning old uploads (`prune_uploads`) |
 | `models/documents.py`, `dashboard/pages/report_library.py` | The **Report Library**: published PDFs (annual: root only; user: anyone, marked ★ Unreviewed until a reviewer reads it) |
 | `models/report_template.py`, `dashboard/static/templates/` | The report template's rules, `check_pdf`/`check_bytes` (a dry run of the extraction with plain-language fixes), and the Word/Excel/example files (`scripts/build_report_template.py`) |
 | `models/report_import.py` | The extraction pipeline: a library PDF's tables (with pages) → a stored, fingerprinted extraction → a **draft** `import_report` change request |
@@ -74,9 +80,10 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 | `dashboard/ai_chat.py`, `assets/aio.*` | The AI chat shared by `/assistant` and the **pop-up on every page**: its stores live in the shell, page context, per-person limits, viewers' no-tools "explain" mode (Topics graph, the Dashboard's Outlook / Topics / My dashboard tabs, report page), and the in-log buttons (Stop, 👍/👎, Save / Submit) as pattern-id shell callbacks |
 | `models/report_text.py` | Report PDFs' text per page (cached) and word search, for the assistant's `read_report` and explain mode |
 | `utils/db.py` | `DuckDBManager` (per-thread cursors, `switch()`), `QueryCache` |
+| `utils/jobs.py`, `utils/chrome_pdf.py`, `utils/mock_data.py` | The 2-worker background pool (owner-checked results); printing HTML to PDF with headless Chrome/Edge; the synthetic dataset and stand-in PDFs for mock mode |
 | `utils/versions.py` | `DataVersions`: published DB files, `CURRENT` pointer, publish/rollback |
 | `etl/` | **Retired** PDF extraction (refuses to run once version history exists) |
-| `scripts/` | Dev tools: screenshots, seeding, inventory, docstring check |
+| `scripts/` | Dev tools: browser checks, screenshots, seeding, inventory, link finding, AI evaluation, docstring check (`docs/DEVELOPMENT.md` §1 lists every one) |
 
 ## How a request flows
 
@@ -182,6 +189,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 
 ## Gotchas
 
+- **This repo is shared with the USPS.** Commit the app, its tests, docs and dev tools only: no presentation decks, personal notes or
+  screenshots. `screenshots/` (written by the browser checks) and `data/insights/` (the Insights scan's cache) are gitignored.
 - The three SQLite stores (users, audit, workspace) run in WAL mode: expect `-wal`/`-shm`
   files next to them (gitignored: `data/users.db*`, `data/audit.db*`, `data/workspace.db*`).
 - `HOST` defaults to `0.0.0.0` (shared on the network, by design); `DEBUG=true` is refused
@@ -194,9 +203,9 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
   `signin.js`, which clears session storage) must check a marker on that page before acting.
 - The activity log's text copy is `logs/audit.log` (appended, rotated daily). `logs/app.*.log` are console output and are
   overwritten on each `start.bat`. Tests point `AUDIT_TEXT_LOG` at a temp folder (`tests/support.py:MOCK`).
-- Start-up deletes upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS` (default 365; My files are never touched).
+- Start-up deletes upload copies and AI chat folders older than `UPLOADS_RETENTION_DAYS`. The default, 0, keeps them forever; My files are never touched.
 - The GraveYard is a system account (`auth.users.GRAVEYARD_USERNAME`): disabled, not counted or listed, can't be changed; `UserStore.all()`
-  leaves it out. Uploads are kept forever by default (`UPLOADS_RETENTION_DAYS=0`).
+  leaves it out.
 - The report templates are generated (`scripts/build_report_template.py`): change `models/report_template.RULES` or the examples there,
   re-run it (it needs LibreOffice to export and check them), and commit the files. Keep the rules in step with `etl/pdf_tables.py`.
 - PDF.js lives in `dashboard/static/pdfjs/`, not `assets/` (Dash loads every asset into every page). Re-run `scripts/fetch_pdfjs.py` to upgrade.

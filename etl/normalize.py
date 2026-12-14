@@ -69,6 +69,7 @@ class _Grid:
         self.ncols = max((len(r) for r in self.rows), default=0)
 
     def raw(self, r: int, c: int) -> Optional[str]:
+        """The cell's text at row `r`, column `c`: None when a merged cell covers it, "" past the end of a short row."""
         row = self.rows[r]
         return row[c] if c < len(row) else ""
 
@@ -81,6 +82,7 @@ class _Grid:
         return cell or ""
 
     def covered(self, r: int, c: int) -> bool:
+        """Whether the cell at (`r`, `c`) is covered by a merged cell (no text of its own)."""
         return self.raw(r, c) is None
 
 

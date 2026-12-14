@@ -928,7 +928,7 @@ class _Tools:
             title_keys=tuple(dict.fromkeys(k for line in lines for k in line.title_keys)), lines=tuple(lines),
             percent=_truthy(args.get("percent")), display="table" if args.get("display") == "table" else "chart",
             note=str(args.get("note") or (editing.note if editing else "")).strip(),
-            author=editing.author if editing else self.ctx.user.username,  # as the Graph builder: a change keeps the graph's author
+            author=editing.author if editing else self.ctx.user.username,  # as on Make a graph: a change keeps the graph's author
         )
         if editing is None:
             graph = ind.with_id(graph, set(published))
@@ -1326,7 +1326,7 @@ class _Tools:
             raise ToolError(str(exc)) from exc
         check = f" {flagged} number(s) in your write-ups didn't match the data and are highlighted in the PDF." if flagged else ""
         return ToolResult(f"Built the report “{title}” ({len(graphs)} graphs) and kept it in My files.{check} The user can download it "
-                          f"from the link in the chat, from My files, or from the PDF library on the Overview page.",
+                          f"from the link in the chat or from My files.",
                           f"Report “{title}” saved to My files",
                           links=[{"href": f"/files/item/{item.id}/download", "label": "Download the report"},
                                  {"href": "/files", "label": "Open My files"},
@@ -1580,7 +1580,7 @@ def followups(steps: list[dict], user: Optional[User], unverified: list[str] = (
     if "search_tables" in ran and not ran & {"table_details", "get_values"}:
         out.append("Show the details of the best match.")
     if "table_cells" in ran:
-        out.append("Open this table in the Table Explorer.")
+        out.append("Open this table as printed on Trends.")
     if "read_report" in ran or "list_reports" in ran:
         out.append("Summarise the key findings on those pages.")
     if "forecast" in ran:

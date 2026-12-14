@@ -96,7 +96,7 @@ def subpages(group: str, pages: list[Optional[Subpage]], active: Optional[str] =
     """A tab bar and its panels. `active` comes from the URL's ?tab= (untrusted: an unknown key opens the first tab).
 
     `None` entries are skipped, so a page can write `Subpage(...) if user.can("rollback") else None`. `steps=True` numbers
-    the tabs for a workflow (Add data, Graph builder); pair it with `step_nav` buttons at the end of each step.
+    the tabs for a workflow (Add data); pair it with `step_nav` buttons at the end of each step.
     """
     pages = [p for p in pages if p is not None]
     keys = [p.key for p in pages]

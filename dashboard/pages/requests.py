@@ -63,7 +63,7 @@ def layout(id: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:  # n
                 ("Act on your own request", [["Submit for review (a draft): sends it to the reviewers.",
                                               "Withdraw to draft (while it's waiting): takes it back so you can change it.",
                                               "Delete (a draft or a rejected request): asks you to confirm, then deletes it."],
-                                             "To change what a request does, make the change again on Add data or the Graph builder."]),
+                                             "To change what a request does, make the change again on Add data or Make a graph."]),
                 ("Review someone else's (reviewers)", ["Read What would change and the checks, then:",
                                                        ["Approve and publish: the change is published as a new version of the data "
                                                         "straight away, for everyone. A comment is optional.",
@@ -71,12 +71,12 @@ def layout(id: Optional[str] = None, tab: str = "", **_kwargs) -> html.Div:  # n
                                                         "Reject. The author sees it on their request."],
                                                        "You can't review your own requests; a note under the buttons explains when "
                                                        "you can't act on one. Approved changes can be undone from Data versions."]),
-                ("Where requests come from", ["Add data, the Graph builder, the AI assistant and Report Library extractions all make "
+                ("Where requests come from", ["Add data, Make a graph, the AI assistant and Report Library extractions all make "
                                               "requests. A link to a request (for example from a message) opens it here directly."]),
             ], page="Requests"),
             about_card("About Requests", [
                 "Every proposed change to the data and to the Topics graphs, from first draft to final decision.",
-                "Changes made on the Add data and Graph builder pages (or by the AI assistant) arrive here as requests. Each one "
+                "Changes made on the Add data and Make a graph pages (or by the AI assistant) arrive here as requests. Each one "
                 "shows exactly what would change, a preview, and the results of the automatic checks. A reviewer who isn't the "
                 "request's author then approves it, which publishes it as a new version of the data, or rejects it with a comment "
                 "explaining what to fix.",

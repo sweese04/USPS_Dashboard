@@ -33,6 +33,8 @@ CSV = b"Mail by class\nClass,2023,2024\nFirst-class mail,45.1,44.0\nMarketing Ma
 
 
 def main() -> None:
+    """Build a mock-data app with a throwaway analyst account and an attached CSV, then run each task in TASKS through the
+    configured model, printing every step."""
     app = create_app(replace(Settings(), use_mock_db=True, users_db_path=str(HOME / "users.db"), secret_key="trial"))
     user = app.users.create("trial", "trial-pass-1", "analyst", "Trial")
     folder = tools.chat_folder(app.server.extensions["cx_uploads"], user, "c" * 32)

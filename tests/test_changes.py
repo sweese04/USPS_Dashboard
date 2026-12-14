@@ -438,7 +438,7 @@ class SheetScanTest(unittest.TestCase):
 
 
 class PagesTest(unittest.TestCase):
-    """The pages end to end: commit from Add data and the Graph builder, review, publish, see it on Topics."""
+    """The pages end to end: commit from Add data and Make a graph, review, publish, see it on Topics."""
 
     @classmethod
     def setUpClass(cls):

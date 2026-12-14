@@ -42,17 +42,20 @@ def veins(size: int, rng: np.random.Generator, *, periods: tuple[int, int], warp
 
 
 def mix(a, b, t) -> np.ndarray:
+    """Blend colour `a` into colour `b` by the per-pixel weight array `t` (0 gives `a`, 1 gives `b`)."""
     t = t[..., None]
     return np.asarray(a, float) * (1 - t) + np.asarray(b, float) * t
 
 
 def save(rgb: np.ndarray, name: str) -> None:
+    """Write an RGB array to dashboard/assets/textures/<name> as a progressive JPEG."""
     OUT.mkdir(parents=True, exist_ok=True)
     Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).save(OUT / name, quality=86, optimize=True, progressive=True)
     print("wrote", OUT / name)
 
 
 def carrara(size: int = 1024) -> None:
+    """White Carrara marble: soft grey drifts with flowing veins (the walls and panels)."""
     rng = np.random.default_rng(1924)
     cloud = noise(size, 1.9, rng)
     grain = noise(size, 0.6, rng)
@@ -69,6 +72,7 @@ def carrara(size: int = 1024) -> None:
 
 
 def nero(size: int = 768) -> None:
+    """Nero Marquina: black marble with white veins."""
     rng = np.random.default_rng(1931)
     cloud = noise(size, 1.8, rng)
     main = veins(size, rng, periods=(2, -1), warp=1.4, sharp=30, beta=2.5)
@@ -80,6 +84,7 @@ def nero(size: int = 768) -> None:
 
 
 def bronze(size: int = 768) -> None:
+    """Cast bronze with brushed grain and patina (the sidebar plaque)."""
     rng = np.random.default_rng(1901)
     patina = noise(size, 2.0, rng)
     spots = noise(size, 1.2, rng)
@@ -95,6 +100,7 @@ def bronze(size: int = 768) -> None:
 
 
 def granite(size: int = 512) -> None:
+    """Grey granite with dark, light and warm specks."""
     rng = np.random.default_rng(1913)
     base = noise(size, 1.4, rng)
     rgb = mix((148, 150, 154), (122, 124, 129), base)

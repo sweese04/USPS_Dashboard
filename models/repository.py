@@ -20,7 +20,7 @@ Conventions for editing this file:
   values plus the linked-table rows of `models/table_links.py` (older series
   carried into the newest reports' tables, converted to their layout), minus the
   cells whose year those rows repair. Call `self._links()` first. One printed
-  table (the Table Explorer, its PDF links) always reads the values as printed.
+  table (Trends' As printed tab, its PDF links) always reads the values as printed.
 """
 from __future__ import annotations
 
@@ -124,7 +124,8 @@ class AnalyticsRepository:
     # -- overview -------------------------------------------------------------
 
     def get_totals(self, filters: HdsFilters = NO_FILTERS) -> Dict[str, Any]:
-        """Overview KPIs: reports, tables, cells, numeric cells and the year range, under `filters`."""
+        """Headline counts: reports, tables, cells, numeric cells and the year range, under `filters` (the retired Overview
+        page showed them; tests/test_smoke.py uses them to check the loaded data)."""
         where, params = filters.where()
         report_where, report_params = filters.where(years=False)
         row = self.db.query(
@@ -181,7 +182,7 @@ class AnalyticsRepository:
     # -- table explorer -------------------------------------------------------
 
     def get_report_tables(self, report_id: str) -> pl.DataFrame:
-        """A report's tables in page order, for the Table Explorer's picker."""
+        """A report's tables in page order, for the table picker on Trends' As printed tab."""
         return self.db.query(
             """
             SELECT table_id, table_number, part, title, page_start, units, method
@@ -206,7 +207,7 @@ class AnalyticsRepository:
         return df.row(0, named=True) if df.height else None
 
     def get_table_context(self, table_id: str) -> Dict[str, Any]:
-        """Background facts for the Table Explorer's "About this table" panel.
+        """Background facts for the "About this table" panel on Trends' As printed tab.
 
         Row groups in printed order, the years the values describe, whether any row
         has enough years to forecast, and how many reports printed this title.

@@ -6,11 +6,14 @@ This guide explains the data behind the ChallengeX dashboard:
 - what each database table holds and what each report table shows,
 - which categories are tracked and why they matter,
 - how the dashboard pages query the tables,
-- how the Future Insights page forecasts future values.
+- how values are joined across reports (newest wins, linked tables, revisions),
+- how forecasts are made (Trends, Topics, the Outlook, the Category tracker).
 
-For setup and run instructions see `README.md`.
+For setup and run instructions see `README.md`; for changing the code, `docs/DEVELOPMENT.md`.
 
-Numbers quoted here come from the loaded database (`data/analytics.duckdb`) as of 2026-10-19.
+Numbers about the extraction (sections 2 to 4) come from version 0 (`data/analytics.duckdb`, extracted 2026-10-19). The live data
+is a later version (section 3.6); as of 2026-12-14 that's version 2, which has 3,963 tables because split tables were joined back
+together. Everything else was checked against the code on 2026-12-14.
 
 ---
 
@@ -39,19 +42,24 @@ etl/load_hds.py     writes the rows to DuckDB, plus a CSV copy per table
    │
    ├──► data/staging/<report>/<table>.csv     spot-check copies of every table
    ▼
-data/analytics.duckdb
-   hds_reports, hds_tables, hds_values, hds_issues, view v_hds_values
+data/analytics.duckdb      version 0: hds_reports, hds_tables, hds_values, hds_issues, view v_hds_values
    │
-   │  models/repository.py   (all SQL lives here)
+   │  every approved change request: copy → apply → new version (utils/versions.py)
    ▼
-dashboard/pages/*.py   Overview, Table Explorer, Compare, Future Insights, Data Quality
+data/versions/vNNNN.duckdb  the live version (named in data/versions/CURRENT), opened read-only
    │
-   │  models/forecast.py    (trend formulas, pure numpy)
+   │  models/repository.py   (all SQL lives here), plus models/table_links.py (linked tables, in memory)
    ▼
-charts and tables in the browser
+dashboard pages: Dashboard (Outlook, Topics, My dashboard, What if), Topic pages, Trends, Data Quality, Reports, ...
+   │
+   │  models/forecast.py    (trend formulas, pure numpy)      models/insights.py (every series scored once per version)
+   ▼
+charts and tables in the browser, PDF reports, the AI assistant's answers
 ```
 
-The dashboard **never reads the PDFs**. It only reads DuckDB, opened read-only.
+The dashboard reads its numbers only from DuckDB, opened read-only. It opens the PDFs only to show them (the viewer and source
+links) and to read their text for the AI assistant. Data never changes in place: every change is a reviewed request that becomes a
+new version (section 3.6).
 
 ---
 
@@ -85,7 +93,8 @@ The dashboard **never reads the PDFs**. It only reads DuckDB, opened read-only.
 | FY2024 | 2024 | 91 | 79 | |
 | FY2025 | 2025 | 80 | 68 | "Household Mail Survey" |
 
-The totals are **4,650 tables**, **332,000 cells** and **325,596 numeric values**, describing the years **1987–2025**.
+The totals are **4,650 tables**, **332,000 cells** and **325,596 numeric values**, describing the years **1987–2025**. (Version 2
+joined 585 sets of split tables back into one table each, so the live data has 3,963 tables holding the same cells.)
 
 These reports are not loaded:
 
@@ -147,7 +156,8 @@ Every table, whatever its shape, is flattened into **one row per data cell**. Th
 
 ## 3. The database tables
 
-The schema is defined in `models/schema.py`. There are four tables and one view.
+The schema is defined in `models/schema.py`. The extraction wrote four tables and one view (3.1 to 3.5); version history added
+three more tables and two columns (3.6).
 
 ### 3.1 `hds_reports`: one row per PDF
 
@@ -161,7 +171,9 @@ The schema is defined in `models/schema.py`. There are four tables and one view.
 | `sha256` | Hash of the file (detects a changed PDF) |
 | `extracted_at` | When it was loaded |
 
-This table drives the **Report editions** filter and the Overview page's report list.
+This table lists the reports everywhere they're named, and `source_file` is how the dashboard finds each report's PDF for the
+viewer and the source links (so the PDFs mustn't be renamed). Reports added later through the Report Library get a row here too
+(user reports' editions are `UR-<id>`).
 
 ### 3.2 `hds_tables`: one row per extracted table (or table part)
 
@@ -262,7 +274,27 @@ The key column is **`data_year`**: the year a value *describes*.
 - If the header said a year, `data_year` is that year.
 - Otherwise it is the year of the report that printed the value.
 
-This is what the **Data years** slider filters on and what every chart puts on its x-axis.
+This is what every chart puts on its x-axis, and what the (currently unused) data-year filter in `HdsFilters` would filter on.
+Cross-report queries read `repository.LINKED` instead, which is `v_hds_values` plus the linked-table rows (section 5.3).
+
+### 3.6 Version history: `hds_changes`, `hds_value_history`, `hds_indicators`
+
+Version 1 (made on first start) and every later version add:
+
+| Table / column | What it holds |
+|---|---|
+| `hds_changes` | One row per published change (`r12` for request 12): its version, title, message, author, reviewer, when it was submitted and published |
+| `hds_value_history` | Every value a correction replaced, with the change that replaced it (corrections keep the old number) |
+| `hds_indicators` | The Topics graphs as JSON definitions (`models/indicators.py`), in order; built-in graphs not yet edited come from the code |
+| `change_id` on `hds_tables` / `hds_values` | Which request added the row (NULL for the original extraction) |
+| `source` on `hds_tables` | Where a table came from when it wasn't the original extraction |
+
+Version 2 (2026-11-24, change `merge-split-tables`, `scripts/merge_split_tables.py`) joined tables the extraction had cut into
+pieces (`FY2002:A3-71` + `FY2002:A3-71#2`) back into one table: side by side when the rows matched, stacked when the columns did.
+About 70 irregular groups still have `#N` pieces, and new imports split the same way.
+
+The live version is named in `data/versions/CURRENT`; `data/versions/log.jsonl` records every publish and rollback. Schema changes
+are idempotent (`CREATE ... IF NOT EXISTS`) and run on the copy at the next publish, never on the live file.
 
 ---
 
@@ -270,7 +302,7 @@ This is what the **Data years** slider filters on and what every chart puts on i
 
 ### 4.1 Data year vs. report year
 
-A single report contains values about many years. For example, the FY2024 appendix A-1 table prints Total Correspondence for every year from 2014 to 2024. That is why the Overview chart shows values for years with no report of their own (2004, 2011), and why 1987 has 39,887 values. Most 2000s-era reports compared the current year against a **1987 baseline**, the first year of the study, so 1987 was reprinted about 20 times.
+A single report contains values about many years. For example, the FY2024 appendix A-1 table prints Total Correspondence for every year from 2014 to 2024. That is why the data has values for years with no report of their own (2004, 2011), and why 1987 has 39,887 values. Most 2000s-era reports compared the current year against a **1987 baseline**, the first year of the study, so 1987 was reprinted about 20 times.
 
 Values per data year (and how many editions printed that year):
 
@@ -296,7 +328,8 @@ USPS often **revises earlier years** in later reports. Example: First-Class "Bil
 So `report_id` is always part of a value's identity, and the database keeps every edition's number. The dashboard then chooses:
 
 - **By default, the newest edition wins.** Each year takes the value from the most recent report that printed it. In SQL: `QUALIFY row_number() OVER (PARTITION BY series, data_year ORDER BY fiscal_year DESC, table_id) = 1`.
-- **"Show every report's value"** on Compare Across Years plots each edition as its own line, so restatements become visible.
+- **"Every report's value"** on Trends → Over time plots each edition's printing as well, so restatements become visible.
+- **Data Quality → Revisions** lists every year where a newer report changed an older report's number (linked values included).
 
 Cells printed in two editions with an unambiguous key agree **94.9%** of the time (about 200k pairs). The rest are restatements like the one above.
 
@@ -304,11 +337,11 @@ Cells printed in two editions with an unambiguous key agree **94.9%** of the tim
 
 Tables are matched across reports by their normalised title, not by table number. Table numbers change between editions: "Bills Paid by Method" is A8-6 in FY2015 and A-6 in FY2024. **399 titles** appear in two or more reports. **347 titles** have at least one row with 4+ years of data, which makes them forecastable.
 
-There is one known limit. If USPS rewords a title, the two versions don't match. For example, "Shares of Bills Paid by Method" and "Bills Paid by Method" are treated as different tables. Linking these is a possible next step.
+If USPS rewords a title, the two versions don't match on their own. For example, "Shares of Bills Paid by Method" and "Bills Paid by Method" have different title keys. The redesigned FY2024 and FY2025 reports did this to many tables, so **linked tables** (section 5.3) join the older series to the newer titles by hand-checked rules, converting units where the new report measures differently. Reworded titles outside those links still don't join.
 
 ### 4.4 Measure (Column) and row (series)
 
-When you pick a table in Compare or Future Insights, you choose two things:
+When you pick a table on Trends, you choose two things:
 
 - **Column (measure)** = `column_group`, or **"Value"** when the header was only a year. In a table with columns `Received | 2014`, `Received | 2024`, `Sent | 2014`, `Sent | 2024`, the measures are "Received" and "Sent", and each one has a time series.
 - **Rows** = `row_group › row_label`, e.g. `By Age Group › Under 35`. Rows with no group are just the label.
@@ -320,7 +353,7 @@ There are 47,391 distinct series. 14,067 have 4+ years (forecastable), 6,136 hav
 ### 4.5 Units on charts
 
 - **Y-axis title** comes from the table's `units` line, e.g. "Pieces per Household per Year" (`theme.value_axis_title`). If there is none, it falls back to Percent, Dollars or Value based on the cell unit.
-- **`%`/`$` tick marks** are only added when *every* plotted value shares that unit (`compare.common_unit`). Some tables mix percentage rows with volume rows, and this rule stops them showing "80k%".
+- **`%`/`$` tick marks** are only added when *every* plotted value shares that unit (`dashboard/pages/trends.py:common_unit`). Some tables mix percentage rows with volume rows, and this rule stops them showing "80k%".
 
 ---
 
@@ -329,49 +362,96 @@ There are 47,391 distinct series. 14,067 have 4+ years (forecastable), 6,136 hav
 ### 5.1 Runtime plumbing
 
 1. `app.py` calls `dashboard/factory.py: create_app`.
-2. The factory creates a **`DuckDBManager`** (`utils/db.py`):
-   - It makes sure the `hds_*` schema exists, then reopens the file **read-only**, so several server processes can share it.
-   - Each thread gets its own cursor.
-   - Results come back as **Polars DataFrames**.
-   - Results are cached in a **TTL + LRU cache**: 5 minutes, 256 entries by default. The key is the SQL plus its parameters.
-3. One **`AnalyticsRepository`** (`models/repository.py`) is built and passed to every page. **All SQL lives in the repository.** Pages never talk to DuckDB directly.
-4. The sidebar filters are written to the `filter-state` store:
-   - **Report editions:** a list of report IDs. Empty means all.
-   - **Data years:** a min/max range on `data_year`.
-5. Every data callback turns that store into an `HdsFilters` object. `HdsFilters.where()` builds a **parameterised** SQL predicate (`list_contains(?, report_id) AND data_year >= ? AND data_year <= ?`). Filter values are never pasted into SQL text.
-6. **Refresh data** clears the query cache and re-runs every callback.
-7. **Mock mode** (`USE_MOCK_DB=true`) fills an in-memory DuckDB with the same schema (`utils/mock_data.py`):
+2. `DataVersions` (`utils/versions.py`) finds the live version (`data/versions/CURRENT`), making version 1 from
+   `data/analytics.duckdb` on first start.
+3. A **`DuckDBManager`** (`utils/db.py`) opens that file **read-only**:
+   - Each thread gets its own cursor; results come back as **Polars DataFrames**.
+   - Results are cached in a **TTL + LRU cache**: 24 hours and 256 entries by default (`CACHE_TTL_SECONDS`, `CACHE_MAX_ENTRIES`).
+     The key is the SQL plus its parameters, and the cache is cleared whenever the live version changes.
+   - When a reviewer approves a request, `DataService.sync` switches every process to the new version within about 2 seconds.
+4. One **`AnalyticsRepository`** (`models/repository.py`) is built and passed to every page. **All SQL lives in the repository.**
+   Pages never talk to DuckDB directly.
+5. Data callbacks still take a filter state and turn it into an `HdsFilters` object, whose `where()` builds a **parameterised** SQL
+   predicate (`list_contains(?, report_id) AND data_year >= ? AND data_year <= ?`). The sidebar filters that filled it were
+   removed, so it's always empty now (every report and year); the plumbing stays in case filtering comes back.
+6. **Refresh data** (top bar) clears the query cache and re-runs every callback.
+7. **Mock mode** (`USE_MOCK_DB=true`) seeds a fresh temp folder on every start with the same schema (`utils/mock_data.py`):
    - four editions (FY2021–FY2024);
    - a "Total Mail Volume" trend table (3 mail classes × 3 years, with small restatements);
-   - a "Household Income and Mail Volume" table (4 income groups × Received/Sent).
+   - a "Household Income and Mail Volume" table (4 income groups × Received/Sent);
+   - stand-in PDFs, so source links work.
 
    Every query runs unchanged in mock mode.
 
 ### 5.2 Page by page
 
-| Page | What it shows | Repository methods | Tables/view read |
-|---|---|---|---|
-| **Overview** (`/`) | KPI tiles (reports, tables, numeric values, years covered); bar chart of values per data year, coloured by how many editions printed that year; report list with tables, cells and issues per report | `get_totals`, `get_cells_by_data_year`, `get_report_summary` | `hds_reports`, `hds_tables`, `hds_values`, `hds_issues`, `v_hds_values` |
-| **Table Explorer** (`/tables`) | Any single table **exactly as printed**, plus its units, subtitle, pages, source note and how it was read | `get_report_tables`, `get_table`, `get_table_grid` | `hds_tables`, `hds_values` (`raw_text`, pivoted back to rows × columns with Polars) |
-| **Compare Across Years** (`/compare`) | Pick a table title that appears in 2+ reports, a column and rows; a line chart over `data_year`, newest edition per year (or every edition) | `get_comparable_tables`, `get_compare_options`, `get_compare_series`, `get_title_info` | `hds_tables` + `hds_reports` (titles), `v_hds_values` (series) |
-| **Future Insights** (`/insights`) | Section A: forecast chosen rows. Section B: the category tracker (Section 6) | `get_forecastable_tables`, `get_compare_options`, `get_compare_series`, `get_category_groups`, `get_group_series`, `get_title_info` | `v_hds_values`, then `models/forecast.py` |
-| **Data Quality** (`/quality`) | Issue counts by type, with plain-English meanings, and the full issue list | `get_issue_summary`, `get_issues` | `hds_issues` |
+| Page | What it shows | Main repository methods |
+|---|---|---|
+| **Dashboard → Outlook** | Every series' ten-year projection from the Insights scan (5.4), classed as coming up, in decline, steady or too uncertain | (the scan) |
+| **Dashboard → Topics**, **Topic pages** | The curated graphs: each line is a series stitched across every report that printed it (`models/indicators.py`), newest edition per year | `get_indicator_definitions`, `get_stitched_series`, `get_latest_data_year` |
+| **Dashboard → My dashboard** | Tiles, charts and lists built from the Topics graphs and the scan | (Topics and the scan) |
+| **Dashboard → What if** | Every series' outlook under assumptions about six driver series | (the scan) |
+| **Trends → Insights, All series** | Every series ranked by its move, its surprise against the forecast, and its outlook | (the scan) |
+| **Trends → Over time, Values** | A table title's rows across every report, newest edition per year (or every printing), with forecasts | `get_trend_tables`, `get_compare_options`, `get_compare_series`, `get_points`, `get_chart_cells`, `get_title_info` |
+| **Trends → Category tracker** | Every row of one row group forecast and ranked (section 7) | `get_category_groups`, `get_group_series` |
+| **Trends → As printed** | One report's table **exactly as printed**, with its units, subtitle, pages, source note, background and graphs | `get_report_tables`, `get_table`, `get_table_grid`, `get_table_context`, `get_chart_cells` |
+| **Data Quality** | Issues by type with plain-English meanings, every issue linked to its page, and every revised value | `get_issue_summary`, `get_issues`; `table_links.revisions` |
+| **Report Library** | The report PDFs, which are extracted, and which aren't on the server | `get_report_documents` |
 
-Notes on specific pages:
+Notes:
 
-- **Table Explorer** ignores the global filters. It always shows the whole table you picked. It rebuilds the printed layout from `row_idx`/`col_idx`. Side-by-side panels are listed one after the other, and duplicate header names are kept apart.
-- **Compare** lists tables "most widely repeated first", e.g. "Sample by Postal Quarter (20 reports)". The default view is the first measure and the first 3 rows. Hovering a point shows which report the value came from.
-- **Future Insights** only lists tables that have at least one row with 4+ distinct data years. This includes trend tables printed in just one report: an appendix table with 2014–2024 columns is forecastable on its own.
+- **As printed** reads `v_hds_values` directly (never the linked rows), so a printed table is always exactly as printed. It
+  rebuilds the layout from `row_idx`/`col_idx`; side-by-side panels are listed one after the other, and duplicate header names are
+  kept apart.
+- **Trends** lists every title printed in two or more reports, plus any title with a row that has 4+ distinct data years (a trend
+  table printed in just one report: an appendix table with 2014–2024 columns is forecastable on its own; `get_trend_tables`). Hovering a point shows which report the value came from.
+- **Every view shows its sources**: the report, table, PDF pages and years each number came from (`models/sources.py`), with links
+  that open the PDF at the page.
 
----
+### 5.3 Linked tables (`models/table_links.py`)
+
+The FY2024 report redesigned the study and FY2025 changed it again. Without help every series would stop at 2023 under its old
+title, so the dashboard carries the older numbers into the newer tables, **in the newest reports' layout**:
+
+| Conversion | When | How |
+|---|---|---|
+| `SAME` | The table or row was renamed | The value as printed |
+| `HH_BILLIONS` / `HH_MILLIONS` | Older reports printed national totals; newer ones print pieces per household per year | ÷ the number of households that year |
+| `WEEK` | Older reports printed pieces per household per week | × 52 |
+| `Sum` | The new report merged several older categories | The older rows added up |
+
+- Household counts come from the reports themselves where they print them (the internet-access table's "Total Households",
+  FY2024 Table 1.4, FY2025 Table 1.3), else from the Census Bureau's series (HH-1), which the reports' own counts match.
+- For each year the newest report's number wins; a printed value beats a linked one from the same report.
+- FY2024+ cells whose year sits in the column heading ("2019 All Households") get a real year.
+- The rows are built in memory once per data version and registered on every DuckDB cursor; nothing is written to the database.
+  Every linked value still points at the table it was *printed* in, so sources and PDF links stay true, and views that show one say
+  so. Topics graphs that use them get a **Printed & converted** tab: the printed number, the value used, and how it was worked out.
+- `scripts/link_finder.py` suggests links (values that agree in the years both reports printed), and `scripts/check_links.py`
+  checks every link against the newer table's own printing. `docs/DEVELOPMENT.md` §5.12 has the code-level detail.
+
+### 5.4 The Insights scan and the Outlook (`models/insights.py`)
+
+Once per data version, a background scan reads **every series** of every table (about 47,000, linked rows included, one value per
+year, plus every Topics line) and scores each one: its latest move, the surprise against a forecast fitted to the earlier years,
+next year's outlook and its ten-year path with a likely range, and how that outlook changed since the previous scan. It takes about
+25 seconds on the real data and is saved as `data/insights/insights-vNNNN.json.gz`.
+
+- **Trends → Insights** ranks the series like a market's movers (biggest rises and falls, biggest surprises, biggest revisions).
+- **Dashboard → Outlook** sorts every series' ten-year path into classes: rising, declining, steady, or too uncertain (too few
+  years, nothing recent, a survey-method row, a line run into zero or 100%, or a move the formula can't back up). The configured AI
+  model writes a short summary from the facts once per scan; it's kept only if every number in it checks out.
+- **What if** moves series that track one of six driver series (by the correlation of their year-to-year changes) when you change
+  the driver's assumed path. It's arithmetic in code; the AI only turns your description into the assumptions and writes the story.
 
 ## 6. How the forecasting works
 
-All formulas live in `models/forecast.py`. It uses only numpy and has no dashboard code. The page (`dashboard/pages/insights.py`) only picks the series, calls the functions and draws the result.
+All formulas live in `models/forecast.py`. It uses only numpy and has no dashboard code. The pages (Trends, the Topic pages, the Insights scan, PDF reports, the AI
+assistant's `forecast` tool) pick the series, call the same functions and draw the result, so they always agree.
 
 ### 6.1 Getting the series
 
-For each chosen row, `get_compare_series` returns `(data_year, value)` pairs from `v_hds_values`, taking the **newest edition per year** and respecting the sidebar filters. The "History from" dropdown can also drop early years. This is useful for leaving out the 1987 baseline point, which sits far from the rest of the series.
+For each chosen row, `get_compare_series` returns `(data_year, value)` pairs (linked rows included), taking the **newest edition per year**. With Forecast on, Trends' "first year to learn from" can drop early years. This is useful for leaving out the 1987 baseline point, which sits far from the rest of the series.
 
 The series are then cleaned: sorted by year, one value per year, and non-numeric values dropped.
 
@@ -383,14 +463,14 @@ The series are **short** (typically 4–20 yearly points) and **gappy**. A commo
 |---|---|---|---|
 | **Linear trend** | `linear` | Changes by the same *amount* each year | Least-squares straight line (`np.polyfit(x, y, 1)`) |
 | **Compound growth** | `compound` | Changes by the same *percentage* each year | Straight line through `log(value)`, then exponentiated. Needs every value > 0, otherwise falls back to linear. |
-| **Damped trend** | `damped` | The recent trend continues but levels off | Holt's linear trend with damping. Gaps are filled by linear interpolation onto a yearly grid (for fitting only). The smoothing settings α ∈ {0.2, 0.4, 0.6, 0.8}, β ∈ {0.1, 0.3, 0.5} and damping φ ∈ {0.8, 0.9, 0.98} are chosen by grid search on one-step-ahead squared error. |
+| **Damped trend** | `damped` | The recent trend continues but levels off | Holt's linear trend with damping. Gaps are filled by linear interpolation onto a yearly grid (for fitting only). The smoothing settings α and β (0.05 to 0.95 in steps of 0.05) and the damping φ (0.80 to 0.99 in steps of 0.02), about 3,600 combinations, are chosen by grid search on one-step-ahead squared error, all run through the history at once. |
 | **Recent average** | `average` | Next years look like the average of the last 3 | Mean of the last 3 values |
 | **Last value** | `last` | Nothing changes (baseline) | Repeats the latest value |
 | **Auto** | `auto` | Whichever did best on recent years | See 6.3 |
 
 ### 6.3 Back-testing and how Auto picks (`evaluate`, `_pick`)
 
-1. Hide the last **up to 3** known years. At least 3 years are always left for fitting.
+1. Hide the last **quarter** of the known years (at least 1, at most 6; `holdout_years`). At least 3 years are always left for fitting.
 2. Fit each formula on the earlier years and forecast the hidden ones.
 3. Score each formula by **MAE** (mean absolute error, in the series' own units) and **error vs. level** (MAE as a percentage of the average size of the hidden values).
 4. **Auto** picks the lowest MAE. Near-ties go to the simpler formula, in this order: last value, recent average, linear, damped, compound.
@@ -410,7 +490,7 @@ The shaded band answers the question "how wrong has this formula usually been on
 
 Forecasts never cover a year the reports already cover. Every forecast starts the year after the **latest data year in the whole database**. With data through 2025, that is **2026**.
 
-- The start year comes from `AnalyticsRepository.get_latest_data_year()`, which ignores the sidebar filters, and is passed to `forecast(..., start_year=...)`.
+- The start year comes from `AnalyticsRepository.get_latest_data_year()` (over all the data) and is passed to `forecast(..., start_year=...)`.
 - A row whose own data stops earlier (e.g. a table last printed in the FY2023 report) is still fitted on its own history. Its formula is carried across the 2024–2025 gap without showing those years, and the forecast is displayed from 2026.
 - **Years ahead** counts from 2026: 5 years ahead means 2026–2030.
 - If a row somehow ran past the dataset's last year, it would be forecast from the year after its own last point instead. A forecast is never moved earlier.
@@ -434,13 +514,13 @@ Table A-1, "First-Class Mail Received by Type", row "Total Correspondence" from 
 |---|---|---|---|---|---|---|---|---|---|---|
 | 124.7 | 118.2 | 120.6 | 119.4 | 117.5 | 109.9 | 109.2 | 110.6 | 105.4 | 97.5 | 93.2 |
 
-Back-test (hide 2022–2024, forecast them from 2014–2021):
+Back-test (11 known years, so a quarter, 3, are hidden: forecast 2022–2024 from 2014–2021):
 
 | Formula | Avg. error | Error vs. level |
 |---|---|---|
 | Linear trend ✓ | 5.93 | 6.0% |
 | Compound growth | 6.38 | 6.5% |
-| Damped trend | 9.72 | 9.8% |
+| Damped trend | 10.04 | 10.2% |
 | Recent average | 11.20 | 11.3% |
 | Last value | 11.90 | 12.1% |
 
@@ -454,7 +534,7 @@ Auto picks **Linear trend**. This row's data ends in 2024, but the database alre
 | 2029 | 83.1 | 71.3 | 94.9 |
 | 2030 | 80.3 | 67.4 | 93.2 |
 
-The linear trend is fitted to the whole 2014–2024 history rather than anchored to the last point. Because 2023–2024 fell faster than the long-run line, 2026's 91.6 is only a little below 2024's 93.2. The average yearly change shown in the tracker for this row is **−2.9%/yr**, the compound rate from 2014 to 2024.
+(Recomputed with the current code on 2026-12-14.) The linear trend is fitted to the whole 2014–2024 history rather than anchored to the last point. Because 2023–2024 fell faster than the long-run line, 2026's 91.6 is only a little below 2024's 93.2. The average yearly change shown in the tracker for this row is **−2.9%/yr**, the compound rate from 2014 to 2024.
 
 ### 6.9 What forecasts can't do
 
@@ -462,11 +542,11 @@ The page shows this caveat: forecasts start after the latest reported year, and 
 
 ---
 
-## 7. The category tracker (Future Insights, Section B)
+## 7. The category tracker (Trends → Category tracker)
 
 The tracker answers the question "within one category, which rows are projected to grow and which to shrink?"
 
-1. Pick a **table** and a **column**.
+1. Pick a **table** and a **column** (on Trends → Over time; the tracker uses the same pick).
 2. Pick a **category**, which is a `row_group` with 2+ rows, such as "By Income Group" or "By Age Group". Rows with no group are offered as **"All rows"** (`get_category_groups`).
 3. Every row in that category is fetched, newest edition per year (`get_group_series`), and each one is forecast with the chosen formula and horizon.
 
@@ -484,7 +564,7 @@ Columns in the tracker:
 | Formula used | Which formula ran (Auto shows what it chose) |
 | Past error | Back-test error vs. level for that formula |
 
-The bar chart ranks the rows by projected change. Green means up, red means down, grey means not enough history, and the signed value is printed on every bar. **Clicking a tracker row** loads it into Section A for the full forecast chart.
+The bar chart ranks the rows by projected change. Green means up, red means down, grey means not enough history, and the signed value is printed on every bar. **Clicking a tracker row** opens it on Over time with Forecast on, for the full forecast chart.
 
 ---
 
@@ -543,7 +623,7 @@ These two reports each number their chapters differently from later reports, and
 
 Appendix A1–A7 follow the same pattern as 8.2. The FY2021 report contributes only its 16 **A8** trend tables, because its other pages are images.
 
-### 8.4 The most repeated tables (good starting points in Compare)
+### 8.4 The most repeated tables (good starting points on Trends)
 
 | Title | Reports |
 |---|---|
@@ -650,7 +730,7 @@ Categories are matched by their **exact text**. Some editions add punctuation or
 
 - **Image-only pages aren't extracted:** most of FY2021, and FY2019's A8 trend tables (pages 68–84). This needs OCR, and Tesseract isn't installed.
 - **FY2000/FY2001** aren't loaded yet (different caption style).
-- **Reworded titles don't link up**, e.g. "Shares of Bills Paid by Method" vs. "Bills Paid by Method". The same goes for differently punctuated row groups.
+- **Reworded titles only link where a linked-table rule says so** (section 5.3; the FY2024/FY2025 redesign is covered). Other rewordings, and differently punctuated row groups, still appear as separate titles or categories.
 - **Header gaps:** some sub-columns don't inherit their group header. For example, Table 7.1's four "Percent Growth" columns have ambiguous labels.
 - **Stray measure:** a title line occasionally ends up in the column path. In FY2016's "First Class Mail Received by Type", the measure is "…| Years 2000 - 2016 (Diary Data)" instead of "Value", so that edition's values sit under a different Column choice than other editions'.
 - **Charts/figures** in the PDFs are not extracted, only tables.
@@ -662,12 +742,15 @@ Categories are matched by their **exact text**. Some editions add punctuation or
 
 | I want to… | Where | Under the hood |
 |---|---|---|
-| See what's loaded | Overview | `hds_reports`, counts over `v_hds_values` |
-| See a table exactly as printed | Table Explorer | `hds_values.raw_text` pivoted by `row_idx` × `col_idx` |
-| Follow a table over the years | Compare Across Years | `v_hds_values` by `title_key` + measure + row, newest edition per `data_year` |
-| Spot USPS restatements | Compare → "Show every report's value" | Same query without the newest-edition filter |
-| Project a row forward | Future Insights, Section A | `get_compare_series` → `forecast.forecast` |
-| Rank a category's rows by projected change | Future Insights, Section B | `get_group_series` → `forecast.forecast` + `summarize_trend` per row |
-| Check extraction problems | Data Quality | `hds_issues` |
-| Check a number against the PDF | `data/staging/<report>/<table>.csv`, or the table's page number in Table Explorer | Written by `etl/load_hds.py` |
-| Query the data yourself | `duckdb data/analytics.duckdb` (stop the app first if you need to write) | `SELECT * FROM v_hds_values WHERE title_key = '...'` |
+| See what's loaded | Report Library → Annual reports; Data versions | `hds_reports`, `get_report_documents`; `data/versions/log.jsonl` |
+| See a table exactly as printed | Trends → As printed | `hds_values.raw_text` pivoted by `row_idx` × `col_idx` |
+| Follow a table over the years | Trends → Over time | `repository.LINKED` by `title_key` + measure + row, newest edition per `data_year` |
+| Spot USPS restatements | Trends → Over time → "Every report's value"; Data Quality → Revisions | Same query without the newest-edition filter; `table_links.revisions` |
+| See a curated trend | Dashboard → Topics, then a Topic page | `hds_indicators` → `get_stitched_series` |
+| Project a row forward | Trends → Over time with Forecast on; a Topic page's forecast | `get_compare_series` → `forecast.forecast` |
+| Rank a category's rows by projected change | Trends → Category tracker | `get_group_series` → `forecast.forecast` + `summarize_trend` per row |
+| See what moved most after new data | Trends → Insights; Dashboard → Outlook | `models/insights.py` scan, `data/insights/insights-vNNNN.json.gz` |
+| Check where a carried-over value came from | A Topic page's Printed & converted tab; the Values tab's sources | `models/table_links.py` |
+| Check extraction problems | Data Quality → Issues | `hds_issues` |
+| Check a number against the PDF | Any view's sources ("Open at page N"), or `data/staging/<report>/<table>.csv` | `hds_tables.page_start`; CSVs written by `etl/load_hds.py` |
+| Query the data yourself | `duckdb data/versions/<CURRENT>.duckdb` (read-only; never write to the live file) | `SELECT * FROM v_hds_values WHERE title_key = '...'` |

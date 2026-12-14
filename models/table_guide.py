@@ -1,4 +1,4 @@
-"""Plain-English background for any HDS report table (shown on the Table Explorer).
+"""Plain-English background for any HDS report table (shown on Trends' As printed tab).
 
 The reports reuse a small set of table families, numbered differently by era
 (see understanding_tables.md, section 8). `describe` places a table in its

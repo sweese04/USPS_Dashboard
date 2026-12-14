@@ -6,7 +6,8 @@ What can be kept (the `kind` column):
 - report  a PDF built on the Reports page (bytes on disk, build settings in `meta`).
 - chart   a Plotly figure saved from a chart's "Save to My files" button (JSON in `payload`),
           reopened as a live, zoomable chart.
-- graph   a Graph builder definition in progress (JSON in `payload`), reopened in the builder.
+- graph   a draft from the retired Graph builder (JSON in `payload`); kept so people can rename, move or delete it, but
+          no page opens it any more (Make a graph replaced the builder).
 - sheet   an uploaded spreadsheet (CSV / Excel bytes on disk), opened into Add data.
 
 Items belong to one user and are private: every method takes the acting `User`

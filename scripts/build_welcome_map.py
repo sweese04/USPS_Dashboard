@@ -50,6 +50,7 @@ REGION_PROJ = {"conus": CONUS, "alaska": ALASKA, "hawaii": HAWAII}
 
 
 def fetch(url: str, name: str) -> bytes:
+    """Download `url` once into data/welcome_cache/<name> and return its bytes (later runs read the cached copy)."""
     path = CACHE / name
     if not path.exists():
         print(f"downloading {name} ...", flush=True)
@@ -74,10 +75,12 @@ def decode_topojson(topo: dict) -> tuple[list[np.ndarray], list[dict]]:
 
 
 def polygons(geom: dict) -> list[list[list[int]]]:
+    """A TopoJSON geometry's polygons, each a list of rings of arc indexes (empty for anything that isn't a polygon)."""
     return [geom["arcs"]] if geom["type"] == "Polygon" else geom["arcs"] if geom["type"] == "MultiPolygon" else []
 
 
 def ring_points(arcs: list[np.ndarray], ring: list[int]) -> np.ndarray:
+    """Join a ring's arcs into one array of points (a negative index means that arc reversed), dropping repeated joins."""
     parts = []
     for i in ring:
         pts = arcs[i] if i >= 0 else arcs[~i][::-1]
@@ -86,10 +89,12 @@ def ring_points(arcs: list[np.ndarray], ring: list[int]) -> np.ndarray:
 
 
 def keep_ring(lonlat: np.ndarray) -> bool:
+    """Whether to draw a ring: everything except the Aleutian islands west of the 180th meridian."""
     return lonlat[:, 0].mean() < 0  # drop the Aleutian islands west of the 180th meridian
 
 
 def svg_path(rings: list[np.ndarray], close: bool = True) -> str:
+    """SVG path data (M ... L ... Z) for projected rings; `close=False` leaves them open (state lines)."""
     out = []
     for xy in rings:
         if len(xy) < 2:
@@ -100,6 +105,7 @@ def svg_path(rings: list[np.ndarray], close: bool = True) -> str:
 
 
 def write_svg(name: str, body: str) -> None:
+    """Write an SVG of the map's size with `body` inside to dashboard/assets/welcome/<name>."""
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {MAP_W:g} {MAP_H:g}">{body}</svg>'
     (OUT / name).write_text(svg, encoding="utf-8")
 
@@ -108,6 +114,7 @@ def write_svg(name: str, body: str) -> None:
 
 
 def load_dem(name: str):
+    """ETOPO1 elevation for one region (conus, alaska, hawaii) from NOAA's ERDDAP, as a latitude × longitude grid."""
     (lat0, lat1), (lon0, lon1), step = DEM_BOXES[name]
     query = urllib.parse.quote(f"[({lat0}):{step}:({lat1})][({lon0}):{step}:({lon1})]")
     raw = fetch(f"{ERDDAP}{query}", f"etopo_{name}.csv")
@@ -131,6 +138,7 @@ def sample(lats, lons, grid, lon, lat):
 
 
 def hillshade(elev: np.ndarray, metres_per_px: np.ndarray, azimuth=315.0, altitude=40.0) -> np.ndarray:
+    """Shade elevation as lit from `azimuth` / `altitude` degrees (0 dark to 1 lit), with vertical exaggeration."""
     gy, gx = np.gradient(elev)
     gx, gy = gx * EXAGGERATION / metres_per_px, gy * EXAGGERATION / metres_per_px
     slope = np.arctan(np.hypot(gx, gy))
@@ -141,6 +149,8 @@ def hillshade(elev: np.ndarray, metres_per_px: np.ndarray, azimuth=315.0, altitu
 
 
 def main() -> None:
+    """Download the shapes and elevation, project the 50 states and DC (Alaska and Hawaii inset), and write the terrain,
+    outline and state-line images the Welcome page uses."""
     OUT.mkdir(parents=True, exist_ok=True)
     topo = json.loads(fetch(STATES_URL, "states-10m.json"))
     arcs, states = decode_topojson(topo)
@@ -167,6 +177,7 @@ def main() -> None:
                     arc_proj[j] = proj
 
     def arc_xy(j):
+        """Arc `j` projected with the projection of the state that uses it, or None for an arc that isn't drawn."""
         pts = arcs[j]
         if not keep_ring(pts):
             return None
@@ -216,6 +227,7 @@ def main() -> None:
     wd, rd = ImageDraw.Draw(water), ImageDraw.Draw(rivers)
 
     def project_lonlat(coords):
+        """Project a list of lon/lat points with the projection of the region they fall in (Alaska, Hawaii or the lower 48)."""
         pts = np.asarray(coords, float)[:, :2]
         lon, lat = pts[:, 0], pts[:, 1]
         if lat.mean() > 50 and lon.mean() < -129:
