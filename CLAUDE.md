@@ -189,8 +189,8 @@ new tests. Expected noise: "Failed sign-in for ..." lines from the throttle test
 
 ## Gotchas
 
-- **This repo is shared with the USPS.** Commit the app, its tests, docs and dev tools only: no presentation decks, personal notes or
-  screenshots. `screenshots/` (written by the browser checks) and `data/insights/` (the Insights scan's cache) are gitignored.
+- **This repo is shared with the USPS.** Commit the app, its tests, docs, dev tools and the source report PDFs (`pdf/`, kept binary by
+  `.gitattributes`) only: no presentation decks, personal notes or screenshots. `screenshots/` (written by the browser checks) and `data/insights/` (the Insights scan's cache) are gitignored.
 - The three SQLite stores (users, audit, workspace) run in WAL mode: expect `-wal`/`-shm`
   files next to them (gitignored: `data/users.db*`, `data/audit.db*`, `data/workspace.db*`).
 - `HOST` defaults to `0.0.0.0` (shared on the network, by design); `DEBUG=true` is refused

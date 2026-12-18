@@ -120,7 +120,7 @@ scripts/                developer tools: browser checks, screenshots, seeding ac
 tests/                  479 unittest tests (mock data; no real model or network needed)
 docs/                   the guides listed in the documentation map
 data/                   the database, its published versions, accounts, the activity log, uploads (all gitignored)
-pdf/                    the source report PDFs (gitignored)
+pdf/                    the source report PDFs, under the file names recorded at extraction (kept binary by .gitattributes)
 logs/                   console output and the activity log's text copy (gitignored)
 ```
 
@@ -401,7 +401,7 @@ Every number can be traced to the page it was printed on:
 - **The Report Library's Annual reports tab** lists every report PDF on the server to open or download (and any that aren't on
   this server). Reports built on the Reports page, by the AI assistant, or exported from a Topic page (with "Keep a copy in My
   files") are kept in My files.
-- The PDFs come from `SOURCE_PDF_DIR` (default `pdf/`, gitignored). A report's file is found by the name recorded when it was
+- The PDFs come from `SOURCE_PDF_DIR` (default `pdf/`, which is in the repository). A report's file is found by the name recorded when it was
   extracted, so **don't rename the PDFs**; page numbers are positions in the PDF file (1 = its first page), not the numbers
   printed on the paper. Opening and downloading are written to the activity log.
 

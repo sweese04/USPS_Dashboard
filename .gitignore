@@ -19,8 +19,6 @@ data/staging/
 data/welcome_cache/
 ollama-wsl.pid
 
-# Source reports (local only)
-pdf/
 
 # Screenshots from the browser checks (scripts/screenshots.py, csp_check.py, subpages_check.py, ...): regenerated on every run
 screenshots/
